@@ -285,6 +285,8 @@ export const validateAudioUrl = async (
     return { valid: true, actualQuality: '192k' }
   }
 
+  if (source === 'qs') return { valid: /^https?:\/\//i.test(url) }
+
   let resp: Response | undefined
   try {
     const theoreticalSizeMB = getTheoreticalSizeMB(requestedQuality, qualitySizes)

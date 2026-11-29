@@ -29,6 +29,7 @@ export const getNewComment = async (
   limit: number,
   retryNum = 0
 ): Promise<CommentInfo> => {
+  if (musicInfo.source === 'qs') throw new Error('汽水音乐暂不支持获取评论')
   let resp
   try {
     resp = await (music[musicInfo.source].comment.getComment(
@@ -50,6 +51,7 @@ export const getHotComment = async (
   limit: number,
   retryNum = 0
 ): Promise<CommentInfo> => {
+  if (musicInfo.source === 'qs') throw new Error('汽水音乐暂不支持获取评论')
   let resp
   try {
     resp = await (music[musicInfo.source].comment.getHotComment(

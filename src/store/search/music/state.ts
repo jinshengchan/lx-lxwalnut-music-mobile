@@ -9,18 +9,18 @@ export declare interface ListInfo {
   key: string | null
 }
 
-interface ListInfos extends Partial<Record<LX.OnlineSource, ListInfo>> {
+interface ListInfos extends Partial<Record<LX.OnlineMusicSource, ListInfo>> {
   all: ListInfo
 }
 
-export type Source = LX.OnlineSource | 'all'
+export type Source = LX.OnlineMusicSource | 'all'
 
 export interface InitState {
   searchText: string
   source: Source
   sources: Source[]
   listInfos: ListInfos
-  maxPages: Partial<Record<LX.OnlineSource, number>>
+  maxPages: Partial<Record<LX.OnlineMusicSource, number>>
 }
 
 const state: InitState = {
@@ -41,9 +41,9 @@ const state: InitState = {
 }
 
 for (const source of music.sources) {
-  if (!music[source.id as LX.OnlineSource]?.musicSearch) continue
-  state.sources.push(source.id as LX.OnlineSource)
-  state.listInfos[source.id as LX.OnlineSource] = {
+  if (!music[source.id as LX.OnlineMusicSource]?.musicSearch) continue
+  state.sources.push(source.id as LX.OnlineMusicSource)
+  state.listInfos[source.id as LX.OnlineMusicSource] = {
     page: 1,
     maxPage: 0,
     limit: 30,
@@ -51,7 +51,7 @@ for (const source of music.sources) {
     list: [],
     key: '',
   }
-  state.maxPages[source.id as LX.OnlineSource] = 0
+  state.maxPages[source.id as LX.OnlineMusicSource] = 0
 }
 state.sources.push('all')
 

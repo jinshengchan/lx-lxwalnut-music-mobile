@@ -8,6 +8,7 @@ import {
 } from '@/utils/data'
 import { langS2T, toNewMusicInfo, toOldMusicInfo } from '@/utils'
 import { assertApiSupport } from '@/utils/tools'
+import { fetchAndApplyDetailedQuality as fetchQsDetailedQuality } from '@/utils/musicSdk/qs/musicDetail.js'
 import settingState from '@/store/setting/state'
 
 import { requestMsg } from '@/utils/message'
@@ -467,7 +468,7 @@ export const QUALITY_RANK: readonly LX.Quality[] = [
 type QualitySettingKind = 'play' | 'download'
 
 export const getPreferredQuality = (
-  source: LX.OnlineSource,
+  source: LX.OnlineMusicSource,
   kind: QualitySettingKind = 'play'
 ): LX.Quality => {
   if (kind === 'download') {
@@ -520,14 +521,17 @@ export const getPlayQuality = (
     }
   }
 
+  const fallbackQuality = musicInfo.source === 'qs'
+    ? QUALITY_RANK.find((quality) => availableQualities[quality]) ?? '128k'
+    : '128k'
   if (!silent && getLogFilter('player_quality')) {
-    const msg = `preferred=${preferredQuality} -> fallback=128k`
+    const msg = `preferred=${preferredQuality} -> fallback=${fallbackQuality}`
     if (msg !== lastLoggedQualitySelection) {
       lastLoggedQualitySelection = msg
       console.log(`QUALITY_SELECT ${msg}`)
     }
   }
-  return '128k'
+  return fallbackQuality
 }
 
 export const getOnlineOtherSourceMusicUrl = async ({
@@ -541,7 +545,7 @@ export const getOnlineOtherSourceMusicUrl = async ({
   quality?: LX.Quality
   onToggleSource: (musicInfo?: LX.Music.MusicInfoOnline) => void
   isRefresh: boolean
-  retryedSource?: LX.OnlineSource[]
+  retryedSource?: LX.OnlineMusicSource[]
 }): Promise<{
   url: string
   musicInfo: LX.Music.MusicInfoOnline
@@ -600,6 +604,12 @@ export const getOnlineOtherSourceMusicUrl = async ({
 
     if (!assertApiSupport(musicInfo.source)) {
       continue
+    }
+
+    if (musicInfo.source === 'qs') {
+      const detailed: LX.Music.MusicInfoOnline = await fetchQsDetailedQuality(musicInfo)
+      if (!Object.keys(detailed.meta._qualitys ?? {}).length) continue
+      musicInfo = detailed
     }
 
     const preferredQuality = quality ?? getPreferredQuality(musicInfo.source)
@@ -702,7 +712,7 @@ export const getOnlineOtherSourceMusicUrl = async ({
 
 const getUserDefinedSourceList = (
   excludeSourceId?: string,
-  platform?: LX.OnlineSource
+  platform?: LX.OnlineMusicSource
 ): Array<{ id: string; name: string }> => {
   const currentSource = platform
     ? getConfiguredUserApiId(platform)
@@ -940,6 +950,7 @@ const handleGetOnlineMusicUrlInner = async ({
   isRefresh,
   allowToggleSource,
   silent = false,
+  requireExactQuality = false,
 }: {
   musicInfo: LX.Music.MusicInfoOnline
   quality?: LX.Quality
@@ -947,6 +958,7 @@ const handleGetOnlineMusicUrlInner = async ({
   allowToggleSource: boolean
   onToggleSource: (musicInfo?: LX.Music.MusicInfoOnline) => void
   silent?: boolean
+  requireExactQuality?: boolean
 }): Promise<{
   url: string
   musicInfo: LX.Music.MusicInfoOnline
@@ -965,7 +977,7 @@ const handleGetOnlineMusicUrlInner = async ({
     }
   }
 
-  if (!(await global.lx.apiInitPromise[0])) {
+  if (musicInfo.source !== 'qs' && !(await global.lx.apiInitPromise[0])) {
     throw new Error('source init failed')
   }
 
@@ -1040,7 +1052,9 @@ const handleGetOnlineMusicUrlInner = async ({
 
     let reqPromise
     try {
-      reqPromise = musicSdk[musicInfo.source].getMusicUrl(oldMusicInfo, currentQuality).promise
+      reqPromise = musicInfo.source === 'qs'
+        ? musicSdk.qs.getMusicUrl(oldMusicInfo, currentQuality, requireExactQuality).promise
+        : musicSdk[musicInfo.source].getMusicUrl(oldMusicInfo, currentQuality).promise
     } catch (err: any) {
       reqPromise = Promise.reject(err)
     }
@@ -1071,7 +1085,10 @@ const handleGetOnlineMusicUrlInner = async ({
     .sort((a, b) => QUALITY_RANK.indexOf(a) - QUALITY_RANK.indexOf(b))
 
   const startIndex = sortedQualities.indexOf(targetQuality)
-  const fallbackQualities = startIndex >= 0 ? sortedQualities.slice(startIndex) : sortedQualities
+  const fallbackQualities =
+    musicInfo.source === 'qs' && !requireExactQuality && !sortedQualities.length
+      ? [targetQuality]
+      : startIndex >= 0 ? sortedQualities.slice(startIndex) : sortedQualities
 
   return tryGetMusicUrlWithFallback(fallbackQualities)
     .then(({ url, type, isQualityFallback }) => {
@@ -1097,7 +1114,7 @@ export const getOnlineOtherSourcePicUrl = async ({
   musicInfos: LX.Music.MusicInfoOnline[]
   onToggleSource: (musicInfo?: LX.Music.MusicInfoOnline) => void
   isRefresh: boolean
-  retryedSource?: LX.OnlineSource[]
+  retryedSource?: LX.OnlineMusicSource[]
 }): Promise<{
   url: string
   musicInfo: LX.Music.MusicInfoOnline
@@ -1236,7 +1253,7 @@ export const getOnlineOtherSourceLyricInfo = async ({
   musicInfos: LX.Music.MusicInfoOnline[]
   onToggleSource: (musicInfo?: LX.Music.MusicInfoOnline) => void
   isRefresh: boolean
-  retryedSource?: LX.OnlineSource[]
+  retryedSource?: LX.OnlineMusicSource[]
 }): Promise<{
   lyricInfo: LX.Music.LyricInfo | LX.Player.LyricInfo
   musicInfo: LX.Music.MusicInfoOnline

@@ -7,6 +7,7 @@ import CheckBox from '@/components/common/CheckBox'
 import { getLastSelectQuality, saveLastSelectQuality } from '@/utils/data'
 import { addTask as addDownloadTask } from '@/core/download'
 import { fetchAndApplyDetailedQuality } from '@/utils/musicSdk/wy/musicDetail.js'
+import { fetchAndApplyDetailedQuality as fetchQsDetailedQuality } from '@/utils/musicSdk/qs/musicDetail.js'
 import { useSettingValue } from '@/store/setting/hook'
 import { getValidOneDriveAuth } from '@/core/oneDrive/auth'
 import { QUALITY_RANK } from '@/core/music/utils'
@@ -64,6 +65,8 @@ export default forwardRef<MusicDownloadModalType, MusicDownloadModalProps>(
     >('local')
     const [playQualityList, setPlayQualityList] = useState<MusicOption[]>([])
     const [visible, setVisible] = useState(false)
+    const [loadingQsQualities, setLoadingQsQualities] = useState(false)
+    const requestId = useRef(0)
     const showOneDriveDownload = useSettingValue('menu.downloadOneDrive')
     const showWebDavDownload = useSettingValue('menu.downloadWebDav')
     const showWyCloudDownload = useSettingValue('menu.downloadWyCloud')
@@ -77,6 +80,7 @@ export default forwardRef<MusicDownloadModalType, MusicDownloadModalProps>(
     useEffect(() => {
       if (!visible || !playQualityList.length) return
 
+      const request = requestId.current
       const applyLastQuality = async () => {
         if (selectedInfo.current.source === 'bilibili') {
           const quality192k = playQualityList.find((q) => q.id === '192k')
@@ -85,7 +89,7 @@ export default forwardRef<MusicDownloadModalType, MusicDownloadModalProps>(
         }
 
         const lastQuality = await getLastSelectQuality()
-        if (hasUserSelectedQuality.current) return
+        if (requestId.current !== request || hasUserSelectedQuality.current) return
         const qualityExists = playQualityList.some((q) => q.id === lastQuality)
         selectQuality(qualityExists ? lastQuality : playQualityList[0].id)
       }
@@ -95,16 +99,16 @@ export default forwardRef<MusicDownloadModalType, MusicDownloadModalProps>(
 
     const calcQualitys = (musicInfo: LX.Music.MusicInfo) => {
       const names = new Map<LX.Quality, string>([
-        ['128k', global.i18n.t('128k')],
+        ['128k', musicInfo.source === 'qs' ? '普通音质 AAC' : global.i18n.t('128k')],
         ['192k', '192k'],
-        ['320k', global.i18n.t('320k')],
+        ['320k', musicInfo.source === 'qs' ? '高品音质 AAC' : global.i18n.t('320k')],
         ['flac', global.i18n.t('flac')],
         ['hires', global.i18n.t('hires')],
         ['atmos', global.i18n.t('atmos')],
         ['atmos_plus', global.i18n.t('atmos_plus')],
-        ['master', global.i18n.t('master')],
+        ['master', musicInfo.source === 'qs' ? '原始音质' : global.i18n.t('master')],
       ])
-      const qualitys = musicInfo.meta?.qualitys ?? []
+      const qualitys = musicInfo.source === 'local' ? [] : musicInfo.meta?.qualitys ?? []
       const qualityMap = new Map(
         qualitys.map(({ type, size }) => [
           type,
@@ -121,10 +125,13 @@ export default forwardRef<MusicDownloadModalType, MusicDownloadModalProps>(
 
     useImperativeHandle(ref, () => ({
       async show(info) {
+        const request = ++requestId.current
         hasUserSelectedQuality.current = false
         selectedInfo.current = info
         titleRef.current?.updateTitle(info)
-        calcQualitys(info)
+        setLoadingQsQualities(info.source === 'qs')
+        if (info.source === 'qs') setPlayQualityList([])
+        else calcQualitys(info)
 
         if (visible) {
           alertRef.current?.setVisible(true)
@@ -139,10 +146,16 @@ export default forwardRef<MusicDownloadModalType, MusicDownloadModalProps>(
             true
           )
 
-          if (detailedInfo.meta._full) {
+          if (requestId.current === request && detailedInfo.meta._full) {
             selectedInfo.current = detailedInfo
             calcQualitys(detailedInfo)
           }
+        } else if (info.source === 'qs') {
+          const detailedInfo = await fetchQsDetailedQuality(info)
+          if (requestId.current !== request) return
+          selectedInfo.current = detailedInfo
+          calcQualitys(detailedInfo)
+          setLoadingQsQualities(false)
         }
       },
     }))
@@ -154,6 +167,9 @@ export default forwardRef<MusicDownloadModalType, MusicDownloadModalProps>(
     }, [visible])
 
     const handleDownloadMusic = async () => {
+      const request = requestId.current
+      const info = selectedInfo.current
+      if (info.source === 'qs' && !playQualityList.length) return
       const target =
         selectedTarget === 'webdav'
           ? 'webdav'
@@ -177,10 +193,14 @@ export default forwardRef<MusicDownloadModalType, MusicDownloadModalProps>(
         toast('未设置网易云 Cookie，请先登录网易云音乐', 'long')
         return
       }
-      const quality = selectedQualityRef.current
+      if (requestId.current !== request) return
+      const quality =
+        info.source === 'qs' && !playQualityList.some(({ id }) => id === selectedQualityRef.current)
+          ? playQualityList[0].id
+          : selectedQualityRef.current
       void saveLastSelectQuality(quality)
       alertRef.current?.setVisible(false)
-      addDownloadTask(selectedInfo.current, quality, false, target)
+      addDownloadTask(info, quality, false, target)
       setTimeout(() => {
         selectQuality(selectedInfo.current.source === 'bilibili' ? '192k' : '128k')
         setSelectedTarget('local')
@@ -255,6 +275,9 @@ export default forwardRef<MusicDownloadModalType, MusicDownloadModalProps>(
             </View>
           ) : null}
           <View style={styles.list}>
+            {selectedInfo.current.source === 'qs' && !playQualityList.length ? (
+              <Text>{loadingQsQualities ? global.i18n.t('loading') : '未查到可用音质'}</Text>
+            ) : null}
             {playQualityList.map((item) => (
               <Item
                 name={item.name + (item.size ? ` (${item.size})` : '')}

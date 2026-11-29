@@ -6,7 +6,7 @@ declare global {
     type AddMusicLocationType = 'top' | 'bottom'
     type DownloadFileNameFormat = '歌名 - 歌手' | '歌手 - 歌名' | '歌名'
     type OnlineModuleKey = 'home' | 'songlist' | 'leaderboard' | 'search'
-    type OnlinePlatformId = OnlineSource | 'bilibili'
+    type OnlinePlatformId = OnlineMusicSource | 'bilibili'
     type OnlinePlatformVisibility = Partial<
       Record<OnlinePlatformId, Partial<Record<OnlineModuleKey, boolean>>>
     >
@@ -45,7 +45,7 @@ declare global {
        */
       'common.apiSource': string
       'common.apiSourceMode': 'global' | 'platform'
-      'common.apiSourceBySource': Partial<Record<LX.OnlineSource, string>>
+      'common.apiSourceBySource': Partial<Record<LX.OnlineMusicSource, string>>
 
       'common.shareType': 'system' | 'clipboard'
 
@@ -179,12 +179,12 @@ declare global {
 
       'player.playQuality': LX.Quality
       'player.playQualityMode': 'global' | 'platform'
-      'player.playQualityBySource': Partial<Record<LX.OnlineSource, LX.Quality>>
+      'player.playQualityBySource': Partial<Record<LX.OnlineMusicSource, LX.Quality>>
       'player.relayEnabled': boolean
       'player.relayBySource': Partial<Record<LX.OnlineSource, LX.OnlineSource | 'none'>>
       'download.quality': LX.Quality
       'download.qualityMode': 'global' | 'platform'
-      'download.qualityBySource': Partial<Record<LX.OnlineSource, LX.Quality>>
+      'download.qualityBySource': Partial<Record<LX.OnlineMusicSource, LX.Quality>>
 
       'player.isCoverCircular': boolean
 

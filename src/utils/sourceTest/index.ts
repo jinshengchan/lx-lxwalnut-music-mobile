@@ -12,6 +12,7 @@ import type { QualityResult, SearchMode, SingleSourceTestResult, TestMode } from
 import {
   buildMusicInfo,
   buildOldMusicInfo,
+  enrichQsQuality,
   enrichWyQuality,
   getMusicUrlWithTimeout,
 } from './request'
@@ -74,7 +75,7 @@ export const testSource = async ({
 
   const sourceApis = global.lx.apis?.[source.id]
   const isSupported =
-    (global.lx.qualityList?.[source.id]?.length ?? 0) > 0 || !!sourceApis?.getMusicUrl
+    source.id === 'qs' || (global.lx.qualityList?.[source.id]?.length ?? 0) > 0 || !!sourceApis?.getMusicUrl
   if (!isSupported) {
     sourceTestLog.event(
       `[${source.name}] 当前音源不支持该平台，跳过测试`,
@@ -167,6 +168,11 @@ export const testSource = async ({
       await enrichWyQuality(oldMusicInfo, songId)
     }
 
+    if (source.id === 'qs' && !byId) {
+      // 汽水搜索结果不带体积，按 seo_track 的 video_meta.size 补一份预期大小
+      await enrichQsQuality(oldMusicInfo, musicInfoForApi)
+    }
+
     const { qualitySizes, qualitySizesNum } = extractQualitySizes(oldMusicInfo._types)
     sourceTestLog.event(
       `[${source.name}] 元数据音质: ${JSON.stringify(qualitySizes)}`,
@@ -191,6 +197,7 @@ export const testSource = async ({
       }
 
       const quality = qualityLevels[i]
+      if (source.id === 'qs' && !oldMusicInfo._types[quality]) continue
       const qualityStartTime = Date.now()
 
       if (i > 0) {

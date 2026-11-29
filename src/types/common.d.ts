@@ -2,7 +2,8 @@
 
 declare namespace LX {
   type OnlineSource = 'kw' | 'kg' | 'tx' | 'wy' | 'mg'
-  type Source = OnlineSource | 'local'
+  type OnlineMusicSource = OnlineSource | 'qs'
+  type Source = OnlineMusicSource | 'local'
   type Quality = '128k' | '320k' | 'flac' | 'hires' | 'atmos' | 'atmos_plus' | 'master'
   type QualityList = Partial<Record<LX.Source, LX.Quality[]>>
 

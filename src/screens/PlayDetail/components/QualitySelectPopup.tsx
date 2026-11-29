@@ -6,6 +6,7 @@ import { QUALITY_RANK } from '@/core/music/utils'
 import playerState from '@/store/player/state'
 import playerAction from '@/store/player/action'
 import { setStatusText } from '@/core/player/playStatus'
+import { fetchActualQualities } from '@/utils/musicSdk/qs/musicDetail.js'
 
 export interface QualitySelectPopupType {
   show: () => void
@@ -57,13 +58,29 @@ const formatSize = (size: number | string | null | undefined): string => {
 
 export default forwardRef<QualitySelectPopupType, { compact?: boolean }>(
   ({ compact = false }, ref) => {
-    const [visible, setVisible] = useState(false)
     const [selectedQuality, setSelectedQuality] = useState<LX.Quality>(playerState.playQuality)
+    const [qsQualities, setQsQualities] = useState<{
+      id: string
+      values: Record<string, { size: string | null; format: string }>
+    } | null>(null)
+    const requestId = useRef(0)
     const modalRef = useRef<ModalType>(null)
 
     useImperativeHandle(ref, () => ({
       show() {
+        const request = ++requestId.current
         setSelectedQuality(playerState.playQuality)
+        const info = playerState.playMusicInfo.musicInfo
+        if (info && !('progress' in info) && info.source === 'qs') {
+          setQsQualities(null)
+          void fetchActualQualities(info).then((values) => {
+            if (requestId.current === request && playerState.playMusicInfo.musicInfo?.id === info.id) {
+              setQsQualities({ id: info.id, values })
+            }
+          })
+        } else {
+          setQsQualities(null)
+        }
         modalRef.current?.setVisible(true)
       },
     }))
@@ -71,15 +88,18 @@ export default forwardRef<QualitySelectPopupType, { compact?: boolean }>(
     const handleSelect = useCallback(async (quality: LX.Quality) => {
       const musicInfo = playerState.playMusicInfo.musicInfo
       if (!musicInfo) return
+      if ('progress' in musicInfo) return
+      if (
+        musicInfo.source === 'qs' &&
+        (qsQualities?.id !== musicInfo.id || !qsQualities.values[quality])
+      ) return
 
       console.log(`USER_SELECT_QUALITY event=begin`)
       console.log(
         `USER_SELECT_QUALITY event=context song=${musicInfo.name} singer=${musicInfo.singer}`
       )
       console.log(`USER_SELECT_QUALITY event=context source=${musicInfo.source}`)
-      console.log(
-        `[PLAYER][quality_user] available_qualities: ${Object.keys(musicInfo.meta._qualitys ?? {}).join(', ')}`
-      )
+
       console.log(`USER_SELECT_QUALITY event=context_end`)
 
       modalRef.current?.setVisible(false)
@@ -89,25 +109,35 @@ export default forwardRef<QualitySelectPopupType, { compact?: boolean }>(
       setStatusText(`尝试切换 ${quality.toUpperCase()}`)
 
       const { setMusicUrl } = await import('@/core/player/player')
-      setMusicUrl(musicInfo, true)
+      if (playerState.playMusicInfo.musicInfo?.id === musicInfo.id) setMusicUrl(musicInfo, true)
 
       console.log(`USER_SELECT_QUALITY event=end`)
-    }, [])
+    }, [qsQualities])
 
-    const musicInfo = playerState.playMusicInfo.musicInfo
-    const availableQualities: QualityItem[] = musicInfo?.meta?._qualitys
+    const playingInfo = playerState.playMusicInfo.musicInfo
+    const musicInfo = playingInfo && !('progress' in playingInfo) && playingInfo.source !== 'local'
+      ? playingInfo
+      : undefined
+    const isQs = musicInfo?.source === 'qs'
+    const qualitySource: Record<string, { size?: number | string | null }> | undefined =
+      isQs
+        ? qsQualities?.id === musicInfo.id ? qsQualities.values : undefined
+        : musicInfo?.meta?._qualitys
+    const availableQualities: QualityItem[] = qualitySource
       ? [...QUALITY_RANK]
           .reverse()
-          .filter((q) => (musicInfo.meta._qualitys as Record<string, unknown>)[q])
+          .filter((q) => qualitySource[q])
           .map((q) => {
-            const qInfo = (
-              musicInfo.meta._qualitys as Record<string, { size?: number | string | null }>
-            )[q]
+            const qInfo = qualitySource[q]
             const labelInfo = QUALITY_LABELS[q] || { prefix: '', name: q.toUpperCase() }
             return {
               quality: q,
-              label: labelInfo.prefix,
-              name: labelInfo.name,
+              label: isQs && q === 'master' ? '原始音质 ' : labelInfo.prefix,
+              name: isQs
+                ? q === 'flac' || q === 'master'
+                  ? qsQualities?.values[q]?.format.toUpperCase() ?? labelInfo.name
+                  : 'AAC'
+                : labelInfo.name,
               size: formatSize(qInfo?.size),
             }
           })
@@ -125,7 +155,12 @@ export default forwardRef<QualitySelectPopupType, { compact?: boolean }>(
             onPress={() => {}}
             style={[styles.container, compact && styles.containerCompact]}
           >
-            {availableQualities.map((item, index) => (
+            {isQs && !availableQualities.length ? (
+              <Text style={styles.qualityLabel}>
+                {qualitySource ? '未查到可用音质' : global.i18n.t('loading')}
+              </Text>
+            ) : null}
+            {availableQualities.map((item) => (
               <TouchableOpacity
                 key={item.quality}
                 style={[

@@ -34,6 +34,7 @@ import {
 
 import { getLogFilter } from '@/utils/debugLog'
 import { fetchAndApplyDetailedQuality } from '@/utils/musicSdk/wy/musicDetail.js'
+import { fetchAndApplyDetailedQuality as fetchQsDetailedQuality } from '@/utils/musicSdk/qs/musicDetail.js'
 import { fetchAndApplyTxDetailedQuality } from '@/utils/musicSdk/tx/musicDetail.js'
 import { fetchAndApplyKgDetailedQuality } from '@/utils/musicSdk/kg/musicDetail.js'
 
@@ -68,6 +69,7 @@ type GetOnlineMusicUrlParams = {
   onToggleSource?: (musicInfo?: LX.Music.MusicInfoOnline) => void
   silent?: boolean
   isPreload?: boolean
+  requireExactQuality?: boolean
 }
 
 const getMusicUrlInner = async ({
@@ -78,6 +80,7 @@ const getMusicUrlInner = async ({
   onToggleSource = () => {},
   silent = false,
   isPreload = false,
+  requireExactQuality = false,
 }: GetOnlineMusicUrlParams): Promise<string> => {
   // }
 
@@ -187,6 +190,13 @@ const getMusicUrlInner = async ({
     }
   }
 
+  if (currentMusicInfo.source === 'qs') {
+    currentMusicInfo = await fetchQsDetailedQuality(currentMusicInfo, preferredQuality)
+    if (requireExactQuality && !currentMusicInfo.meta._qualitys[preferredQuality]) {
+      throw new Error('汽水音乐没有可验证的所选音质')
+    }
+  }
+
   const targetQuality = getPlayQuality(preferredQuality, currentMusicInfo, silent)
 
   const enableCacheValidation = settingState.setting['player.enableCacheValidation']
@@ -274,6 +284,7 @@ const getMusicUrlInner = async ({
       isRefresh,
       allowToggleSource,
       silent,
+      requireExactQuality,
     })
     const resultMusicInfo = result.musicInfo ?? currentMusicInfo
     const identityError = getMusicUrlIdentityError(
@@ -299,7 +310,7 @@ const getMusicUrlInner = async ({
             `URL_CACHE event=save declared=true quality=${result.quality} url=${result.url}`
           )
         saveUrl(currentMusicInfo, result.quality, result.url)
-      } else if (shouldSaveCache) {
+      } else if (shouldSaveCache && currentMusicInfo.source !== 'qs') {
         if (!silent)
           console.log(
             `URL_CACHE event=save declared=false fallback_quality=${targetQuality} url=${result.url}`
@@ -381,7 +392,13 @@ export const getLyricInfo = async ({
     cachedLyricInfo = await getCachedLyricInfo(musicInfo)
     if (cachedLyricInfo) {
       const hasTranslation = !!(cachedLyricInfo.tlyric && cachedLyricInfo.tlyric.trim().length > 0)
-      if (hasTranslation || musicInfo.source !== 'tx') {
+      // 汽水旧缓存只存了行级歌词，或者存的是没有强制标记的逐字歌词，命中后会一直
+      // 看不到逐字，这里强制回源一次；新缓存带 [lx:force-word] 或确认无逐字时正常命中。
+      const needsQsWordLyric =
+        musicInfo.source === 'qs' &&
+        cachedLyricInfo.lxlyric !== '' &&
+        !cachedLyricInfo.lxlyric?.startsWith('[lx:force-word]')
+      if (!needsQsWordLyric && (hasTranslation || musicInfo.source !== 'tx')) {
         if (getLogFilter('lyric')) {
           console.log(
             `[LYRIC][parse] cache_hit | source=${musicInfo.source} id=${musicInfo.id} | ${musicInfo.name} - ${musicInfo.singer}`

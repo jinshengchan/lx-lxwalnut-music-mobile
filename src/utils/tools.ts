@@ -166,7 +166,7 @@ export const openAccelUrl = async (url: string): Promise<void> => {
 }
 
 export const assertApiSupport = (source: LX.Source): boolean => {
-  return source == 'local' || source == 'bilibili' || global.lx.qualityList[source] != null
+  return source == 'local' || source == 'bilibili' || source == 'qs' || global.lx.qualityList[source] != null
 }
 
 export const exitApp = () => {

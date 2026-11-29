@@ -1,21 +1,24 @@
 import RNFetchBlob from 'rn-fetch-blob'
 import { Buffer } from 'buffer'
 import { toMD5, toast, requestStoragePermission, confirmDialog } from '@/utils/tools'
-import { getMusicUrl, getLyricInfo } from '@/core/music'
+import { getMusicUrl, getLyricInfo, getPicPath } from '@/core/music'
 import { confirmQualityBySize, findSuspectedQualityBySize } from '@/core/music/urlValidator'
 import {
   getFileExtension,
   getFileExtensionFromUrl,
+  extractAudioExtensionFromUrl,
 } from '@/screens/Home/Views/Mylist/MusicList/download/utils'
 import { mergeLyrics } from '@/screens/Home/Views/Mylist/MusicList/download/lrcTool'
 import { writeFile, unlink, existsFile } from '@/utils/fs'
-import { writeMetadata, writePic, writeLyric } from '@/utils/localMediaMetadata'
+import { renameDownloadFile } from '@/utils/nativeModules/utils'
+import { QS_MEDIA_HEADERS } from '@/utils/musicSdk/qs/musicDetail.js'
+import { writeMetadata, writeAllMetadata, writePic, writeLyric } from '@/utils/localMediaMetadata'
 import settingState from '@/store/setting/state'
 import downloadState from '@/store/download/state'
 import downloadActions from '@/store/download/action'
 import { filterFileName, sizeFormate } from '@/utils'
 import { getPreferredQuality } from '@/core/music/utils'
-import { getPicUrl } from '@/core/music/online'
+import { getPicUrl, getMusicUrl as getQsOnlineMusicUrl } from '@/core/music/online'
 import wySdk from '@/utils/musicSdk/wy'
 import bilibiliSdk from '@/utils/musicSdk/bilibili'
 import {
@@ -81,6 +84,7 @@ const WY_MEDIA_HEADERS = {
   'User-Agent': '',
 }
 const getDownloadHeaders = (task: DownloadTask) => {
+  if (task.musicInfo.source === 'qs') return QS_MEDIA_HEADERS
   return task.musicInfo.source === 'wy' ? WY_MEDIA_HEADERS : DOWNLOAD_HEADERS
 }
 let currentDownloadTask: any | null = null
@@ -111,9 +115,90 @@ const downloadCoverToFile = async (picUrl: string, picPath: string): Promise<voi
 
 const getTaskTarget = (task: DownloadTask): DownloadTarget => task.target ?? 'local'
 
-const getTaskAudioFileName = (task: DownloadTask) => {
-  const fileExt = task.filePath.substring(task.filePath.lastIndexOf('.') + 1).toLowerCase()
-  return `${task.fileName}.${fileExt || getFileExtension(task.quality)}`
+const getTaskAudioFileName = (task: DownloadTask, filePath: string) => {
+  const fileExt = filePath.substring(filePath.lastIndexOf('.') + 1).toLowerCase()
+  return `${task.fileName}.${fileExt || getFileExtension(task.quality, task.musicInfo.source)}`
+}
+
+const AUDIO_HEADER_BYTES = 16
+
+// readStream 在这个版本的 rn-fetch-blob 里没有 close，提前退出也会把整个文件读完；
+// slice 只拷前 16 字节，成本可以忽略。
+const readFileHeader = async (filePath: string): Promise<Buffer> => {
+  const tempPath = `${RNFetchBlob.fs.dirs.CacheDir}/lx_head_${Date.now()}_${Math.random()
+    .toString(36)
+    .slice(2, 8)}`
+  try {
+    await RNFetchBlob.fs.slice(filePath, tempPath, 0, AUDIO_HEADER_BYTES)
+    const base64: string = await RNFetchBlob.fs.readFile(tempPath, 'base64')
+    return typeof base64 === 'string' ? Buffer.from(base64, 'base64') : Buffer.alloc(0)
+  } catch {
+    return Buffer.alloc(0)
+  } finally {
+    await unlink(tempPath).catch(() => {})
+  }
+}
+
+const detectAudioExtension = (header: Buffer): string | null => {
+  if (header.length < 12) return null
+  const ascii = (start: number, end: number) => header.slice(start, end).toString('ascii')
+  if (ascii(4, 8) === 'ftyp') return 'm4a'
+  if (ascii(0, 4) === 'fLaC') return 'flac'
+  if (ascii(0, 4) === 'RIFF' && ascii(8, 12) === 'WAVE') return 'wav'
+  if (ascii(0, 4) === 'OggS') return 'ogg'
+  if (ascii(0, 3) === 'ID3') return 'mp3'
+  if (header[0] === 0xff && (header[1] & 0xe0) === 0xe0) {
+    // Layer 位为 0 是 ADTS AAC，其余按 MPEG 音频帧处理
+    return ((header[1] >> 1) & 0x03) === 0 ? 'aac' : 'mp3'
+  }
+  return null
+}
+
+const renameToAvailablePath = async (filePath: string, targetPath: string): Promise<string> => {
+  const lastSlash = targetPath.lastIndexOf('/')
+  const lastDot = targetPath.lastIndexOf('.')
+  const dir = targetPath.slice(0, lastSlash)
+  const name = targetPath.slice(lastSlash + 1, lastDot)
+  const ext = targetPath.slice(lastDot + 1)
+  let path: string
+  do {
+    path = await getUniqueDownloadFilePath(dir, name, ext)
+  } while (!(await renameDownloadFile(filePath, path)))
+  return path
+}
+
+/**
+ * jaudiotagger 按扩展名挑选读写器：.mp3 里装着 m4a 数据时 AudioFileIO.read 直接抛异常，
+ * 标签、封面、内嵌歌词会一起失败。下载完成后按真实文件头纠正一次扩展名，
+ * 顺带也能修复插件接管后音质档位与实际容器不一致的情况。
+ */
+const ensureAudioFileExtension = async (filePath: string): Promise<string> => {
+  if (!filePath || /^content:\/\//.test(filePath)) return filePath
+  const header = await readFileHeader(filePath).catch(() => Buffer.alloc(0))
+  const detected = detectAudioExtension(header)
+  if (!detected) return filePath
+
+  const lastDot = filePath.lastIndexOf('.')
+  if (lastDot < 0) return filePath
+  const currentExt = filePath.slice(lastDot + 1).toLowerCase()
+  if (currentExt === detected) return filePath
+  // mp4 与 m4a 是同一个容器，改名没有意义
+  if ((currentExt === 'mp4' && detected === 'm4a') || (currentExt === 'm4a' && detected === 'mp4')) {
+    return filePath
+  }
+
+  const targetPath = `${filePath.slice(0, lastDot)}.${detected}`
+  try {
+    const renamedPath = await renameToAvailablePath(filePath, targetPath)
+    await RNFetchBlob.fs.scanFile([{ path: renamedPath }]).catch(() => {})
+    console.log(
+      `[DOWNLOAD][file] ext_fixed from=(${currentExt}) to=(${detected}) path=${renamedPath}`
+    )
+    return renamedPath
+  } catch (e: any) {
+    console.warn(`[DOWNLOAD][file] ext_fix_failed from=(${currentExt}) to=(${detected})`, e?.message)
+    return filePath
+  }
 }
 
 /**
@@ -237,6 +322,14 @@ const startDownload = async (task: DownloadTask) => {
         removeTask(task.id)
         return
       }
+    } else if (task.musicInfo.source === 'qs') {
+      url = await getQsOnlineMusicUrl({
+        musicInfo: task.musicInfo,
+        quality: task.quality,
+        isRefresh: true,
+        allowToggleSource: false,
+        requireExactQuality: true,
+      })
     } else {
       url = await getMusicUrl({ musicInfo: task.musicInfo, quality: task.quality, isRefresh: true })
     }
@@ -255,7 +348,8 @@ const startDownload = async (task: DownloadTask) => {
     return
   }
 
-  const urlExtension = getFileExtensionFromUrl(url)
+  // 只认 URL 里真实存在的扩展名；汽水这类无扩展名的直链必须保留任务里按音质算出的容器
+  const urlExtension = extractAudioExtensionFromUrl(url)
   const taskExt = task.filePath.substring(task.filePath.lastIndexOf('.') + 1).toLowerCase()
   const taskBaseName = task.filePath
     .substring(task.filePath.lastIndexOf('/') + 1)
@@ -263,10 +357,10 @@ const startDownload = async (task: DownloadTask) => {
 
   let downloadFilePath = task.filePath
   if (isBilibiliSource && urlExtension) {
-    downloadFilePath = `${downloadDir}/${taskBaseName}.download.${urlExtension}`
+    downloadFilePath = `${downloadDir}/${taskBaseName}.${task.id}.download.${urlExtension}`
     console.log(`DOWNLOAD event=temp_path_download source=bilibili path=${downloadFilePath}`)
   } else if (urlExtension && urlExtension !== taskExt) {
-    downloadFilePath = `${downloadDir}/${taskBaseName}.download.${urlExtension}`
+    downloadFilePath = `${downloadDir}/${taskBaseName}.${task.id}.download.${urlExtension}`
     finalFilePath = `${downloadDir}/${taskBaseName}.${urlExtension}`
     console.log(
       `[DOWNLOAD][file] url_extension_mismatch url_ext=(${urlExtension}) task_ext=(${taskExt}) action=use_real_ext: ${downloadFilePath} -> ${finalFilePath}`
@@ -345,23 +439,44 @@ const startDownload = async (task: DownloadTask) => {
       })
 
       const res = await downloadTask
+      if (task.musicInfo.source === 'qs') {
+        const status = res.info().status
+        if (status < 200 || status >= 300) {
+          await unlink(res.path()).catch(() => {})
+          throw new Error(`汽水音乐下载失败 HTTP ${status}`)
+        }
+        const extension = detectAudioExtension(await readFileHeader(res.path()))
+        if (
+          !extension ||
+          (task.quality === 'flac' && extension !== 'flac') ||
+          (task.quality === 'master' && extension !== 'wav' && extension !== 'flac')
+        ) {
+          await unlink(res.path()).catch(() => {})
+          throw new Error('汽水音乐返回的音频格式与所选音质不符')
+        }
+      }
       downloadedFilePath = res.path()
       console.log('DOWNLOAD event=finished path=', downloadedFilePath)
     }
 
     if (finalFilePath !== downloadedFilePath) {
       try {
-        await RNFetchBlob.fs.mv(downloadedFilePath, finalFilePath)
-        downloadedFilePath = finalFilePath
+        downloadedFilePath = await renameToAvailablePath(downloadedFilePath, finalFilePath)
         console.log(`DOWNLOAD event=rename_to_final path=${downloadedFilePath}`)
       } catch (renameError) {
         console.warn('DOWNLOAD event=rename_failed error=', renameError)
       }
     }
-    downloadActions.updateTask(task.id, { localFilePath: downloadedFilePath })
+    if (task.musicInfo.source === 'qs') {
+      downloadedFilePath = await ensureAudioFileExtension(downloadedFilePath)
+    }
+    downloadActions.updateTask(task.id, {
+      filePath: downloadedFilePath,
+      localFilePath: downloadedFilePath,
+    })
 
     const qualitySizes = (task.musicInfo as any).meta?._qualitys
-    if (qualitySizes && downloadTotal > 0) {
+    if (task.musicInfo.source !== 'qs' && qualitySizes && downloadTotal > 0) {
       const actualSizeMB = downloadTotal / (1024 * 1024)
       const matched =
         confirmQualityBySize(
@@ -395,7 +510,7 @@ const startDownload = async (task: DownloadTask) => {
     if (getTaskTarget(task) === 'onedrive') {
       const config = await getOneDriveConfig()
       const downloadFolder = getOneDriveDownloadFolder(config)
-      const uploadFileName = getTaskAudioFileName(task)
+      const uploadFileName = getTaskAudioFileName(task, downloadedFilePath)
       const lyricPath =
         downloadedFilePath.substring(0, downloadedFilePath.lastIndexOf('.')) + '.lrc'
       try {
@@ -449,7 +564,7 @@ const startDownload = async (task: DownloadTask) => {
         return
       }
     } else if (getTaskTarget(task) === 'webdav') {
-      const uploadFileName = getTaskAudioFileName(task)
+      const uploadFileName = getTaskAudioFileName(task, downloadedFilePath)
       const lyricPath =
         downloadedFilePath.substring(0, downloadedFilePath.lastIndexOf('.')) + '.lrc'
       try {
@@ -581,8 +696,79 @@ const startDownload = async (task: DownloadTask) => {
   }
 }
 
+const writeWavMetadata = async (task: DownloadTask, filePath: string, retry = false) => {
+  const settings = settingState.setting
+  const status = { ...task.metadataStatus }
+  const writeTags = settings['download.writeMetadata'] && (!retry || status.tags !== 'success')
+  const writeCover = settings['download.writePicture'] && (!retry || status.cover !== 'success')
+  const writeLyrics = !retry || status.lyric !== 'success'
+  const embed = writeLyrics && settings['download.writeEmbedLyric']
+  const sidecar = writeLyrics && settings['download.writeLyric']
+  let coverPath = ''
+  let coverReady = false
+  let lyric = ''
+  let sidecarReady = !sidecar
+
+  try {
+    if (writeCover) {
+      try {
+        const url = await getPicPath({ musicInfo: task.musicInfo })
+        const ext = getFileExtensionFromUrl(url) || 'jpg'
+        coverPath = `${RNFetchBlob.fs.dirs.CacheDir}/lx_wav_pic_${task.id}_${Date.now()}_${Math.random().toString(36).slice(2)}.${ext}`
+        await downloadCoverToFile(url, coverPath)
+        coverReady = true
+      } catch (error) {
+        status.cover = 'fail'
+        console.warn('[DOWNLOAD] wav_cover_prepare_failed', error)
+      }
+    }
+
+    if (embed || sidecar) {
+      try {
+        const info = await getLyricInfo({ musicInfo: task.musicInfo as LX.Music.MusicInfoOnline })
+        const roma = settings['download.writeRomaLyric'] ? info.rlyric : null
+        lyric = mergeLyrics(info.lyric, info.tlyric, roma) || ''
+        if (sidecar && lyric) {
+          await writeFile(filePath.slice(0, filePath.lastIndexOf('.')) + '.lrc', lyric)
+          sidecarReady = true
+        }
+      } catch (error) {
+        console.warn('[DOWNLOAD] wav_lyric_prepare_failed', error)
+      }
+    }
+
+    const metadata = writeTags ? {
+      name: settings['download.writeAlias'] && task.musicInfo.alias
+        ? `${task.musicInfo.name} (${task.musicInfo.alias})`
+        : task.musicInfo.name,
+      singer: task.musicInfo.singer,
+      albumName: task.musicInfo.meta.albumName ?? '',
+    } : {}
+    let committed = false
+    if (writeTags || coverReady || (embed && lyric)) {
+      try {
+        await writeAllMetadata(filePath, metadata, coverReady ? coverPath : '', embed ? lyric : '')
+        committed = true
+      } catch (error) {
+        console.warn('[DOWNLOAD] wav_all_metadata_failed', error)
+      }
+    }
+    if (writeTags) status.tags = committed ? 'success' : 'fail'
+    if (writeCover) status.cover = coverReady && committed ? 'success' : 'fail'
+    if (embed || sidecar) {
+      status.lyric = lyric && sidecarReady && (!embed || committed) ? 'success' : 'fail'
+    }
+    return status
+  } finally {
+    if (coverPath) await unlink(coverPath).catch(() => {})
+  }
+}
+
 const handleMetadata = async (task: DownloadTask, filePath: string) => {
-  const fileExt = filePath.substring(filePath.lastIndexOf('.') + 1).toLowerCase()
+  if (filePath.toLowerCase().endsWith('.wav')) {
+    downloadActions.updateTask(task.id, { metadataStatus: await writeWavMetadata(task, filePath) })
+    return
+  }
 
   if (settingState.setting['download.writeMetadata']) {
     try {
@@ -684,10 +870,22 @@ const retryMetadata = async (taskId: string) => {
   }
 
   toast('正在尝试重新获取元信息...')
-  const filePath = task.filePath
+  let filePath = task.filePath
   const metadataStatus = { ...task.metadataStatus }
 
-  const fileExt = filePath.substring(filePath.lastIndexOf('.') + 1).toLowerCase()
+  // 已经下到本地的旧任务（比如汽水被存成 .mp3 实际是 m4a）也能靠重试自愈
+  const fixedFilePath = task.musicInfo.source === 'qs' ? await ensureAudioFileExtension(filePath) : filePath
+  if (fixedFilePath !== filePath) {
+    filePath = fixedFilePath
+    downloadActions.updateTask(task.id, { filePath, localFilePath: filePath })
+  }
+
+  if (filePath.toLowerCase().endsWith('.wav')) {
+    const status = await writeWavMetadata(task, filePath, true)
+    downloadActions.updateTask(task.id, { metadataStatus: status })
+    toast(Object.values(status).includes('fail') ? '部分元信息修复失败，请检查日志' : '元信息已全部修复成功！')
+    return
+  }
 
   if (metadataStatus.tags === 'fail' && settingState.setting['download.writeMetadata']) {
     try {
@@ -963,7 +1161,7 @@ export const addTask = async (
   target: DownloadTarget = 'local',
   duplicateMode: DuplicateDownloadMode = 'ask'
 ) => {
-  let extension = getFileExtension(quality)
+  let extension = getFileExtension(quality, musicInfo.source)
   if (musicInfo.source === 'bilibili') extension = 'mp3'
   if (musicInfo.source === 'local') {
     const localExtension = await getLocalSourceExtension(musicInfo)
@@ -1003,7 +1201,7 @@ export const addTask = async (
     if (duplicateMode === 'ask') {
       const overwrite = await confirmDialog({
         title: '重复下载',
-        message: `“${musicInfo.name}”的${quality.toUpperCase()}下载记录已存在，是否重新下载并覆盖？`,
+        message: `“${musicInfo.name}”的${quality.toUpperCase()}下载记录已存在，是否重新下载？`,
         cancelButtonText: '否',
         confirmButtonText: '是',
       })
@@ -1017,9 +1215,7 @@ export const addTask = async (
   const filePath =
     target !== 'local'
       ? `${downloadDir}/lx_upload_${id}.${extension}`
-      : existingTask
-        ? existingTask.filePath
-        : await getUniqueDownloadFilePath(downloadDir, fileName, extension)
+      : await getUniqueDownloadFilePath(downloadDir, fileName, extension)
 
   const task: DownloadTask = {
     id,

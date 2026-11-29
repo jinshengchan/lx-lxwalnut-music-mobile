@@ -22,6 +22,8 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
+import android.system.ErrnoException;
+import android.system.Os;
 import android.util.Log;
 import android.view.Display;
 import android.view.View;
@@ -1524,6 +1526,28 @@ public class UtilsModule extends ReactContextBaseJavaModule {
     } catch (Exception e) {
       Log.e("UtilsModule", "openAppUninstallActivity failed: " + e.getMessage());
       promise.resolve(false);
+    }
+  }
+
+  @ReactMethod
+  public void renameDownloadFile(String fromPath, String toPath, Promise promise) {
+    File source = new File(fromPath);
+    File destination = new File(toPath);
+    try {
+      if (!destination.createNewFile()) {
+        promise.resolve(false);
+        return;
+      }
+      boolean renamed = false;
+      try {
+        Os.rename(source.getPath(), destination.getPath());
+        renamed = true;
+      } finally {
+        if (!renamed) destination.delete();
+      }
+      promise.resolve(true);
+    } catch (java.io.IOException | ErrnoException | SecurityException error) {
+      promise.reject("DOWNLOAD_RENAME_FAILED", error);
     }
   }
 

@@ -24,6 +24,11 @@ export const getWIFIIPV4Address = UtilsModule.getWIFIIPV4Address as () => Promis
 
 export const getUiMode = UtilsModule.getUiMode as () => Promise<number>
 
+export const renameDownloadFile = UtilsModule.renameDownloadFile as (
+  fromPath: string,
+  toPath: string
+) => Promise<boolean>
+
 export const startProxyServer = UtilsModule.startProxyServer as (port: number) => Promise<number>
 export const stopProxyServer = UtilsModule.stopProxyServer as () => Promise<void>
 export const activateProxySession = async (
