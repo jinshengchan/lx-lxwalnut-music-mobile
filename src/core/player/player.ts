@@ -858,19 +858,15 @@ const debouncePlay = (musicInfo: LX.Player.PlayMusic) => {
   applyLyric(musicInfo)
 }
 
+let playerPermissionsChecked = false
+
 export const handlePlay = async () => {
-  if (!isInitialized()) {
+  if (!isInitialized() || !playerPermissionsChecked) {
     await checkNotificationPermission()
     void checkIgnoringBatteryOptimization()
-    await playerInitial({
-      volume: settingState.setting['player.volume'],
-      playRate: settingState.setting['player.playbackRate'],
-      cacheSize: settingState.setting['player.cacheSize']
-        ? parseInt(settingState.setting['player.cacheSize'])
-        : 0,
-      isHandleAudioFocus: settingState.setting['player.isHandleAudioFocus'],
-    })
+    playerPermissionsChecked = true
   }
+  await playerInitial()
 
   const { isCastActive } = await import('@/core/xiaomusic/xiaoaiCast')
   if (isCastActive()) await setVolume(0)

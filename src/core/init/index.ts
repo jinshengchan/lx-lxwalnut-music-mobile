@@ -2,6 +2,8 @@ import { StatusBar } from 'react-native'
 import { initSetting, setStatusbarHeight } from '@/core/common'
 import { showPactModal } from '@/navigation'
 import registerPlaybackService from '@/plugins/player/service'
+import { markCacheSaveDownloadsReady } from '@/plugins/player/cacheAutoSave'
+import { restorePlaybackCacheSaves } from '@/plugins/player'
 import initTheme from './theme'
 import initI18n from './i18n'
 import initUserApi from './userApi'
@@ -113,6 +115,8 @@ export default async () => {
   await initPlayer(setting)
   bootLog('Player inited.')
   await dataInit(setting)
+  markCacheSaveDownloadsReady()
+  void restorePlaybackCacheSaves()
   bootLog('Data inited.')
   bootLog('Fix corrupted source fields start.')
   await fixCorruptedSourceFields()

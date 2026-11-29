@@ -43,6 +43,7 @@ let activeDownloadCount = 0
 const activeDownloadTasks = new Map<string, any>()
 const reuploadPaths = new Map<string, string>()
 const reservedDownloadPaths = new Set<string>()
+let cacheSaveMetadata = Promise.resolve()
 
 /*
  * Aggregate "all downloads finished" notice.
@@ -906,24 +907,36 @@ export const savePlaybackCache = async (
   url: string
 ): Promise<boolean> => {
   const id = toMD5(`${musicInfo.id}-${quality}-local`)
-  const hasTask = () => downloadState.tasks.some((task) => task.id === id)
+  const persistExistingTask = async () => {
+    if (!downloadState.tasks.some((task) => task.id === id)) return false
+    await downloadActions.persistTasks()
+    return true
+  }
   const enabled = () => settingState.setting['player.savePlaybackCache']
-  if (!enabled() || hasTask()) return true
+  if (!enabled()) return false
+  if (await persistExistingTask()) return true
 
   const player = NativeModules.TrackPlayerModule
   const dir = getLocalDownloadDir()
-  if (!player?.exportCachedAudio || !dir.startsWith('/')) return true
+  if (!player?.exportCachedAudio) return false
+  if (!dir.startsWith('/')) throw new Error('Download directory is unavailable')
   const staged: string | null = await player.exportCachedAudio(url, dir)
   if (!staged) return false
 
   let filePath: string | undefined
   try {
     const extension = detectAudioExtension(await readFileHeader(staged))
-    if (!extension || !enabled() || hasTask()) return true
+    if (!extension) return true
+    if (!enabled()) return false
+    if (await persistExistingTask()) return true
     const audio = await RNFetchBlob.fs.stat(staged)
     const fileName = getDownloadFileName(musicInfo)
     filePath = await renameToAvailablePath(staged, `${dir}/${fileName}.${extension}`, true)
-    if (!enabled() || hasTask()) return true
+    if (!enabled()) return false
+    if (downloadState.tasks.some((task) => task.id === id)) {
+      await downloadActions.persistTasks()
+      return true
+    }
 
     const task: DownloadTask = {
       id,
@@ -939,8 +952,15 @@ export const savePlaybackCache = async (
       metadataStatus: { cover: 'pending', lyric: 'pending', tags: 'pending' },
     }
     downloadActions.addTask(task)
-    filePath = undefined
     try {
+      await downloadActions.persistTasks()
+    } catch (error) {
+      if (downloadState.tasks.includes(task)) downloadActions.removeTask(id)
+      throw error
+    }
+    filePath = undefined
+    cacheSaveMetadata = cacheSaveMetadata.then(async () => {
+      if (!downloadState.tasks.includes(task)) return
       if (musicInfo.source === 'local') {
         downloadActions.updateTask(id, {
           metadataStatus: { cover: 'success', lyric: 'success', tags: 'success' },
@@ -948,9 +968,8 @@ export const savePlaybackCache = async (
       } else {
         await handleMetadata(task, task.filePath)
       }
-    } finally {
       await RNFetchBlob.fs.scanFile([{ path: task.filePath }]).catch(() => {})
-    }
+    }).catch((error) => console.warn('[CACHE_SAVE] metadata failed', error))
     return true
   } finally {
     await unlink(filePath ?? staged).catch(() => {})

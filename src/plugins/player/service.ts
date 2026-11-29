@@ -285,6 +285,9 @@ const registerPlaybackService = async () => {
         break
     }
   })
+  TrackPlayer.addEventListener(TPEvent.PlaybackQueueEnded, () => {
+    void updateCacheSavePlayback('end')
+  })
   TrackPlayer.addEventListener(TPEvent.PlaybackTrackChanged, async (info) => {
     void updateCacheSavePlayback('track')
     global.lx.playerTrackId = await getCurrentTrackId()
@@ -312,6 +315,9 @@ const registerPlaybackService = async () => {
   global.state_event.on('configUpdated', (keys: Array<keyof LX.AppSetting>) => {
     if (keys.includes('player.savePlaybackCache') || keys.includes('player.savePlaybackCacheDelay')) {
       void updateCacheSavePlayback('setting')
+      if (keys.includes('player.savePlaybackCache') && settingState.setting['player.savePlaybackCache']) {
+        void import('./index').then(({ restorePlaybackCacheSaves }) => restorePlaybackCacheSaves())
+      }
     }
   })
   isInitialized = true

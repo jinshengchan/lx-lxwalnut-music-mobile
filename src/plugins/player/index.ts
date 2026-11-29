@@ -9,43 +9,60 @@ import {
 } from './utils'
 import { applySavedEq } from '@/utils/equalizer'
 import { applySavedAudioFx } from '@/utils/audioFx'
+import settingState from '@/store/setting/state'
+import {
+  hasCacheSaveCandidates,
+  restoreCacheSaveCandidates,
+  setCacheSaveAvailable,
+} from './cacheAutoSave'
 
-const initial = async ({
-  volume,
-  playRate,
-  cacheSize,
-  isHandleAudioFocus,
-}: {
-  volume: number
-  playRate: number
-  cacheSize: number
-  isHandleAudioFocus: boolean
-}) => {
-  if (global.lx.playerStatus.isIniting || global.lx.playerStatus.isInitialized) return
+let initialization: Promise<void> | undefined
+
+const getConfiguredCacheSize = () => parseInt(settingState.setting['player.cacheSize'] || '0', 10) || 0
+
+const initial = () => {
+  if (initialization) return initialization
+  if (global.lx.playerStatus.isInitialized) return Promise.resolve()
   global.lx.playerStatus.isIniting = true
-  await migratePlayerCache()
-  await TrackPlayer.setupPlayer({
-    maxCacheSize: cacheSize * 1024,
-    maxBuffer: 60,
-    waitForBuffer: true,
-    handleAudioFocus: isHandleAudioFocus,
-    audioOffload: false,
-    autoUpdateMetadata: false,
+  const setting = settingState.setting
+  const cacheSize = getConfiguredCacheSize()
+  initialization = (async () => {
+    await migratePlayerCache()
+    await TrackPlayer.setupPlayer({
+      maxCacheSize: cacheSize * 1024,
+      maxBuffer: 60,
+      waitForBuffer: true,
+      handleAudioFocus: setting['player.isHandleAudioFocus'],
+      audioOffload: false,
+      autoUpdateMetadata: false,
+    })
+    global.lx.playerStatus.isInitialized = true
+    setCacheSaveAvailable(cacheSize > 0)
+    console.log(`[PLAYER][cache] config cache_size=${cacheSize}MB cache_enabled=${cacheSize > 0} max_buffer=60s`)
+    await updateOptions()
+    await setVolume(setting['player.volume'])
+    await setPlaybackRate(setting['player.playbackRate'])
+    onStateChange((state) => {
+      if (state === 'Playing' || state === 'Paused') {
+        safeApply(() => applySavedEq())
+        safeApply(() => applySavedAudioFx())
+      }
+    })
+  })().finally(() => {
+    global.lx.playerStatus.isIniting = false
+    initialization = undefined
   })
-  global.lx.playerStatus.isInitialized = true
-  global.lx.playerStatus.isIniting = false
-  console.log(
-    `[PLAYER][cache] config cache_size=${cacheSize}MB cache_enabled=${cacheSize > 0} max_buffer=60s`
-  )
-  await updateOptions()
-  await setVolume(volume)
-  await setPlaybackRate(playRate)
-  onStateChange((state) => {
-    if (state === 'Playing' || state === 'Paused') {
-      safeApply(() => applySavedEq())
-      safeApply(() => applySavedAudioFx())
-    }
-  })
+  return initialization
+}
+
+export const restorePlaybackCacheSaves = async () => {
+  try {
+    if (getConfiguredCacheSize() <= 0 || !(await hasCacheSaveCandidates())) return
+    await initial()
+    await restoreCacheSaveCandidates()
+  } catch (error) {
+    console.warn('[CACHE_SAVE] recovery failed', error)
+  }
 }
 
 const safeApply = (fn: (() => void) | undefined) => {

@@ -4,8 +4,15 @@ import { saveDownloadTasks } from '@/utils/data/download'
 import { throttle } from '@/utils'
 import { AppState } from 'react-native'
 
+let pendingSave = Promise.resolve()
+const persistTasks = () => {
+  const write = pendingSave.then(() => saveDownloadTasks(state.tasks))
+  pendingSave = write.catch(() => {})
+  return write
+}
+
 const throttledSave = throttle(() => {
-  void saveDownloadTasks(state.tasks)
+  void persistTasks().catch((error) => console.warn('[DOWNLOAD] persist failed', error))
 }, 1000)
 
 AppState.addEventListener('change', (next) => {
@@ -26,6 +33,7 @@ const shouldSyncTaskChange = (updatedFields: Partial<DownloadTask>) => {
 }
 
 export default {
+  persistTasks,
   setTasks(tasks: LX.Download.DownloadTask[]) {
     state.tasks = tasks
     global.app_event.download_list_changed()
