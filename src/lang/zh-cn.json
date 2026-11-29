@@ -847,6 +847,7 @@
   "exit_app_tip_double_press": "再按一次退出应用",
   "nav_drive": "云盘",
   "setting_basic_lock_landscape": "强制横屏",
+  "setting_basic_auto_carwith_landscape": "CarWith 投屏时自动横屏",
   "landscape_mode_off": "关闭",
   "setting_basic_split_leaderboard": "榜单分离",
   "nav_plaza_songlist": "歌单",

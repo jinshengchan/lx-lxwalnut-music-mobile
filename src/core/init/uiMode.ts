@@ -1,4 +1,6 @@
 import { getUiMode } from '@/utils/nativeModules/utils'
+import { initCarWithProjection } from '@/core/carWithProjection'
+import { applyCarWithOrientation } from '@/navigation'
 
 export default async () => {
   try {
@@ -8,4 +10,5 @@ export default async () => {
   } catch (err) {
     global.lx.isCarMode = false
   }
+  await initCarWithProjection(applyCarWithOrientation)
 }

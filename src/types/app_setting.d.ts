@@ -109,6 +109,7 @@ declare global {
       'common.alwaysKeepStatusbarHeight': boolean
 
       'common.lockLandscape': boolean
+      'common.autoCarWithLandscape': boolean
 
       'common.hideNavigationBar': boolean
       'common.hideStatusBar': boolean

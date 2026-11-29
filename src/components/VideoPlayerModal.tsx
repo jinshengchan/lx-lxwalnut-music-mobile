@@ -24,6 +24,7 @@ import Slider from '@react-native-community/slider'
 import Text from '@/components/common/Text'
 import { Icon } from '@/components/common/Icon'
 import settingState from '@/store/setting/state'
+import { isLandscapeLocked } from '@/core/carWithProjection'
 import { useStatusbarHeight } from '@/store/common/hook'
 import useBottomInset from '@/hooks/useBottomInset'
 import {
@@ -128,7 +129,6 @@ const TopChip = ({ label, onPress }: { label: string; onPress: () => void }) => 
 export default forwardRef<VideoPlayerModalType, {}>((_props, ref) => {
   const videoRef = useRef<VideoRef>(null)
   const landscapeRef = useRef(false)
-  const previousOrientationRef = useRef<'landscape' | 'portrait'>('portrait')
   const pendingSeekRef = useRef<number | null>(null)
   const slidingRef = useRef(false)
   const positionRef = useRef(0)
@@ -183,7 +183,7 @@ export default forwardRef<VideoPlayerModalType, {}>((_props, ref) => {
     if (!landscapeRef.current) return
     landscapeRef.current = false
     setLandscape(false)
-    setScreenOrientation(previousOrientationRef.current)
+    setScreenOrientation(isLandscapeLocked() ? 'landscape' : 'auto')
     setSystemBarsVisibility(
       settingState.setting['common.hideNavigationBar'] === true,
       settingState.setting['common.hideStatusBar'] === true
@@ -191,8 +191,6 @@ export default forwardRef<VideoPlayerModalType, {}>((_props, ref) => {
   }, [])
 
   const enterLandscape = useCallback(() => {
-    const { width, height } = Dimensions.get('window')
-    previousOrientationRef.current = width > height ? 'landscape' : 'portrait'
     landscapeRef.current = true
     setLandscape(true)
     setScreenOrientation('landscape')
@@ -276,7 +274,7 @@ export default forwardRef<VideoPlayerModalType, {}>((_props, ref) => {
       if (holdTimerRef.current) clearTimeout(holdTimerRef.current)
       if (tapTimerRef.current) clearTimeout(tapTimerRef.current)
       if (landscapeRef.current) {
-        setScreenOrientation(previousOrientationRef.current)
+        setScreenOrientation(isLandscapeLocked() ? 'landscape' : 'auto')
         setSystemBarsVisibility(
           settingState.setting['common.hideNavigationBar'] === true,
           settingState.setting['common.hideStatusBar'] === true

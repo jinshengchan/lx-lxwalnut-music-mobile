@@ -1,4 +1,5 @@
 import { memo } from 'react'
+import ToggleSettingItem from '@/components/setting/ToggleSettingItem'
 
 import Section from '../../components/Section'
 import SubSectionHeading from '../../components/SubSectionHeading'
@@ -34,6 +35,10 @@ export default memo(() => {
         <Language />
         <ShareType />
         <LandscapeMode />
+        <ToggleSettingItem
+          settingKey="common.autoCarWithLandscape"
+          label="setting_basic_auto_carwith_landscape"
+        />
         <DrawerLayoutPosition />
         <SidebarDisplay />
         <FontSize />

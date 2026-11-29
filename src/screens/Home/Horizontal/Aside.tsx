@@ -18,6 +18,7 @@ import { getIconSize, getPageScale } from '@/utils/pixelRatio'
 import { useWindowSize } from '@/utils/hooks'
 import commonState from '@/store/common/state'
 import { navigations } from '@/navigation'
+import { useCarWithProjection } from '@/core/carWithProjection'
 import { closeToolPage, getToolPage, openToolPage } from '@/core/toolOverlay'
 import { useSidebarFontColor } from '@/store/theme/hook'
 import { NAV_GROUP_OF, useSidebarNav, useSidebarToolRows } from '../sidebarNav'
@@ -223,9 +224,10 @@ export default memo(
       return () => {}
     }, [])
     const isCarMode = useSettingValue('common.isCarMode')
+    const isCarWithProjected = useCarWithProjection()
     const showExitBtn = useSettingValue('common.showExitBtn')
     const showSidebarFooter = useSettingValue('common.showSidebarFooter')
-    const showFixedFooter = isCarMode || showSidebarFooter
+    const showFixedFooter = isCarMode || isCarWithProjected || showSidebarFooter
 
     const handlePress = (id: IdType) => {
       switch (id) {

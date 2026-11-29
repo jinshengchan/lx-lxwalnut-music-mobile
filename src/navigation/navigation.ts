@@ -19,6 +19,7 @@ import themeState from '@/store/theme/state'
 import playerState from '@/store/player/state'
 import settingState from '@/store/setting/state'
 import commonState from '@/store/common/state'
+import { isLandscapeLocked } from '@/core/carWithProjection'
 import { NAV_SHEAR_NATIVE_IDS, COMPONENT_IDS } from '@/config/constant'
 import { getStatusBarStyle, popTo } from './utils'
 import { windowSizeTools } from '@/utils/windowSizeTools'
@@ -149,7 +150,7 @@ export async function pushHomeScreen() {
   */
 
   const theme = themeState.theme
-  const lockLandscape = settingState.setting['common.lockLandscape']
+  const lockLandscape = isLandscapeLocked()
   if (lockLandscape) {
     const { setScreenOrientation } = require('@/utils/nativeModules/utils')
     setScreenOrientation('landscape')
@@ -178,10 +179,10 @@ export async function pushHomeScreen() {
                   visible: !settingState.setting['common.hideNavigationBar'],
                   backgroundColor: 'transparent',
                 },
-                orientation: lockLandscape ? ['landscape'] : ['portrait', 'landscape'],
                 layout: {
                   componentBackgroundColor: theme['c-root-background'],
                   fitSystemWindows: false,
+                  orientation: lockLandscape ? ['landscape'] : ['portrait', 'landscape'],
                 },
                 gestureEnabled: false,
               },
@@ -241,13 +242,11 @@ export function pushPlayDetailScreen(componentId: string, skipAnimation = false)
   if (playDetailPushLockTimer) clearTimeout(playDetailPushLockTimer)
   playDetailPushLockTimer = setTimeout(releasePlayDetailPushLock, PLAY_DETAIL_PUSH_LOCK_TIMEOUT)
 
-  const lockLandscape = settingState.setting['common.lockLandscape']
-
   const homeComponentId = commonState.componentIds.find((c) => c.name === COMPONENT_IDS.home)?.id
   if (homeComponentId) {
     Navigation.mergeOptions(homeComponentId, {
       layout: {
-        orientation: lockLandscape ? ['landscape'] : ['portrait', 'landscape'],
+        orientation: isLandscapeLocked() ? ['landscape'] : ['portrait', 'landscape'],
       },
     })
   }
@@ -281,7 +280,7 @@ export function pushPlayDetailScreen(componentId: string, skipAnimation = false)
           layout: {
             componentBackgroundColor: theme['c-content-background'],
             fitSystemWindows: false,
-            orientation: lockLandscape ? ['landscape'] : ['portrait', 'landscape'],
+            orientation: isLandscapeLocked() ? ['landscape'] : ['portrait', 'landscape'],
           },
           animations: {
             push: skipAnimation
