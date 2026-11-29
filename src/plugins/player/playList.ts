@@ -315,16 +315,15 @@ const updateMetaInfo = async (mInfo: LX.Player.MusicInfo, lyric?: string) => {
     mainTitle = lyric
     artistText = `${mInfo.name}${mInfo.singer ? ` - ${mInfo.singer}` : ''}`
   }
-  await TrackPlayer.updateNowPlayingMetadata(
-    {
-      title: mainTitle,
-      artist: artistText,
-      album: undefined, // Do not set subText to avoid duplicate song name in status bar
-      artwork,
-      duration: state.prevDuration || 0,
-    },
-    state.isPlaying
-  )
+  const metadata = {
+    title: mainTitle,
+    artist: artistText,
+    album: undefined, // Do not set subText to avoid duplicate song name in status bar
+    artwork,
+    duration: state.prevDuration || 0,
+    musicId: mInfo.id,
+  }
+  await TrackPlayer.updateNowPlayingMetadata(metadata, state.isPlaying)
 
   const realSongName = mInfo.name ?? 'Unknow'
   const realSinger = mInfo.singer ?? ''

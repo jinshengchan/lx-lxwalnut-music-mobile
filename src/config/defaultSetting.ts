@@ -144,6 +144,7 @@ const defaultSetting: LX.AppSetting = {
   'player.isShowNotificationImage': true,
   'player.isS2t': false,
   'player.isShowBluetoothLyric': false,
+  'player.isShowCarLyric': false,
   'player.isEnableWordByWordLyric': false,
   'player.isOldPlayerStyle': true,
   'player.isFixedBottomPlayer': false,

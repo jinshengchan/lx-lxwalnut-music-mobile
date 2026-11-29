@@ -217,6 +217,11 @@ public abstract class ExoPlayback<T extends Player> implements Player.Listener, 
         lastKnownPosition = player.getCurrentPosition();
 
         player.seekTo(time);
+        manager.getMetadata().updateCarLyricPlaybackState(this);
+    }
+
+    public void setCarLyrics(@Nullable String musicId, @Nullable String lyric) {
+        manager.getMetadata().setCarLyrics(this, musicId, lyric);
     }
 
     public float getVolume() {
@@ -376,7 +381,7 @@ public abstract class ExoPlayback<T extends Player> implements Player.Listener, 
 
     @Override
     public void onPlaybackParametersChanged(@NonNull PlaybackParameters playbackParameters) {
-        // Speed or pitch changes
+        manager.getMetadata().updateCarLyricPlaybackState(this);
     }
 
     // @Override

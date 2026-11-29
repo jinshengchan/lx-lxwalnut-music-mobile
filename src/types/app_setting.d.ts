@@ -218,6 +218,7 @@ declare global {
       'player.isS2t': boolean
 
       'player.isShowBluetoothLyric': boolean
+      'player.isShowCarLyric': boolean
 
       'player.isEnableWordByWordLyric': boolean
 

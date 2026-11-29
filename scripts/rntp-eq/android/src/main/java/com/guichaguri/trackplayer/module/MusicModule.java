@@ -346,6 +346,14 @@ public class MusicModule extends ReactContextBaseJavaModule implements ServiceCo
     }
 
     @ReactMethod
+    public void setCarLyrics(@Nullable String musicId, @Nullable String lyric, final Promise callback) {
+        waitForConnection(() -> {
+            binder.getPlayback().setCarLyrics(musicId, lyric);
+            callback.resolve(null);
+        });
+    }
+
+    @ReactMethod
     public void removeUpcomingTracks(final Promise callback) {
         waitForConnection(() -> {
             binder.getPlayback().removeUpcomingTracks();

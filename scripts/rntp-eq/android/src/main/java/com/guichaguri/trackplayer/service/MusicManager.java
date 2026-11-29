@@ -299,6 +299,7 @@ public class MusicManager {
         bundle.putInt("state", state);
         service.emit(MusicEvents.PLAYBACK_STATE, bundle);
         if (playback.shouldAutoUpdateMetadata()) handleUpdateMetadata();
+        else metadata.updateCarLyricPlaybackState(playback);
     }
 
     private void handleUpdateMetadata() {
@@ -319,6 +320,7 @@ public class MusicManager {
         if (prevIndex == null && next == null) return;
 
         if(next != null && playback.shouldAutoUpdateMetadata()) metadata.updateMetadata(playback, next, Utils.isPlaying(playback.getState()));
+        else metadata.refreshCarLyrics(playback);
 
         Bundle bundle = new Bundle();
         if (prevIndex != null) bundle.putInt("track", prevIndex);

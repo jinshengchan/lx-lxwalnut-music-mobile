@@ -1,3 +1,4 @@
+import { NativeModules } from 'react-native'
 import {
   init as initLyricPlayer,
   toggleTranslation,
@@ -21,6 +22,25 @@ import playerState from '@/store/player/state'
 import { updateNowPlayingTitles } from '@/plugins/player/utils'
 import { setLastLyric } from '@/core/player/playInfo'
 import { state } from '@/plugins/player/playList'
+import { PURE_MUSIC_LYRIC } from '@/core/music/utils'
+import { log } from '@/utils/log'
+
+const carLyricSetting = 'player.isShowCarLyric'
+
+const setCarLyrics = (musicId: string | null, lyric: string | null) => {
+  void (NativeModules.TrackPlayerModule.setCarLyrics(musicId, lyric) as Promise<void>).catch(
+    (error: unknown) => log.error(`Car lyrics update failed: ${String(error)}`)
+  )
+}
+
+const updateCarLyrics = () => {
+  const { id, lrc, rawlrc } = playerState.musicInfo
+  if (id && lrc && rawlrc && lrc !== PURE_MUSIC_LYRIC) {
+    setCarLyrics(id, lrc)
+  } else {
+    setCarLyrics(null, null)
+  }
+}
 
 const updateRemoteLyric = async (lrc?: string) => {
   setLastLyric(lrc)
@@ -79,10 +99,23 @@ export default async (setting: LX.AppSetting) => {
     }
   })
 
+  const stopLyrics = () => {
+    if (settingState.setting[carLyricSetting]) setCarLyrics(null, null)
+    stop()
+  }
+  global.state_event.on('configUpdated', (keys: Array<keyof LX.AppSetting>) => {
+    if (!keys.includes(carLyricSetting)) return
+    if (settingState.setting[carLyricSetting]) updateCarLyrics()
+    else setCarLyrics(null, null)
+  })
+
   global.app_event.on('play', play)
   global.app_event.on('pause', pause)
-  global.app_event.on('stop', stop)
+  global.app_event.on('stop', stopLyrics)
   global.app_event.on('error', pause)
-  global.app_event.on('musicToggled', stop)
-  global.app_event.on('lyricUpdated', setLyric)
+  global.app_event.on('musicToggled', stopLyrics)
+  global.app_event.on('lyricUpdated', () => {
+    if (settingState.setting[carLyricSetting]) updateCarLyrics()
+    return setLyric()
+  })
 }

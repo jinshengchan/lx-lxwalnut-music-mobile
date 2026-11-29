@@ -1,6 +1,7 @@
 import { memo } from 'react'
 import { useI18n } from '@/lang'
 import { useSettingValue } from '@/store/setting/hook'
+import ToggleSettingItem from '@/components/setting/ToggleSettingItem'
 
 import Section from '../../components/Section'
 import IsEnableWordByWordLyric from '../Basic/IsEnableWordByWordLyric'
@@ -31,6 +32,7 @@ export const PlayerStyleSettings = () => {
       <IsEnableAudioPreload />
       <IsEnableCacheValidation />
       <IsShowBluetoothLyric />
+      <ToggleSettingItem settingKey="player.isShowCarLyric" label="setting_play_show_car_lyric" />
       <IsPlayDetailKeepAwake />
       <IsAutoCleanPlayedList />
       <IsHandleAudioFocus />
