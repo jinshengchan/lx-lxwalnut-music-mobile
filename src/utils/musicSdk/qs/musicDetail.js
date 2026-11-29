@@ -280,8 +280,13 @@ const verifyGatewayStream = async (entry) => {
       timeout: 3500,
       skipBusinessCheck: true,
     }).promise
-    const contentType = headers?.['content-type']?.split(';', 1)[0].trim().toLowerCase()
-    const bytes = Number(headers?.['content-length'])
+    const headerValue = (name) => {
+      if (!headers) return undefined
+      const key = Object.keys(headers).find((k) => k.toLowerCase() === name)
+      return key ? headers[key] : undefined
+    }
+    const contentType = String(headerValue('content-type') || '').split(';', 1)[0].trim().toLowerCase()
+    const bytes = Number(headerValue('content-length'))
     if (
       statusCode !== 200 ||
       !isGatewayMediaUrl(url || entry.url) ||

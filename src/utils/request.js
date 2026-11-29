@@ -305,7 +305,7 @@ const fetchData = (url, { timeout = 15000, ...options }) => {
           signal: controller.signal,
         })
         .then((resp) => {
-          assertResponseSize(resp, controller)
+          if (String(options.method || 'get').toLowerCase() !== 'head') assertResponseSize(resp, controller)
           return (options.binary ? resp.blob() : resp.text()).then((text) => ({
             headers: resp.headers.map,
             body: text,
