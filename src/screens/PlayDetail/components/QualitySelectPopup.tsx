@@ -72,12 +72,24 @@ export default forwardRef<QualitySelectPopupType, { compact?: boolean }>(
         setSelectedQuality(playerState.playQuality)
         const info = playerState.playMusicInfo.musicInfo
         if (info && !('progress' in info) && info.source === 'qs') {
-          setQsQualities(null)
-          void fetchActualQualities(info).then((values) => {
-            if (requestId.current === request && playerState.playMusicInfo.musicInfo?.id === info.id) {
-              setQsQualities({ id: info.id, values })
-            }
-          })
+          const stored = (
+            info.meta as { qsVerifiedQualitys?: Record<string, { size: string | null; format: string }> } | undefined
+          )?.qsVerifiedQualitys
+          if (stored && Object.keys(stored).length) {
+            setQsQualities({ id: info.id, values: stored })
+          } else {
+            setQsQualities(null)
+            void fetchActualQualities(info).then((values) => {
+              if (Object.keys(values).length) {
+                const meta = info.meta as { qsVerifiedQualitys?: typeof values } & typeof info.meta
+                meta.qsVerifiedQualitys = values
+                info.meta._qualitys = values
+              }
+              if (requestId.current === request && playerState.playMusicInfo.musicInfo?.id === info.id) {
+                setQsQualities({ id: info.id, values })
+              }
+            })
+          }
         } else {
           setQsQualities(null)
         }
