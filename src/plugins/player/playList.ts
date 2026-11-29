@@ -7,6 +7,7 @@ import { btoa } from 'react-native-quick-base64'
 import settingState from '@/store/setting/state'
 import { webDAVLog } from '@/core/webdavMusic/logger'
 import { getPosition, getDuration } from './utils'
+import { registerCacheSaveTrack } from './cacheAutoSave'
 
 const list: LX.Player.Track[] = []
 
@@ -253,9 +254,15 @@ export const initTrackInfo = async (musicInfo: LX.Player.PlayMusic, mInfo: LX.Pl
   delayUpdateMusicInfo(mInfo)
 }
 
-const handlePlayMusic = async (musicInfo: LX.Player.PlayMusic, url: string, time: number) => {
+const handlePlayMusic = async (
+  musicInfo: LX.Player.PlayMusic,
+  url: string,
+  time: number,
+  quality: LX.Quality
+) => {
   const tracks = buildTracks(musicInfo, url)
   const track = tracks[0]
+  registerCacheSaveTrack(track, musicInfo, quality)
   const currentTrackIndex = await TrackPlayer.getCurrentTrack()
   await TrackPlayer.add(tracks).then(() => list.push(...tracks))
   const queue = (await TrackPlayer.getQueue()) as LX.Player.Track[]
@@ -291,11 +298,16 @@ const handlePlayMusic = async (musicInfo: LX.Player.PlayMusic, url: string, time
 }
 let playPromise = Promise.resolve()
 let actionId = Math.random()
-export const playMusic = (musicInfo: LX.Player.PlayMusic, url: string, time: number) => {
+export const playMusic = (
+  musicInfo: LX.Player.PlayMusic,
+  url: string,
+  time: number,
+  quality: LX.Quality
+) => {
   const id = (actionId = Math.random())
   void playPromise.finally(() => {
     if (id != actionId) return
-    playPromise = handlePlayMusic(musicInfo, url, time)
+    playPromise = handlePlayMusic(musicInfo, url, time, quality)
   })
 }
 

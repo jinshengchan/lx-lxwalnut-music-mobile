@@ -4,6 +4,7 @@ import playerState from '@/store/player/state'
 import { isTempId, isEmpty } from './utils'
 import { exitApp } from '@/core/common'
 import { getCurrentTrackId } from './playList'
+import { updateCacheSavePlayback } from './cacheAutoSave'
 import { pause, play, playNext, playPrev } from '@/core/player/player'
 import { showDesktopLyric, hideDesktopLyric } from '@/core/desktopLyric'
 import { updateSetting } from '@/core/common'
@@ -138,6 +139,7 @@ const registerPlaybackService = async () => {
   })
 
   TrackPlayer.addEventListener(TPEvent.PlaybackState, async (info) => {
+    void updateCacheSavePlayback('state', info.state === TPState.Playing)
     const pos = await TrackPlayer.getPosition().catch(() => -1)
     const dur = await TrackPlayer.getDuration().catch(() => -1)
     const buffered = await TrackPlayer.getBufferedPosition().catch(() => -1)
@@ -284,6 +286,7 @@ const registerPlaybackService = async () => {
     }
   })
   TrackPlayer.addEventListener(TPEvent.PlaybackTrackChanged, async (info) => {
+    void updateCacheSavePlayback('track')
     global.lx.playerTrackId = await getCurrentTrackId()
     if (info.track == null) return
 
@@ -304,6 +307,11 @@ const registerPlaybackService = async () => {
         global.app_event.playerEnded()
       }
       global.app_event.playerEmptied()
+    }
+  })
+  global.state_event.on('configUpdated', (keys: Array<keyof LX.AppSetting>) => {
+    if (keys.includes('player.savePlaybackCache') || keys.includes('player.savePlaybackCacheDelay')) {
+      void updateCacheSavePlayback('setting')
     }
   })
   isInitialized = true

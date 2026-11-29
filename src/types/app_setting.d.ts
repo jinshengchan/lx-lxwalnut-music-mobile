@@ -197,6 +197,8 @@ declare global {
       'player.playbackRate': number
 
       'player.cacheSize': string
+      'player.savePlaybackCache': boolean
+      'player.savePlaybackCacheDelay': '0' | '5' | '10' | '30'
 
       'player.timeoutExit': string
 

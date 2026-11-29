@@ -32,18 +32,19 @@ if (!fs.existsSync(DEST_DIR)) {
 }
 
 copyDir(SRC_DIR, DEST_DIR)
-const carLyricsPatch = path.join(ROOT, 'scripts', 'rntp-car-lyrics.patch')
 const patchArgs = ['apply', '--directory=node_modules/react-native-track-player']
-const patchOptions = {
-  cwd: ROOT,
-  input: fs.readFileSync(carLyricsPatch, 'utf8').replace(/\r\n/g, '\n'),
-}
-const applied =
-  spawnSync('git', [...patchArgs, '--reverse', '--check'], {
-    ...patchOptions,
-    stdio: ['pipe', 'ignore', 'ignore'],
-  }).status === 0
-if (!applied) {
-  execFileSync('git', patchArgs, { ...patchOptions, stdio: ['pipe', 'inherit', 'inherit'] })
+for (const file of ['rntp-car-lyrics.patch', 'rntp-cache-export.patch']) {
+  const patchOptions = {
+    cwd: ROOT,
+    input: fs.readFileSync(path.join(ROOT, 'scripts', file), 'utf8').replace(/\r\n/g, '\n'),
+  }
+  const applied =
+    spawnSync('git', [...patchArgs, '--reverse', '--check'], {
+      ...patchOptions,
+      stdio: ['pipe', 'ignore', 'ignore'],
+    }).status === 0
+  if (!applied) {
+    execFileSync('git', patchArgs, { ...patchOptions, stdio: ['pipe', 'inherit', 'inherit'] })
+  }
 }
 console.log('[rntp-eq-patch] done.')

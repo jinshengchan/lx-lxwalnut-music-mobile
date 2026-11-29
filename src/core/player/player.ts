@@ -688,7 +688,7 @@ export const setMusicUrl = (
           `WY_CLOUD event=play_submit song="${originalMusicInfo.name}" id=${originalMusicInfo.id} url=${result.url}`
         )
       }
-      setResource(result.musicInfo, result.url, playerState.progress.nowPlayTime)
+      setResource(result.musicInfo, result.url, playerState.progress.nowPlayTime, effectiveQuality)
       if (settingState.setting['player.enableCacheValidation']) {
         recordOfflineUrl(musicInfo, result.url, effectiveQuality)
       } else {

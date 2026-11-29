@@ -9,6 +9,7 @@ import IsShowBluetoothLyric from './IsShowBluetoothLyric'
 import IsPlayDetailKeepAwake from '../Basic/IsPlayDetailKeepAwake'
 import IsEnableAudioPreload from './IsEnableAudioPreload'
 import IsEnableCacheValidation from './IsEnableCacheValidation'
+import SavePlaybackCache from './SavePlaybackCache'
 import IsAutoCleanPlayedList from './IsAutoCleanPlayedList'
 import IsHandleAudioFocus from './IsHandleAudioFocus'
 import IsShowLyricTranslation from './IsShowLyricTranslation'
@@ -31,6 +32,7 @@ export const PlayerStyleSettings = () => {
       <IsEnableWordByWordLyric />
       <IsEnableAudioPreload />
       <IsEnableCacheValidation />
+      <SavePlaybackCache />
       <IsShowBluetoothLyric />
       <ToggleSettingItem settingKey="player.isShowCarLyric" label="setting_play_show_car_lyric" />
       <IsPlayDetailKeepAwake />

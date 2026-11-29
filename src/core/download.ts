@@ -1,4 +1,5 @@
 import RNFetchBlob from 'rn-fetch-blob'
+import { NativeModules } from 'react-native'
 import { Buffer } from 'buffer'
 import { toMD5, toast, requestStoragePermission, confirmDialog } from '@/utils/tools'
 import { getMusicUrl, getLyricInfo, getPicPath } from '@/core/music'
@@ -41,6 +42,7 @@ const getMaxConcurrentDownloads = () => {
 let activeDownloadCount = 0
 const activeDownloadTasks = new Map<string, any>()
 const reuploadPaths = new Map<string, string>()
+const reservedDownloadPaths = new Set<string>()
 
 /*
  * Aggregate "all downloads finished" notice.
@@ -115,6 +117,21 @@ const downloadCoverToFile = async (picUrl: string, picPath: string): Promise<voi
 
 const getTaskTarget = (task: DownloadTask): DownloadTarget => task.target ?? 'local'
 
+const getLocalDownloadDir = () =>
+  settingState.setting['download.path'] || RNFetchBlob.fs.dirs.MusicDir + '/LX-X Music'
+
+const getDownloadFileName = (musicInfo: LX.Music.MusicInfo) => {
+  const singer =
+    musicInfo.artists && musicInfo.artists.length > 6
+      ? musicInfo.artists.slice(0, 6).map((artist) => artist.name).join('、') + '...'
+      : musicInfo.singer
+  return filterFileName(
+    settingState.setting['download.fileName']
+      .replace('歌名', musicInfo.name)
+      .replace('歌手', singer)
+  )
+}
+
 const getTaskAudioFileName = (task: DownloadTask, filePath: string) => {
   const fileExt = filePath.substring(filePath.lastIndexOf('.') + 1).toLowerCase()
   return `${task.fileName}.${fileExt || getFileExtension(task.quality, task.musicInfo.source)}`
@@ -154,17 +171,24 @@ const detectAudioExtension = (header: Buffer): string | null => {
   return null
 }
 
-const renameToAvailablePath = async (filePath: string, targetPath: string): Promise<string> => {
+const renameToAvailablePath = async (
+  filePath: string,
+  targetPath: string,
+  preserveSidecar = false
+): Promise<string> => {
   const lastSlash = targetPath.lastIndexOf('/')
   const lastDot = targetPath.lastIndexOf('.')
   const dir = targetPath.slice(0, lastSlash)
   const name = targetPath.slice(lastSlash + 1, lastDot)
   const ext = targetPath.slice(lastDot + 1)
-  let path: string
-  do {
-    path = await getUniqueDownloadFilePath(dir, name, ext)
-  } while (!(await renameDownloadFile(filePath, path)))
-  return path
+  while (true) {
+    const path = await reserveDownloadFilePath(dir, name, ext, preserveSidecar)
+    try {
+      if (await renameDownloadFile(filePath, path)) return path
+    } finally {
+      reservedDownloadPaths.delete(path)
+    }
+  }
 }
 
 /**
@@ -219,13 +243,30 @@ const isDownloadPathTaken = async (filePath: string) => {
   return existsFile(filePath).catch(() => false)
 }
 
-const getUniqueDownloadFilePath = async (dir: string, fileName: string, extension: string) => {
+const reserveDownloadFilePath = async (
+  dir: string,
+  fileName: string,
+  extension: string,
+  preserveSidecar = false
+) => {
+  const isTaken = async (path: string) => {
+    const sidecar = path.slice(0, path.lastIndexOf('.')) + '.lrc'
+    return (
+      (await isDownloadPathTaken(path)) ||
+      (preserveSidecar && (await existsFile(sidecar).catch(() => false)))
+    )
+  }
   let index = 0
   let candidate = `${dir}/${fileName}.${extension}`
-  while (await isDownloadPathTaken(candidate)) {
+  while (
+    (await isTaken(candidate)) ||
+    reservedDownloadPaths.has(candidate) ||
+    downloadState.tasks.some((task) => task.filePath === candidate)
+  ) {
     index += 1
     candidate = `${dir}/${fileName}_${index}.${extension}`
   }
+  reservedDownloadPaths.add(candidate)
   return candidate
 }
 
@@ -287,8 +328,7 @@ const startDownload = async (task: DownloadTask) => {
   const target = getTaskTarget(task)
   const isRemote = target !== 'local'
   const cacheDir = RNFetchBlob.fs.dirs.CacheDir
-  const localDir =
-    settingState.setting['download.path'] || RNFetchBlob.fs.dirs.MusicDir + '/LX-X Music'
+  const localDir = getLocalDownloadDir()
   const downloadDir = isRemote ? cacheDir : localDir
   if (target === 'onedrive') {
     await getValidOneDriveAuth()
@@ -797,14 +837,12 @@ const handleMetadata = async (task: DownloadTask, filePath: string) => {
     }
   }
 
-  const downloadDir =
-    settingState.setting['download.path'] || RNFetchBlob.fs.dirs.MusicDir + '/LX-X Music'
   if (settingState.setting['download.writePicture']) {
     let coverTempPath: string | null = null
     try {
       const picUrl = await getPicUrl({ musicInfo: task.musicInfo })
       const extension = getFileExtensionFromUrl(picUrl) || 'jpg'
-      coverTempPath = `${downloadDir}/temp.${extension}`
+      coverTempPath = `${RNFetchBlob.fs.dirs.CacheDir}/lx_cover_${task.id}_${Date.now()}.${extension}`
       console.log(`METADATA event=cover_download url=${picUrl} temp_path=${coverTempPath}`)
       await downloadCoverToFile(picUrl, coverTempPath)
       await writePic(filePath, coverTempPath)
@@ -859,6 +897,63 @@ const handleMetadata = async (task: DownloadTask, filePath: string) => {
         metadataStatus: { ...task.metadataStatus, lyric: 'fail' },
       })
     }
+  }
+}
+
+export const savePlaybackCache = async (
+  musicInfo: LX.Music.MusicInfo,
+  quality: LX.Quality,
+  url: string
+): Promise<boolean> => {
+  const id = toMD5(`${musicInfo.id}-${quality}-local`)
+  const hasTask = () => downloadState.tasks.some((task) => task.id === id)
+  const enabled = () => settingState.setting['player.savePlaybackCache']
+  if (!enabled() || hasTask()) return true
+
+  const player = NativeModules.TrackPlayerModule
+  const dir = getLocalDownloadDir()
+  if (!player?.exportCachedAudio || !dir.startsWith('/')) return true
+  const staged: string | null = await player.exportCachedAudio(url, dir)
+  if (!staged) return false
+
+  let filePath: string | undefined
+  try {
+    const extension = detectAudioExtension(await readFileHeader(staged))
+    if (!extension || !enabled() || hasTask()) return true
+    const audio = await RNFetchBlob.fs.stat(staged)
+    const fileName = getDownloadFileName(musicInfo)
+    filePath = await renameToAvailablePath(staged, `${dir}/${fileName}.${extension}`, true)
+    if (!enabled() || hasTask()) return true
+
+    const task: DownloadTask = {
+      id,
+      musicInfo,
+      quality,
+      status: 'completed',
+      target: 'local',
+      fileName,
+      filePath,
+      localFilePath: filePath,
+      createdAt: Date.now(),
+      progress: { percent: 1, speed: '', downloaded: Number(audio.size), total: Number(audio.size) },
+      metadataStatus: { cover: 'pending', lyric: 'pending', tags: 'pending' },
+    }
+    downloadActions.addTask(task)
+    filePath = undefined
+    try {
+      if (musicInfo.source === 'local') {
+        downloadActions.updateTask(id, {
+          metadataStatus: { cover: 'success', lyric: 'success', tags: 'success' },
+        })
+      } else {
+        await handleMetadata(task, task.filePath)
+      }
+    } finally {
+      await RNFetchBlob.fs.scanFile([{ path: task.filePath }]).catch(() => {})
+    }
+    return true
+  } finally {
+    await unlink(filePath ?? staged).catch(() => {})
   }
 }
 
@@ -1168,24 +1263,9 @@ export const addTask = async (
     if (localExtension) extension = localExtension
   }
 
-  let finalSingerString = musicInfo.singer
-  if (musicInfo.artists && musicInfo.artists.length > 6) {
-    finalSingerString =
-      musicInfo.artists
-        .slice(0, 6)
-        .map((artist) => artist.name)
-        .join('、') + '...'
-  }
-  const fileName = filterFileName(
-    settingState.setting['download.fileName']
-      .replace('歌名', musicInfo.name)
-      .replace('歌手', finalSingerString)
-  )
+  const fileName = getDownloadFileName(musicInfo)
   const id = toMD5(`${musicInfo.id}-${quality}-${target}`)
-  const downloadDir =
-    target !== 'local'
-      ? RNFetchBlob.fs.dirs.CacheDir
-      : settingState.setting['download.path'] || RNFetchBlob.fs.dirs.MusicDir + '/LX-X Music'
+  const downloadDir = target !== 'local' ? RNFetchBlob.fs.dirs.CacheDir : getLocalDownloadDir()
 
   const existingTask = downloadState.tasks.find((task) => task.id === id)
   if (existingTask) {
@@ -1215,7 +1295,7 @@ export const addTask = async (
   const filePath =
     target !== 'local'
       ? `${downloadDir}/lx_upload_${id}.${extension}`
-      : await getUniqueDownloadFilePath(downloadDir, fileName, extension)
+      : await reserveDownloadFilePath(downloadDir, fileName, extension)
 
   const task: DownloadTask = {
     id,
@@ -1231,7 +1311,12 @@ export const addTask = async (
     target,
   }
 
-  downloadActions.addTask(task)
+  try {
+    if (downloadState.tasks.some((item) => item.id === id)) return
+    downloadActions.addTask(task)
+  } finally {
+    if (target === 'local') reservedDownloadPaths.delete(filePath)
+  }
   taskQueue.push(task)
   // counted into this round; the drain notice uses the success / failure counts
   batchTaskIds.push(task.id)

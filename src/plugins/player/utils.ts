@@ -9,6 +9,7 @@ import {
 } from '@/utils/fs'
 import { toast } from '@/utils/tools'
 import settingState from '@/store/setting/state'
+import playerState from '@/store/player/state'
 
 export { useBufferProgress } from './hook'
 
@@ -20,7 +21,7 @@ export const isEmpty = (trackId = global.lx.playerTrackId) => {
 export const isTempId = (trackId = global.lx.playerTrackId) => !trackId || tempIdRxp.test(trackId)
 
 const playMusic = ((
-  fn: (musicInfo: LX.Player.PlayMusic, url: string, time: number) => void,
+  fn: (musicInfo: LX.Player.PlayMusic, url: string, time: number, quality: LX.Quality) => void,
   delay = 800
 ) => {
   let delayTimer: number | null = null
@@ -29,10 +30,12 @@ const playMusic = ((
   let _musicInfo: LX.Player.PlayMusic | null = null
   let _url = ''
   let _time = 0
-  return (musicInfo: LX.Player.PlayMusic, url: string, time: number) => {
+  let _quality: LX.Quality = '128k'
+  return (musicInfo: LX.Player.PlayMusic, url: string, time: number, quality: LX.Quality) => {
     _musicInfo = musicInfo
     _url = url
     _time = time
+    _quality = quality
     if (timer) {
       BackgroundTimer.clearTimeout(timer)
       timer = null
@@ -47,27 +50,33 @@ const playMusic = ((
         let musicInfo = _musicInfo
         let url = _url
         let time = _time
+        const quality = _quality
         _musicInfo = null
         _url = ''
         _time = 0
         isDelayRun = false
-        fn(musicInfo!, url, time)
+        fn(musicInfo!, url, time, quality)
       }, delay)
     } else {
       isDelayRun = true
-      fn(musicInfo, url, time)
+      fn(musicInfo, url, time, quality)
       delayTimer = BackgroundTimer.setTimeout(() => {
         delayTimer = null
         isDelayRun = false
       }, 500)
     }
   }
-})((musicInfo, url, time) => {
-  handlePlayMusic(musicInfo, url, time)
+})((musicInfo, url, time, quality) => {
+  handlePlayMusic(musicInfo, url, time, quality)
 })
 
-export const setResource = (musicInfo: LX.Player.PlayMusic, url: string, duration?: number) => {
-  playMusic(musicInfo, url, duration ?? 0)
+export const setResource = (
+  musicInfo: LX.Player.PlayMusic,
+  url: string,
+  duration?: number,
+  quality = playerState.playQuality
+) => {
+  playMusic(musicInfo, url, duration ?? 0, quality)
 }
 
 export const setPlay = async () => TrackPlayer.play()

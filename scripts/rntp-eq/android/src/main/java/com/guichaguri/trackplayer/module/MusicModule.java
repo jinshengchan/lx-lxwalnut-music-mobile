@@ -369,6 +369,11 @@ public class MusicModule extends ReactContextBaseJavaModule implements ServiceCo
     }
 
     @ReactMethod
+    public void exportCachedAudio(String url, String directory, final Promise callback) {
+        waitForConnection(() -> binder.getPlayback().exportCachedAudio(url, directory, callback));
+    }
+
+    @ReactMethod
     public void getCacheSize(final Promise callback) {
         waitForConnection(() -> {
             binder.getPlayback().getCacheSize(callback);

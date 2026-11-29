@@ -1,0 +1,12 @@
+diff --git a/android/src/main/java/com/guichaguri/trackplayer/service/player/LocalPlayback.java b/android/src/main/java/com/guichaguri/trackplayer/service/player/LocalPlayback.java
+--- a/android/src/main/java/com/guichaguri/trackplayer/service/player/LocalPlayback.java
++++ b/android/src/main/java/com/guichaguri/trackplayer/service/player/LocalPlayback.java
+@@ -81,3 +81,8 @@
++    @Override
++    public void exportCachedAudio(String url, String directory, Promise promise) {
++        CacheAudioExporter.export(cache, url, directory, promise);
++    }
++
+     public void getCacheSize(Promise promise) {
+         if (cache != null) {
+             promise.resolve((double) cache.getCacheSpace());

@@ -91,6 +91,8 @@ public abstract class ExoPlayback<T extends Player> implements Player.Listener, 
 
     public abstract void isCached(String url, Promise promise);
 
+    public abstract void exportCachedAudio(String url, String directory, Promise promise);
+
     public abstract void getCacheSize(Promise promise);
 
     public abstract void clearCache(Promise promise);
