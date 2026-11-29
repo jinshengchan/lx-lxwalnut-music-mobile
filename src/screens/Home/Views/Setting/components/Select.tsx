@@ -62,7 +62,28 @@ const Select = forwardRef<SelectType, SelectProps>((props, ref) => {
   useImperativeHandle(ref, () => ({ show }))
 
   const rowHeight = s(46)
-  const cardWidth = Math.max(frame.w, s(minWidth))
+  // The card must also fit the widest option label plus the active-row check
+  // icon; anchoring only to the trigger width truncates labels like "10 秒"
+  // (the widest option is usually the selected one, which also carries the
+  // check). Estimate per character: CJK glyphs take a full em, others ~0.58em.
+  const estimateLabelWidth = (label: string) => {
+    let w = 0
+    for (const ch of label) {
+      const code = ch.codePointAt(0) ?? 0
+      w += code > 0x2e80 ? s(15) : s(15) * 0.58
+    }
+    return Math.ceil(w)
+  }
+  const contentWidth =
+    options.reduce((max, o) => Math.max(max, estimateLabelWidth(o.label)), 0) +
+    s(16) * 2 +
+    s(18) +
+    10 +
+    s(8)
+  const cardWidth = Math.min(
+    Math.max(frame.w, s(minWidth), contentWidth),
+    Math.max(windowSize.width - s(16), s(120))
+  )
   const cardHeight = Math.min(options.length, 8) * rowHeight + s(12)
   const spaceBelow = windowSize.height - (frame.y + frame.h)
   const showBelow = spaceBelow >= cardHeight + s(8)
