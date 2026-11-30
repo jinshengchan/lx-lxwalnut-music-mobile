@@ -10,6 +10,7 @@ export interface InitState {
     sourceListId: string | null
     isTempPlay: boolean
     actualSource: string | null
+    isPlayingMatchedLocal: boolean
   }
   playInfo: LX.Player.PlayInfo
   musicInfo: LX.Player.MusicInfo
@@ -48,6 +49,7 @@ const state: InitState = {
     sourceListId: null,
     isTempPlay: false,
     actualSource: null,
+    isPlayingMatchedLocal: false,
   },
   musicInfo: {
     id: null,

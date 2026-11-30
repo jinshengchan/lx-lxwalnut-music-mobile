@@ -1,4 +1,5 @@
 import { getMusicUrl } from '@/core/music'
+import { findPreferredLocalAudio } from './preferLocalAudio'
 import { getNextPlayMusicInfo } from '@/core/player/player'
 
 import playerState from '@/store/player/state'
@@ -39,11 +40,13 @@ const preloadNextMusic = async () => {
 
     let success = false
     let currentInfo = musicInfo
+    let listId = nextPlayMusicInfo.listId
     let tryCount = 0
     const maxTries = 5
 
     while (!success && tryCount < maxTries) {
       try {
+        if (await findPreferredLocalAudio(currentInfo, listId)) return
         preloadLog.info(
           `Attempt ${tryCount + 1}/${maxTries} for "${currentInfo.name}" from "${currentInfo.source}"`
         )
@@ -75,6 +78,7 @@ const preloadNextMusic = async () => {
           if (nextInfo && 'progress' in nextInfo.musicInfo === false) {
             preloadLog.info(`Fallback to next song: "${nextInfo.musicInfo.name}"`)
             currentInfo = nextInfo.musicInfo
+            listId = nextInfo.listId
           } else {
             preloadLog.info('No more songs available for fallback')
             break

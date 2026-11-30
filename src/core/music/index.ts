@@ -51,6 +51,7 @@ type GetMusicUrlParams = {
   allowToggleSource?: boolean
   isPreload?: boolean
   silent?: boolean
+  requireExactQuality?: boolean
 }
 
 const resolveRawMusicUrl = async ({
@@ -61,6 +62,7 @@ const resolveRawMusicUrl = async ({
   allowToggleSource,
   isPreload = false,
   silent = false,
+  requireExactQuality,
 }: GetMusicUrlParams): Promise<string> => {
   if ('progress' in musicInfo) {
     return getDownloadMusicUrl({ musicInfo, isRefresh, onToggleSource, allowToggleSource })
@@ -78,6 +80,7 @@ const resolveRawMusicUrl = async ({
       allowToggleSource,
       isPreload,
       silent,
+      requireExactQuality,
     })
   }
 }

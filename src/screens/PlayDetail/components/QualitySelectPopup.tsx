@@ -6,6 +6,7 @@ import { QUALITY_RANK } from '@/core/music/utils'
 import playerState from '@/store/player/state'
 import playerAction from '@/store/player/action'
 import { setStatusText } from '@/core/player/playStatus'
+import { shouldPreferLocalAudio } from '@/core/player/preferLocalAudio'
 import { fetchActualQualities } from '@/utils/musicSdk/qs/musicDetail.js'
 
 export interface QualitySelectPopupType {
@@ -98,7 +99,7 @@ export default forwardRef<QualitySelectPopupType, { compact?: boolean }>(
     }))
 
     const handleSelect = useCallback(async (quality: LX.Quality) => {
-      const musicInfo = playerState.playMusicInfo.musicInfo
+      const { musicInfo, listId, isPlayingMatchedLocal } = playerState.playMusicInfo
       if (!musicInfo) return
       if ('progress' in musicInfo) return
       if (
@@ -116,12 +117,15 @@ export default forwardRef<QualitySelectPopupType, { compact?: boolean }>(
 
       modalRef.current?.setVisible(false)
       setSelectedQuality(quality)
-      playerAction.setPlayQuality(quality)
+      const forceOnline = isPlayingMatchedLocal || shouldPreferLocalAudio(musicInfo, listId)
+      if (!forceOnline) playerAction.setPlayQuality(quality)
 
       setStatusText(`尝试切换 ${quality.toUpperCase()}`)
 
       const { setMusicUrl } = await import('@/core/player/player')
-      if (playerState.playMusicInfo.musicInfo?.id === musicInfo.id) setMusicUrl(musicInfo, true)
+      if (playerState.playMusicInfo.musicInfo?.id === musicInfo.id) {
+        setMusicUrl(musicInfo, true, undefined, forceOnline ? quality : undefined)
+      }
 
       console.log(`USER_SELECT_QUALITY event=end`)
     }, [qsQualities])

@@ -22,13 +22,20 @@ export default {
     isTempPlay: boolean = false,
     sourceListId: string | null = null
   ) {
-    state.playMusicInfo = { listId, musicInfo, sourceListId, isTempPlay, actualSource: null }
+    state.playMusicInfo = {
+      listId,
+      musicInfo,
+      sourceListId,
+      isTempPlay,
+      actualSource: null,
+      isPlayingMatchedLocal: false,
+    }
 
     global.state_event.playMusicInfoChanged(state.playMusicInfo)
   },
-  setActualSource(source: string | null) {
+  setActualSource(source: string | null, isPlayingMatchedLocal = false) {
     if (state.playMusicInfo.musicInfo) {
-      state.playMusicInfo.actualSource = source
+      state.playMusicInfo = { ...state.playMusicInfo, actualSource: source, isPlayingMatchedLocal }
       global.state_event.playMusicInfoChanged(state.playMusicInfo)
     }
   },

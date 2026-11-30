@@ -3,6 +3,7 @@ import { getNextPlayMusicInfo, resetRandomNextMusicInfo } from '@/core/player/pl
 import { checkUrl } from '@/utils/request'
 import playerState from '@/store/player/state'
 import { isCached } from '@/plugins/player/utils'
+import { findPreferredLocalAudio } from '@/core/player/preferLocalAudio'
 
 const preloadMusicInfo = {
   isLoading: false,
@@ -21,6 +22,10 @@ const preloadNextMusicUrl = async (curTime: number) => {
   const info = await getNextPlayMusicInfo()
   if (info) {
     preloadMusicInfo.info = info
+    if (await findPreferredLocalAudio(info.musicInfo, info.listId)) {
+      preloadMusicInfo.isLoading = false
+      return
+    }
     const url = await getMusicUrl({ musicInfo: info.musicInfo }).catch(() => '')
     if (url) {
       console.log('preload url', url)

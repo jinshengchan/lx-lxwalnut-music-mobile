@@ -135,6 +135,7 @@ const defaultSetting: LX.AppSetting = {
   'player.playbackRate': 1,
   'player.cacheSize': '1024',
   'player.savePlaybackCache': false,
+  'player.preferLocalAudio': false,
   'player.savePlaybackCacheDelay': '10',
   'player.timeoutExit': '',
   'player.timeoutExitPlayed': true,

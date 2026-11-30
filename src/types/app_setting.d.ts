@@ -198,6 +198,7 @@ declare global {
 
       'player.cacheSize': string
       'player.savePlaybackCache': boolean
+      'player.preferLocalAudio': boolean
       'player.savePlaybackCacheDelay': '0' | '5' | '10' | '30'
 
       'player.timeoutExit': string

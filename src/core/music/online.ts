@@ -198,6 +198,9 @@ const getMusicUrlInner = async ({
   }
 
   const targetQuality = getPlayQuality(preferredQuality, currentMusicInfo, silent)
+  if (requireExactQuality && targetQuality !== preferredQuality) {
+    throw new Error('Selected audio quality is unavailable')
+  }
 
   const enableCacheValidation = settingState.setting['player.enableCacheValidation']
 
@@ -286,6 +289,9 @@ const getMusicUrlInner = async ({
       silent,
       requireExactQuality,
     })
+    if (requireExactQuality && result.quality !== targetQuality) {
+      throw new Error('Audio provider returned a different quality')
+    }
     const resultMusicInfo = result.musicInfo ?? currentMusicInfo
     const identityError = getMusicUrlIdentityError(
       resultMusicInfo.source,

@@ -4,6 +4,8 @@ import { View, StyleSheet, TouchableOpacity } from 'react-native'
 import { pop, navigations } from '@/navigation'
 import { useTheme } from '@/store/theme/hook'
 import { usePlayMusicInfo } from '@/store/player/hook'
+import { useSettingValue } from '@/store/setting/hook'
+import { shouldPreferLocalAudio } from '@/core/player/preferLocalAudio'
 
 import Text from '@/components/common/Text'
 import { scaleSizeH } from '@/utils/pixelRatio'
@@ -17,6 +19,7 @@ import StatusBar from '@/components/common/StatusBar'
 import { handleShowArtistDetail } from '@/components/OnlineList/listAction'
 import HeaderNew from './HeaderNew'
 import TransitionGuardView from '../../components/TransitionGuardView'
+import PlaybackSourceQuality from '../../components/PlaybackSourceQuality'
 import { usePlayDetailProfileValue } from '../../usePlayDetailProfileValue'
 
 export const HEADER_HEIGHT = scaleSizeH(_HEADER_HEIGHT)
@@ -116,7 +119,10 @@ const Title = () => {
 const HeaderOld = memo(({ pageIndex }: { pageIndex?: number }) => {
   const popupRef = useRef<SettingPopupType>(null)
   const statusBarHeight = useStatusbarHeight()
-  const theme = useTheme()
+  const { isPlayingMatchedLocal, musicInfo, listId } = usePlayMusicInfo()
+  const preferLocal = useSettingValue('player.preferLocalAudio')
+  const showQuality = isPlayingMatchedLocal ||
+    (preferLocal && musicInfo && shouldPreferLocalAudio(musicInfo, listId))
   const back = () => {
     const compId = commonState.componentIds[commonState.componentIds.length - 1]?.id
     if (compId) void pop(compId)
@@ -134,6 +140,11 @@ const HeaderOld = memo(({ pageIndex }: { pageIndex?: number }) => {
       <View style={styles.containerOld}>
         <Btn icon="chevron-left" onPress={back} />
         <Title />
+        {showQuality ? (
+          <View style={styles.quality}>
+            <PlaybackSourceQuality compact qualityOnly />
+          </View>
+        ) : null}
         <Btn icon="slider" onPress={showSetting} />
       </View>
       <SettingPopup ref={popupRef} direction="vertical" />
@@ -163,6 +174,9 @@ const styles = StyleSheet.create({
   containerOld: {
     flexDirection: 'row',
     height: '100%',
+  },
+  quality: {
+    justifyContent: 'center',
   },
   titleContent: {
     flex: 1,
