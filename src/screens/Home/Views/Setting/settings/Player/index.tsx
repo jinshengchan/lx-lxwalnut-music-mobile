@@ -33,7 +33,7 @@ export const PlayerStyleSettings = () => {
       <IsEnableAudioPreload />
       <IsEnableCacheValidation />
       <SavePlaybackCache />
-      <ToggleSettingItem settingKey="player.preferLocalAudio" label="setting_play_prefer_local_audio" />
+      <ToggleSettingItem settingKey="player.preferLocalAudio" label="setting_play_prefer_local_audio" helpDesc="setting_play_prefer_local_audio_tip" />
       <IsShowBluetoothLyric />
       <ToggleSettingItem settingKey="player.isShowCarLyric" label="setting_play_show_car_lyric" />
       <IsPlayDetailKeepAwake />

@@ -575,6 +575,7 @@
   "setting_play_audio_mix": "允许和其他应用同时发声",
   "setting_play_lyric_bold": "歌词加粗显示",
   "setting_play_prefer_local_audio": "优先播放本地音频",
+  "setting_play_prefer_local_audio_tip": "开启后，在线搜索结果匹配到本地音频时会直接播放本地文件，不再请求在线地址。匹配不会改变歌曲的在线来源，收藏、评论和歌单功能仍然可用。点击播放页的音质标签，可以手动选择在线音质。本地文件被删除或不可用时，自动回退在线播放。",
   "setting_play_s2t": "将播放的中文歌词转换为繁体",
   "setting_play_show_bluetooth_lyric": "显示蓝牙歌词",
   "setting_play_show_car_lyric": "显示 CarWith 和 Jovi InCar 歌词",
