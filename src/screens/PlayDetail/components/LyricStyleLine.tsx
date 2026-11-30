@@ -2,6 +2,7 @@ import { createContext } from 'react'
 import { StyleSheet, View, type ViewProps } from 'react-native'
 import Animated, { useAnimatedStyle, withSpring, withTiming } from 'react-native-reanimated'
 import { lyricRowPose, type LyricStyle } from '../lyricStyles'
+import { isLyricSceneStyle } from '../lyricScenes'
 
 export const LyricMotionContext = createContext(false)
 
@@ -63,7 +64,8 @@ function StyledLine({
   compact = false,
 }: Props) {
   const pose = lyricRowPose(mode, rowOffset, compact)
-  const opacity = mode === 'monet' && !active ? 0.48 : pose.opacity
+  const opacity = !active && isLyricSceneStyle(mode) ? 0.68 :
+    mode === 'monet' && !active ? 0.48 : pose.opacity
   const lift = active && ((mode === 'flow' && !hasWordTiming) || mode === 'fume') ? -3 : pose.y
   const scale = mode === 'cappella' && !active ? 0.97 : pose.scale
   const rotation = `${pose.rotation}deg`

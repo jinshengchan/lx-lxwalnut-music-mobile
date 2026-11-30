@@ -14,7 +14,7 @@ import { getCurrentPositionMsShared } from '@/core/player/lyricClock'
 import { makeLyricBlocks, type LyricBlock } from '../lyricStyles'
 
 interface BlockAppearance {
-  mode: 'cadenza' | 'fume'
+  mode: 'cadenza' | 'fume' | 'prompt'
   color: string
   accent: string
   size: number
@@ -131,7 +131,10 @@ function TimedBlock({
     const active = focus.value === index
     const offset = floating ? (index % 2 === 0 ? -2 : 2) : 0
     return {
-      opacity: withTiming(active || focus.value < 0 ? 1 : 0.68, { duration: 160 }),
+      opacity: withTiming(
+        active || focus.value < 0 ? 1 : appearance.mode === 'prompt' ? 0.45 : 0.68,
+        { duration: 160 }
+      ),
       transform: [
         { translateY: withTiming(offset + (active ? (floating ? -5 : -2) : 0), { duration: 180 }) },
         { scale: withTiming(active && floating ? 1.06 : 1, { duration: 180 }) },
@@ -161,7 +164,7 @@ function BlockFrame({
       onLayout={onLayout}
       style={[
         styles.block,
-        appearance.mode === 'cadenza' && [styles.outline, { borderColor: appearance.accent }],
+        appearance.mode !== 'fume' && [styles.outline, { borderColor: appearance.accent }],
         float !== 0 && { transform: [{ translateY: float }] },
       ]}
     >

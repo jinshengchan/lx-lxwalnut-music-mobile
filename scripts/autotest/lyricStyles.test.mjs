@@ -11,6 +11,8 @@ test('keeps the standard lyric view for old and unknown settings', () => {
   const { lyricStyles, resolveLyricStyle } = require('../../.tmp/autotest/src/screens/PlayDetail/lyricStyles.js')
   assert.deepEqual(lyricStyles, [
     'standard', 'flow', 'monet', 'cappella', 'claddagh', 'partita', 'tilt', 'cadenza', 'fume',
+    'sonnet', 'diorama', 'hanabi', 'lumiere', 'machi',
+    'metaphor', 'nebbia', 'pendolo', 'prompt', 'tempera',
   ])
   for (const style of lyricStyles) assert.equal(resolveLyricStyle(style), style)
   assert.equal(resolveLyricStyle(undefined), 'standard')
@@ -52,6 +54,54 @@ test('preserves plain, mixed and wrapped text without inventing word timing', ()
   assert.ok(blocks.every((block) => block.startMs == null && block.endMs == null))
   assert.deepEqual(makeLyricBlocks('  ', null, 10000), [])
 })
+test('gives all ten scene styles bounded, distinct artwork for phone and landscape layouts', () => {
+  const { lyricSceneStyles, buildLyricScene, isLyricSceneStyle } =
+    require('../../.tmp/autotest/src/screens/PlayDetail/lyricScenes.js')
+  assert.equal(lyricSceneStyles.length, 10)
+  assert.equal(isLyricSceneStyle('standard'), false)
+  for (const [width, height] of [[320, 560], [504, 280]]) {
+    const fingerprints = new Set()
+    for (const mode of lyricSceneStyles) {
+      const scene = buildLyricScene(mode, width, height, 0)
+      assert.ok(scene.back.length > 0 && scene.front.length > 0, mode)
+      assert.ok(scene.back.length + scene.front.length <= 40, mode)
+      fingerprints.add(JSON.stringify(scene))
+    }
+    assert.equal(fingerprints.size, 10)
+  }
+})
+
+test('drives fireworks and lighting by real lyric cues and is deterministic after seeking', () => {
+  const { getLyricSceneFrame, getSceneWordStarts, makeLyricSceneCue } =
+    require('../../.tmp/autotest/src/screens/PlayDetail/lyricScenes.js')
+  const words = [{ startTime: 900, time: 400 }, { startTime: 300, time: 200 }, { startTime: -1, time: 20 }]
+  const wordStarts = getSceneWordStarts(words, 2000, 4000)
+  assert.deepEqual(wordStarts, [2300, 2900])
+  const lastLine = makeLyricSceneCue(8, 9000, undefined, [{ startTime: 5600, time: 900 }])
+  assert.deepEqual(lastLine, { line: 8, start: 9000, end: 15500, wordStarts: [14600] })
+  assert.equal(makeLyricSceneCue(8, 9000, 12500, null).end, 12500)
+  const fixture = { line: 5, start: 2000, end: 4000, wordStarts }
+  const first = getLyricSceneFrame('hanabi', 2310, fixture)
+  const quiet = getLyricSceneFrame('hanabi', 2850, fixture)
+  assert.ok(first.opacity > quiet.opacity)
+  assert.deepEqual(getLyricSceneFrame('hanabi', 2310, fixture), first)
+  assert.equal(getLyricSceneFrame('hanabi', 4100, fixture).opacity, 0)
+  assert.ok(getLyricSceneFrame('lumiere', 2910, fixture).opacity >
+    getLyricSceneFrame('lumiere', 2800, fixture).opacity)
+  const plain = { ...fixture, wordStarts: [] }
+  assert.ok(getLyricSceneFrame('hanabi', 2030, plain).opacity >
+    getLyricSceneFrame('hanabi', 2880, plain).opacity)
+  assert.notEqual(getLyricSceneFrame('pendolo', 2500, fixture).rotation,
+    getLyricSceneFrame('pendolo', 2500, { ...fixture, line: 6 }).rotation)
+})
+
+test('uses compact prompt blocks and keeps long text on the normal lyric renderer', () => {
+  const { isLyricBlockStyle } = require('../../.tmp/autotest/src/screens/PlayDetail/lyricStyles.js')
+  assert.equal(isLyricBlockStyle('prompt', '春天来信'), true)
+  assert.equal(isLyricBlockStyle('prompt', '山'.repeat(100)), false)
+  assert.equal(isLyricBlockStyle('cadenza', '山'.repeat(100)), true)
+})
+
 test('limits word emphasis to the actual timed characters on each wrapped line', () => {
   const { getWordEmphasis } = require('../../.tmp/autotest/src/screens/PlayDetail/lyricStyles.js')
   const words = [

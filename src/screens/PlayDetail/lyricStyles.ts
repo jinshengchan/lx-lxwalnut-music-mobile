@@ -1,3 +1,5 @@
+import { lyricSceneStyles } from './lyricScenes'
+
 export const lyricStyles = [
   'standard',
   'flow',
@@ -8,6 +10,7 @@ export const lyricStyles = [
   'tilt',
   'cadenza',
   'fume',
+  ...lyricSceneStyles,
 ] as const
 export type LyricStyle = (typeof lyricStyles)[number]
 
@@ -55,8 +58,11 @@ export const getWordEmphasis = (
   return emphasis
 }
 
-export const isLyricBlockStyle = (mode: LyricStyle): mode is 'cadenza' | 'fume' =>
-  mode === 'cadenza' || mode === 'fume'
+export const isLyricBlockStyle = (
+  mode: LyricStyle,
+  text?: string
+): mode is 'cadenza' | 'fume' | 'prompt' =>
+  mode === 'cadenza' || mode === 'fume' || (mode === 'prompt' && (text == null || text.length <= 40))
 
 export const lyricRowOffset = (mode: LyricStyle, row: number, active: number) => {
   if (mode !== 'claddagh' && mode !== 'partita' && mode !== 'tilt') return 0

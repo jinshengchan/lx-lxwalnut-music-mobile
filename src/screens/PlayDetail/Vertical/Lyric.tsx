@@ -27,6 +27,7 @@ import LyricWord from '../components/LyricWord'
 import LyricStyleLine, { LyricMotionContext } from '../components/LyricStyleLine'
 import { isLyricBlockStyle, lyricRowOffset, resolveLyricStyle, type LyricStyle } from '../lyricStyles'
 import LyricTextBlocks from '../components/LyricTextBlocks'
+import LyricSceneLayer from '../components/LyricSceneLayer'
 import { useReducedMotion } from 'react-native-reanimated'
 import InterludeDots, { isBreathingInterlude } from '../components/InterludeDots'
 import { setSpText } from '@/utils/pixelRatio'
@@ -156,7 +157,7 @@ const LrcLine = memo(
           ) : (
             <View style={{ height: lineHeight }} />
           )
-        ) : isLyricBlockStyle(lyricStyle) && line.text.trim() ? (
+        ) : isLyricBlockStyle(lyricStyle, line.text) && line.text.trim() ? (
           <LyricTextBlocks
             mode={lyricStyle}
             text={line.text}
@@ -670,6 +671,15 @@ export default ({ active = true }: { active?: boolean }) => {
 
   return (
     <View style={styles.container} {...panResponder.panHandlers}>
+      <LyricSceneLayer
+        mode={lyricStyle}
+        visible={lyricVisible && isListReady}
+        animate={animateLyric}
+        lineIndex={line}
+        line={lyricLines[line]}
+        nextLineTime={lyricLines[line + 1]?.time}
+        words={wordLines[line] ?? null}
+      />
       <FlatList
         data={lyricLines}
         renderItem={renderItem}

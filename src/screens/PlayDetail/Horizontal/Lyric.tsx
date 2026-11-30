@@ -31,6 +31,7 @@ import LyricWord from '../components/LyricWord'
 import LyricStyleLine, { LyricMotionContext } from '../components/LyricStyleLine'
 import { isLyricBlockStyle, lyricRowOffset, resolveLyricStyle, type LyricStyle } from '../lyricStyles'
 import LyricTextBlocks from '../components/LyricTextBlocks'
+import LyricSceneLayer from '../components/LyricSceneLayer'
 import { useReducedMotion } from 'react-native-reanimated'
 import useLyricColors, { type LyricColors } from '@/utils/hooks/useLyricColors'
 import usePageScale from './usePageScale'
@@ -127,7 +128,7 @@ const LrcLine = memo(
           }}
           onLayout={handleLayout}
         >
-          {isLyricBlockStyle(lyricStyle) && line.text.trim() ? (
+          {isLyricBlockStyle(lyricStyle, line.text) && line.text.trim() ? (
             <LyricTextBlocks
               mode={lyricStyle}
               text={line.text}
@@ -542,6 +543,15 @@ export default () => {
 
   return (
     <View style={styles.container} {...panResponder.panHandlers}>
+      <LyricSceneLayer
+        mode={lyricStyle}
+        visible={lyricVisible}
+        animate={animateLyric}
+        lineIndex={line}
+        line={lyricLines[line]}
+        nextLineTime={lyricLines[line + 1]?.time}
+        words={wordLines[line] ?? null}
+      />
       <FlatList
         data={lyricLines}
         renderItem={renderItem}
