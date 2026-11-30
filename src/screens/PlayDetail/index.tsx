@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { StyleSheet, View } from 'react-native'
+import { AppState, StyleSheet, View } from 'react-native'
 import { Navigation } from 'react-native-navigation'
 import useOrientation from '@/hooks/useOrientation'
 
@@ -20,9 +20,28 @@ import {
   endPlayDetailProfileSync,
 } from '@/core/playDetailProfile'
 import usePlainBlurBackground from './usePlainBlurBackground'
+import { onScreenStateChange } from '@/utils/nativeModules/utils'
+import { LyricMotionContext } from './components/LyricStyleLine'
 
 export default ({ componentId }: { componentId: string }) => {
   const isHorizontalMode = useOrientation() === 'horizontal'
+  const [screenVisible, setScreenVisible] = useState(true)
+  const [appActive, setAppActive] = useState(() =>
+    AppState.currentState == null || AppState.currentState === 'active'
+  )
+  const [screenOn, setScreenOn] = useState(true)
+  const lyricVisible = screenVisible && appActive && screenOn
+
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (state) => {
+      setAppActive(state === 'active')
+    })
+    const unsubscribeScreen = onScreenStateChange((state) => setScreenOn(state === 'ON'))
+    return () => {
+      subscription.remove()
+      unsubscribeScreen()
+    }
+  }, [])
   const style = useSettingValue('playDetail.style.newUI')
   const profiles = useSettingValue('playDetail.profiles')
   const bgDynamic = useSettingValue('playDetail.bgDynamic' as keyof LX.AppSetting) as
@@ -64,12 +83,16 @@ export default ({ componentId }: { componentId: string }) => {
   useEffect(() => {
     const appearSubscription = Navigation.events().registerComponentDidAppearListener(
       ({ componentId: appearedId }) => {
-        if (appearedId === componentId) applyProfile()
+        if (appearedId !== componentId) return
+        setScreenVisible(true)
+        applyProfile()
       }
     )
     const disappearSubscription = Navigation.events().registerComponentDidDisappearListener(
       ({ componentId: disappearedId }) => {
-        if (disappearedId === componentId) deactivatePlayDetailProfile(componentId)
+        if (disappearedId !== componentId) return
+        setScreenVisible(false)
+        deactivatePlayDetailProfile(componentId)
       }
     )
     return () => {
@@ -94,7 +117,9 @@ export default ({ componentId }: { componentId: string }) => {
               style={[styles.layer, isHorizontalMode ? styles.layerHidden : null]}
               pointerEvents={isHorizontalMode ? 'none' : 'auto'}
             >
-              <Vertical key="play-detail-vertical" componentId={componentId} />
+              <LyricMotionContext.Provider value={lyricVisible && !isHorizontalMode}>
+                <Vertical key="play-detail-vertical" componentId={componentId} />
+              </LyricMotionContext.Provider>
             </View>
           ) : null}
           {mountedDirs.horizontal ? (
@@ -102,7 +127,9 @@ export default ({ componentId }: { componentId: string }) => {
               style={[styles.layer, isHorizontalMode ? null : styles.layerHidden]}
               pointerEvents={isHorizontalMode ? 'auto' : 'none'}
             >
-              <Horizontal key="play-detail-horizontal" componentId={componentId} />
+              <LyricMotionContext.Provider value={lyricVisible && isHorizontalMode}>
+                <Horizontal key="play-detail-horizontal" componentId={componentId} />
+              </LyricMotionContext.Provider>
             </View>
           ) : null}
           {}

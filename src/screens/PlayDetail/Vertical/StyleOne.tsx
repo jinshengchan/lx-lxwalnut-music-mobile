@@ -1,6 +1,6 @@
 import { setComponentId } from '@/core/common'
 import { COMPONENT_IDS } from '@/config/constant'
-import { memo, useState, useRef, useMemo, useEffect, useCallback } from 'react'
+import { memo, useState, useRef, useMemo, useEffect, useCallback, useContext } from 'react'
 import { View, AppState } from 'react-native'
 
 import Header from './components/Header'
@@ -12,6 +12,7 @@ import PagerView, {
 } from 'react-native-pager-view'
 import Pic from './Pic'
 import Lyric from './Lyric'
+import { LyricMotionContext } from '../components/LyricStyleLine'
 import MiniLyric from '../components/MiniLyric'
 import { screenkeepAwake, screenUnkeepAwake } from '@/utils/nativeModules/utils'
 import commonState, { type InitState as CommonState } from '@/store/common/state'
@@ -24,14 +25,15 @@ import PlayerPlaylist, { type PlayerPlaylistType } from '@/components/player/Pla
 
 const LyricPage = ({ activeIndex }: { activeIndex: number }) => {
   const initedRef = useRef(false)
+  const visible = useContext(LyricMotionContext)
   const lyric = useMemo(() => <Lyric />, [])
-  switch (activeIndex) {
-    case 1:
-      if (!initedRef.current) initedRef.current = true
-      return lyric
-    default:
-      return initedRef.current ? lyric : null
-  }
+  if (activeIndex === 1) initedRef.current = true
+  if (!initedRef.current) return null
+  return (
+    <LyricMotionContext.Provider value={visible && activeIndex === 1}>
+      {lyric}
+    </LyricMotionContext.Provider>
+  )
 }
 
 const VerticalStyleOne = memo(({ componentId }: { componentId: string }) => {

@@ -10,6 +10,7 @@ import Animated, { useAnimatedStyle, useSharedValue } from 'react-native-reanima
 import Text from '@/components/common/Text'
 import { lyricAnimDriver } from './LyricAnimDriver'
 import SkiaWordLine from './SkiaWordLine'
+import { getWordEmphasis } from '../lyricStyles'
 import { type Word } from '@/plugins/lyric'
 import { useSettingValue } from '@/store/setting/hook'
 import { useIsPlay } from '@/store/player/hook'
@@ -31,6 +32,7 @@ interface LyricWordProps {
   total?: number
   scrollWhenOverflow?: boolean
   rowLabel?: string
+  emphasizeWord?: boolean
 }
 
 interface LineWordProps extends LyricWordProps {
@@ -201,6 +203,7 @@ const MeasuredLyricWord = ({
   total,
   scrollWhenOverflow = false,
   rowLabel = '',
+  emphasizeWord = false,
 }: LyricWordProps) => {
   const [boxWidth, setBoxWidth] = useState(0)
   const [textLines, setTextLines] = useState<TextLine[]>([])
@@ -291,6 +294,7 @@ const MeasuredLyricWord = ({
 
   const skiaLines = useMemo(() => {
     if (!charStartMs) return null
+    const showEmphasis = emphasizeWord && words?.map((word) => word.text).join('') === text
     return textLines.map((line) => {
       const chars = charStartMs
         .slice(line.start, line.start + line.text.length)
@@ -301,9 +305,12 @@ const MeasuredLyricWord = ({
           lineEnd = Math.max(lineEnd, r.word.startTime + r.word.time)
         }
       }
-      return { chars, lineEnd: lineEnd + lineTime }
+      const wordEmphasis = showEmphasis
+        ? getWordEmphasis(wordRanges, line.start, line.start + line.text.length, lineTime)
+        : undefined
+      return { chars, lineEnd: lineEnd + lineTime, wordEmphasis }
     })
-  }, [textLines, wordRanges, charStartMs, lineTime])
+  }, [textLines, wordRanges, charStartMs, lineTime, emphasizeWord, words, text])
 
   useEffect(() => {
     if (!scrollWhenOverflow || !isActive || !isPlay) return
@@ -445,6 +452,7 @@ const MeasuredLyricWord = ({
           text={text}
           charStartMs={skia.chars}
           lineEndTime={skia.lineEnd}
+          wordEmphasis={skia.wordEmphasis}
           unplayedColor={unplayedColor}
           playedColor={usedPlayedColor}
           size={size}
@@ -497,6 +505,7 @@ const MeasuredLyricWord = ({
           text={line.text}
           charStartMs={skia.chars}
           lineEndTime={skia.lineEnd}
+          wordEmphasis={skia.wordEmphasis}
           unplayedColor={unplayedColor}
           playedColor={usedPlayedColor}
           size={size}

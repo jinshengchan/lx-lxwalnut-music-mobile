@@ -12,7 +12,7 @@ import { AppState } from 'react-native'
 import { updateScrobblePlayTime, updateScrobbleTotalTime } from '@/core/player/scrobble'
 import { LIST_IDS } from '@/config/constant.ts'
 import listState from '@/store/list/state'
-import { syncLyricClock, stopLyricClock } from '@/core/player/lyricClock'
+import { seekLyricClock, syncLyricClock, stopLyricClock } from '@/core/player/lyricClock'
 import { addPlayHistory } from '@/core/player/playHistory'
 
 const HISTORY_MIN_PLAY_TIME = 5
@@ -142,7 +142,7 @@ export default () => {
     if (!playerState.musicInfo.id) return
     setNowPlayTime(time)
     updateScrobblePlayTime(time)
-    syncLyricClock(
+    seekLyricClock(
       time * 1000,
       playerState.isPlay,
       settingState.setting['player.playbackRate'] || 1

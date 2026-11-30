@@ -33,6 +33,7 @@ import { getPageScaleSoft, setSpText } from '@/utils/pixelRatio'
 import { useWindowSize } from '@/utils/hooks'
 
 import SettingLyricProgress from './settings/SettingLyricProgress'
+import SettingLyricStyle from './settings/SettingLyricStyle'
 import SettingLrcFontSize from './settings/SettingLrcFontSize'
 import SettingLrcAlign from './settings/SettingLrcAlign'
 import SettingMiniLyricAlign from './settings/SettingMiniLyricAlign'
@@ -214,6 +215,7 @@ export default forwardRef<SettingPopupType, SettingPopupProps>(({ direction }, r
                   onToggle={() => toggleGroup('lyrics')}
                 >
                   <SettingLrcFontSize direction={direction} />
+                  <SettingLyricStyle />
                   <SettingMiniLyricFontSize />
                   <SettingLrcAlign />
                   <SettingMiniLyricAlign />

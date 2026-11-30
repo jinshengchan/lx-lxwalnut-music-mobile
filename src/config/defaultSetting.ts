@@ -176,6 +176,7 @@ const defaultSetting: LX.AppSetting = {
   'playDetail.isShowQuality': true,
   'playDetail.isShowAlbumName': true,
   'playDetail.style.newUI': 'v3',
+  'playDetail.lyricStyle': 'standard',
   'playDetail.style.align': 'center',
   'playDetail.style.miniLyricAlign': 'center',
   'playDetail.style.coverSize': 150,

@@ -280,6 +280,7 @@ declare global {
       'playDetail.isShowAlbumName': boolean
 
       'playDetail.style.newUI': 'v1' | 'v2' | 'v3' | boolean
+      'playDetail.lyricStyle': import('@/screens/PlayDetail/lyricStyles').LyricStyle
       'playDetail.style.coverSize': number
       'playDetail.style.coverRadius': number
 

@@ -7,11 +7,13 @@ import { useTheme } from '@/store/theme/hook'
 import { resolveLocalFontPath } from '@/core/theme/font'
 import { setSpText } from '@/utils/pixelRatio'
 import { getCurrentPositionMsShared } from '@/core/player/lyricClock'
+import type { WordEmphasis } from '../lyricStyles'
 
 interface SkiaWordLineProps {
   text: string
   charStartMs: number[]
   lineEndTime: number
+  wordEmphasis?: WordEmphasis[]
   unplayedColor: string
   playedColor: string
   size: number
@@ -59,6 +61,7 @@ const SkiaWordLine = memo(
     text,
     charStartMs,
     lineEndTime,
+    wordEmphasis,
     unplayedColor,
     playedColor,
     size,
@@ -246,9 +249,86 @@ const SkiaWordLine = memo(
             </Text>
           </Animated.View>
         )}
+        {isActive && fullW > 0 && wordEmphasis?.length ? (
+          <WordGlow
+            text={text}
+            ranges={wordEmphasis}
+            charX={scaledXs}
+            width={fullW}
+            size={size}
+            color={playedColor}
+            textStyle={textStyle}
+          />
+        ) : null}
       </View>
     )
   }
 )
+
+function WordGlow({
+  text,
+  ranges,
+  charX,
+  width,
+  size,
+  color,
+  textStyle,
+}: {
+  text: string
+  ranges: WordEmphasis[]
+  charX: number[]
+  width: number
+  size: number
+  color: string
+  textStyle: TextStyle
+}) {
+  const positionMs = getCurrentPositionMsShared()
+  const emphasis = useDerivedValue(() => {
+    const time = positionMs.value
+    const range = ranges.find(({ startMs, endMs }) => startMs <= time && time < endMs)
+    if (!range) return { left: 0, width: 0, amount: 0 }
+    const left = charX[range.start] ?? 0
+    const right = charX[range.end] ?? width
+    const progress = (time - range.startMs) / (range.endMs - range.startMs)
+    return {
+      left,
+      width: Math.max(0, right - left),
+      amount: Math.min(progress * 5, (1 - progress) * 3, 1),
+    }
+  })
+  const crop = useAnimatedStyle(() => ({
+    left: emphasis.value.left,
+    width: emphasis.value.width,
+    opacity: emphasis.value.amount,
+    transform: [{ translateY: -3 * emphasis.value.amount }],
+  }))
+  const offset = useAnimatedStyle(() => ({ transform: [{ translateX: -emphasis.value.left }] }))
+  return (
+    <Animated.View
+      pointerEvents="none"
+      style={[{ position: 'absolute', top: 0, overflow: 'hidden' }, crop]}
+    >
+      <Animated.View style={offset}>
+        <Text
+          size={size}
+          color={color}
+          numberOfLines={1}
+          textBreakStrategy="simple"
+          style={[
+            textStyle,
+            {
+              width,
+              textShadowColor: color,
+              textShadowOffset: { width: 0, height: 1 },
+              textShadowRadius: 5,
+            },
+          ]}
+        >
+          {text}
+        </Text>
+      </Animated.View>
+    </Animated.View>
+  )
+}
 
 export default memo(SkiaWordLine)

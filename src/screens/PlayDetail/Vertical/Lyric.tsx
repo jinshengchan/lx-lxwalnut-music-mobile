@@ -1,4 +1,4 @@
-import { memo, useMemo, useEffect, useRef, useCallback, useState } from 'react'
+import { memo, useMemo, useEffect, useLayoutEffect, useRef, useCallback, useState, useContext } from 'react'
 import {
   View,
   FlatList,
@@ -24,6 +24,9 @@ import { useSettingValue } from '@/store/setting/hook'
 import { usePlayDetailProfileValue } from '../usePlayDetailProfileValue'
 import { AnimatedColorText } from '@/components/common/Text'
 import LyricWord from '../components/LyricWord'
+import LyricStyleLine, { LyricMotionContext } from '../components/LyricStyleLine'
+import { resolveLyricStyle, type LyricStyle } from '../lyricStyles'
+import { useReducedMotion } from 'react-native-reanimated'
 import InterludeDots, { isBreathingInterlude } from '../components/InterludeDots'
 import { setSpText } from '@/utils/pixelRatio'
 import settingState from '@/store/setting/state'
@@ -57,6 +60,9 @@ interface LineProps {
   onPress: (index: number) => void
   isSmallWindow?: boolean
   lyricColors?: LyricColors | null
+  lyricStyle: LyricStyle
+  lyricVisible: boolean
+  animateLyric: boolean
 }
 const LrcLine = memo(
   ({
@@ -76,9 +82,14 @@ const LrcLine = memo(
     onPress,
     isSmallWindow,
     lyricColors,
+    lyricStyle,
+    lyricVisible,
+    animateLyric,
   }: LineProps) => {
     const isActive = activeLine == lineNum
     const displaySize = fontSize
+    const renderActive = isActive && (lyricStyle === 'standard' || lyricVisible)
+    const hasWordTiming = shouldShowWordLyric && !!wordLines[lineNum]?.length
 
     const colors = useMemo(() => {
       if (lyricColors) {
@@ -104,7 +115,7 @@ const LrcLine = memo(
     const isBlankLine = line.text.trim() === '' && line.extendedLyrics.every((lrc) => !lrc.trim())
     const interludeEnd = Number.isFinite(nextLineTime) ? nextLineTime : 0
     const showInterludeDots =
-      isActive && isBlankLine && isBreathingInterlude(line.time, interludeEnd)
+      renderActive && isBlankLine && isBreathingInterlude(line.time, interludeEnd)
 
     const handleLayout = ({ nativeEvent }: LayoutChangeEvent) => {
       onLayout(lineNum, nativeEvent.layout.height, nativeEvent.layout.width)
@@ -115,7 +126,13 @@ const LrcLine = memo(
     }, [onPress, lineNum])
 
     const lineBody = (
-      <View
+      <LyricStyleLine
+        mode={lyricStyle}
+        active={renderActive}
+        animate={animateLyric}
+        hasWordTiming={hasWordTiming}
+        lineNum={lineNum}
+        color={theme['c-primary-alpha-100']}
         style={[styles.line, isSmallWindow && { paddingTop: 6, paddingBottom: 6 }]}
         onLayout={handleLayout}
       >
@@ -140,7 +157,8 @@ const LrcLine = memo(
             total={lineTotal > 0 ? lineTotal : 4000}
             unplayedColor={wordUnplayedColor}
             playedColor={wordPlayedColor}
-            isActive={isActive}
+            isActive={renderActive}
+            emphasizeWord={lyricStyle === 'flow' && animateLyric}
             size={displaySize}
             textAlign={textAlign}
             fontWeight={lineFontWeight}
@@ -154,12 +172,15 @@ const LrcLine = memo(
               textAlign,
               lineHeight,
               fontWeight: lineFontWeight,
+              ...(lyricStyle === 'flow' && animateLyric && isActive
+                ? { textShadowColor: wordPlayedColor, textShadowRadius: 4 }
+                : null),
             }}
             textBreakStrategy="simple"
             color={colors[0]}
             opacity={colors[2]}
             size={displaySize}
-            animate={isActive}
+            animate={renderActive && (lyricStyle === 'standard' || animateLyric)}
           >
             {line.text}
           </AnimatedColorText>
@@ -174,7 +195,7 @@ const LrcLine = memo(
               total={lineTotal > 0 ? lineTotal : 4000}
               unplayedColor={wordUnplayedColor}
               playedColor={colors[1]}
-              isActive={isActive}
+              isActive={renderActive}
               size={displaySize * 0.8}
               textAlign={textAlign}
               fontWeight={lineFontWeight}
@@ -194,13 +215,13 @@ const LrcLine = memo(
               color={colors[1]}
               opacity={colors[2]}
               size={displaySize * 0.8}
-              animate={isActive}
+              animate={renderActive && (lyricStyle === 'standard' || animateLyric)}
             >
               {lrc}
             </AnimatedColorText>
           )
         )}
-      </View>
+      </LyricStyleLine>
     )
     return enablePress ? (
       <TouchableOpacity activeOpacity={0.7} onPress={handlePress}>
@@ -217,6 +238,9 @@ const LrcLine = memo(
       prevProps.nextLineTime === nextProps.nextLineTime &&
       prevProps.theme === nextProps.theme &&
       prevProps.lyricColors === nextProps.lyricColors &&
+      prevProps.lyricStyle === nextProps.lyricStyle &&
+      prevProps.lyricVisible === nextProps.lyricVisible &&
+      prevProps.animateLyric === nextProps.animateLyric &&
       prevProps.fontSize === nextProps.fontSize &&
       prevProps.lineHeight === nextProps.lineHeight &&
       prevProps.textAlign === nextProps.textAlign &&
@@ -262,6 +286,13 @@ const recomputeLyricPrefix = (infos: ListLayoutInfo) => {
 const wait = async () => new Promise((resolve) => setTimeout(resolve, 100))
 
 export default ({ active = true }: { active?: boolean }) => {
+  const isVisible = useContext(LyricMotionContext)
+  const reduceMotion = useReducedMotion()
+  const lyricVisible = active && isVisible
+  const animateLyric = lyricVisible && !reduceMotion
+  const lyricStyle = resolveLyricStyle(useSettingValue('playDetail.lyricStyle'))
+  const usesBubbleLayout = lyricStyle === 'cappella'
+  const prevBubbleLayout = useRef(usesBubbleLayout)
   const lyricLines = useLrcSet()
   const wordLines = useLrcWordSet()
   const { line } = useLrcPlay()
@@ -449,6 +480,17 @@ export default ({ active = true }: { active?: boolean }) => {
     })
   }, [lyricLines])
 
+  useLayoutEffect(() => {
+    if (prevBubbleLayout.current === usesBubbleLayout) return
+    prevBubbleLayout.current = usesBubbleLayout
+    const infos = listLayoutInfoRef.current
+    infos.lineHeights = []
+    recomputeLyricPrefix(infos)
+    if (!active || isPauseScrollRef.current) return
+    const frame = requestAnimationFrame(() => handleScrollToActive(lineRef.current.line, false))
+    return () => cancelAnimationFrame(frame)
+  }, [usesBubbleLayout, active])
+
   useEffect(() => {
     activeRef.current = active
   }, [active])
@@ -562,6 +604,9 @@ export default ({ active = true }: { active?: boolean }) => {
           onPress={handleLinePress}
           isSmallWindow={isSmallWindow}
           lyricColors={lyricColors}
+          lyricStyle={lyricStyle}
+          lyricVisible={lyricVisible}
+          animateLyric={animateLyric}
         />
       )
     },
@@ -580,6 +625,9 @@ export default ({ active = true }: { active?: boolean }) => {
       handleLinePress,
       isSmallWindow,
       lyricColors,
+      lyricStyle,
+      lyricVisible,
+      animateLyric,
     ]
   )
   const getkey: FlatListType['keyExtractor'] = (item, index) => `${index}${item.text}`

@@ -1,4 +1,4 @@
-import { memo, useMemo, useEffect, useRef, useCallback } from 'react'
+import { memo, useMemo, useEffect, useLayoutEffect, useRef, useCallback, useContext } from 'react'
 import {
   View,
   FlatList,
@@ -28,6 +28,9 @@ import settingState from '@/store/setting/state'
 import playerState from '@/store/player/state'
 import PlayLine, { type PlayLineType } from '../components/PlayLine'
 import LyricWord from '../components/LyricWord'
+import LyricStyleLine, { LyricMotionContext } from '../components/LyricStyleLine'
+import { resolveLyricStyle, type LyricStyle } from '../lyricStyles'
+import { useReducedMotion } from 'react-native-reanimated'
 import useLyricColors, { type LyricColors } from '@/utils/hooks/useLyricColors'
 import usePageScale from './usePageScale'
 
@@ -42,6 +45,9 @@ interface LineProps {
   onLayout: (lineNum: number, height: number, width: number) => void
   onPress: (index: number) => void
   lyricColors?: LyricColors | null
+  lyricStyle: LyricStyle
+  lyricVisible: boolean
+  animateLyric: boolean
 }
 const LrcLine = memo(
   ({
@@ -53,6 +59,9 @@ const LrcLine = memo(
     onLayout,
     onPress,
     lyricColors,
+    lyricStyle,
+    lyricVisible,
+    animateLyric,
   }: LineProps) => {
     const theme = useTheme()
     const lrcFontSize = usePlayDetailProfileValue('playDetail.horizontal.style.lrcFontSize')
@@ -60,6 +69,7 @@ const LrcLine = memo(
     const { s } = usePageScale()
     const isActive = activeLine == lineNum
     const isPlayed = lineNum < activeLine
+    const renderActive = isActive && (lyricStyle === 'standard' || lyricVisible)
     const size = lrcFontSize / 10
     const lineHeight = setSpText(size) * 1.3
 
@@ -96,7 +106,13 @@ const LrcLine = memo(
     }, [onPress, lineNum])
     return (
       <TouchableOpacity activeOpacity={0.7} onPress={handlePress}>
-        <View
+        <LyricStyleLine
+          mode={lyricStyle}
+          active={renderActive}
+          animate={animateLyric}
+          hasWordTiming={hasWordData}
+          lineNum={lineNum}
+          color={theme['c-primary-alpha-100']}
           style={{
             ...styles.line,
             paddingTop: s(10),
@@ -114,7 +130,8 @@ const LrcLine = memo(
               total={lineTotal > 0 ? lineTotal : 4000}
               unplayedColor={wordUnplayedColor}
               playedColor={wordPlayedColor}
-              isActive={isActive}
+              isActive={renderActive}
+              emphasizeWord={lyricStyle === 'flow' && animateLyric}
               size={size}
               textAlign={textAlign}
               fontWeight={activeOnlyWeight}
@@ -128,12 +145,15 @@ const LrcLine = memo(
                 textAlign,
                 lineHeight,
                 fontWeight: playedWeight,
+                ...(lyricStyle === 'flow' && animateLyric && isActive
+                  ? { textShadowColor: wordPlayedColor, textShadowRadius: 4 }
+                  : null),
               }}
               textBreakStrategy="simple"
               color={colors[0]}
               opacity={colors[2]}
               size={size}
-              animate={isActive}
+              animate={renderActive && (lyricStyle === 'standard' || animateLyric)}
             >
               {line.text}
             </AnimatedColorText>
@@ -148,7 +168,7 @@ const LrcLine = memo(
                 total={lineTotal > 0 ? lineTotal : 4000}
                 unplayedColor={wordUnplayedColor}
                 playedColor={colors[1]}
-                isActive={isActive}
+                isActive={renderActive}
                 size={size * 0.8}
                 textAlign={textAlign}
                 fontWeight={activeOnlyWeight}
@@ -169,13 +189,13 @@ const LrcLine = memo(
                 color={colors[1]}
                 opacity={colors[2]}
                 size={size * 0.8}
-                animate={isActive}
+                animate={renderActive && (lyricStyle === 'standard' || animateLyric)}
               >
                 {lrc}
               </AnimatedColorText>
             )
           )}
-        </View>
+        </LyricStyleLine>
       </TouchableOpacity>
     )
   },
@@ -187,7 +207,10 @@ const LrcLine = memo(
       prevProps.activeLine != nextProps.lineNum &&
       nextProps.activeLine != nextProps.lineNum &&
       prevProps.onPress === nextProps.onPress &&
-      prevProps.lyricColors === nextProps.lyricColors
+      prevProps.lyricColors === nextProps.lyricColors &&
+      prevProps.lyricStyle === nextProps.lyricStyle &&
+      prevProps.lyricVisible === nextProps.lyricVisible &&
+      prevProps.animateLyric === nextProps.animateLyric
     )
   }
 )
@@ -209,6 +232,12 @@ const recomputeLyricPrefix = (infos: {
 const wait = async () => new Promise((resolve) => setTimeout(resolve, 100))
 
 export default () => {
+  const lyricVisible = useContext(LyricMotionContext)
+  const reduceMotion = useReducedMotion()
+  const animateLyric = lyricVisible && !reduceMotion
+  const lyricStyle = resolveLyricStyle(useSettingValue('playDetail.lyricStyle'))
+  const usesBubbleLayout = lyricStyle === 'cappella'
+  const prevBubbleLayout = useRef(usesBubbleLayout)
   const lyricLines = useLrcSet()
   const wordLines = useLrcWordSet()
   const { line } = useLrcPlay()
@@ -375,6 +404,17 @@ export default () => {
     })
   }, [lyricLines])
 
+  useLayoutEffect(() => {
+    if (prevBubbleLayout.current === usesBubbleLayout) return
+    prevBubbleLayout.current = usesBubbleLayout
+    const infos = listLayoutInfoRef.current
+    infos.lineHeights = []
+    recomputeLyricPrefix(infos)
+    if (!lyricVisible || isPauseScrollRef.current) return
+    const frame = requestAnimationFrame(() => handleScrollToActive())
+    return () => cancelAnimationFrame(frame)
+  }, [usesBubbleLayout, lyricVisible])
+
   useEffect(() => {
     if (line < 0) return
     lineRef.current.prevLine = lineRef.current.line
@@ -454,10 +494,23 @@ export default () => {
           onLayout={handleLineLayout}
           onPress={handleLinePress}
           lyricColors={lyricColors}
+          lyricStyle={lyricStyle}
+          lyricVisible={lyricVisible}
+          animateLyric={animateLyric}
         />
       )
     },
-    [line, wordLines, lyricLines, handleLineLayout, handleLinePress, lyricColors]
+    [
+      line,
+      wordLines,
+      lyricLines,
+      handleLineLayout,
+      handleLinePress,
+      lyricColors,
+      lyricStyle,
+      lyricVisible,
+      animateLyric,
+    ]
   )
   const getkey: FlatListType['keyExtractor'] = (item, index) => `${index}${item.text}`
 

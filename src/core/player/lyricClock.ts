@@ -34,6 +34,11 @@ export function stopLyricClock(positionMs: number) {
   correctionUntil = 0
 }
 
+export function seekLyricClock(positionMs: number, isPlay: boolean, rate: number) {
+  if (isPlay) isClockRunning = false
+  syncLyricClock(positionMs, isPlay, rate)
+}
+
 export function syncLyricClock(positionMs: number, isPlay: boolean, rate: number) {
   if (!isPlay) {
     stopLyricClock(positionMs)
