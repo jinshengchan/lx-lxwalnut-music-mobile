@@ -145,3 +145,155 @@ test('explicit seeks immediately re-anchor playing and paused lyric clocks', () 
   assert.deepEqual(frames.at(-1), ['cancel'])
   assert.equal(position.value, 200)
 })
+
+function loadWithMocks(path, modules, globals = {}) {
+  const source = readFileSync(new URL('../../' + path, import.meta.url), 'utf8')
+  const output = ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
+  }).outputText
+  const env = { exports: {}, require: (id) => {
+    assert.ok(Object.hasOwn(modules, id), 'Missing mock for ' + id)
+    return modules[id]
+  }, ...globals }
+  vm.runInNewContext(output, env)
+  return env.exports
+}
+
+test('seeking ignores in-flight progress from before the seek and accepts a new zero sample', async () => {
+  const app = {}
+  const reads = []
+  const clock = []
+  let finishSeek
+  let poll
+  const player = {
+    musicInfo: { id: 'song' },
+    playMusicInfo: { playbackId: 1, isTempPlay: true },
+    progress: {},
+    isPlay: true,
+  }
+  loadWithMocks('src/core/init/player/playProgress.ts', {
+    '@/core/list': {},
+    '@/core/player/progress': {
+      setNowPlayTime: (time) => { player.progress.nowPlayTime = time },
+      setMaxplayTime() {},
+    },
+    '@/plugins/player': {
+      getPosition: () => new Promise((resolve) => reads.push(resolve)),
+      setCurrentTime: () => new Promise((resolve) => { finishSeek = resolve }),
+      getDuration: async () => 120,
+    },
+    '@/utils/common': {},
+    '@/utils/data': {},
+    '@/utils/tools': { throttleBackgroundTimer: () => () => {} },
+    'react-native-background-timer': {
+      default: { setInterval: (fn) => { poll = fn; return 1 }, clearInterval() {} },
+    },
+    '@/store/player/state': { default: player },
+    '@/store/setting/state': { default: { setting: { 'player.playbackRate': 1 } } },
+    '@/utils/nativeModules/utils': { onScreenStateChange() {} },
+    'react-native': { AppState: { addEventListener() {} } },
+    '@/core/player/scrobble': { updateScrobblePlayTime() {}, updateScrobbleTotalTime() {} },
+    '@/config/constant.ts': {},
+    '@/store/list/state': {},
+    '@/core/player/lyricClock': {
+      seekLyricClock: (time) => clock.push(time), syncLyricClock: (time) => clock.push(time), stopLyricClock() {},
+    },
+    '@/core/player/playHistory': {},
+    '@/plugins/lyric': { getLyricOffsetMs: () => 0 },
+    '@/core/lyric': { seekLyric() {} },
+  }, { global: {
+    app_event: { on: (event, fn) => { app[event] = fn } },
+    state_event: { on() {} },
+  } }).default()
+
+  app.play()
+  app.setProgress(60)
+  reads.shift()(10)
+  await Promise.resolve()
+  assert.equal(player.progress.nowPlayTime, 60)
+  assert.deepEqual(clock, [60000])
+  poll()
+  assert.equal(reads.length, 0)
+  finishSeek()
+  await Promise.resolve()
+  if (!reads.length) poll()
+  reads.shift()(0)
+  await Promise.resolve()
+  assert.equal(player.progress.nowPlayTime, 0)
+  assert.deepEqual(clock, [60000, 0])
+
+  poll()
+  player.playMusicInfo.playbackId++
+  reads.shift()(119)
+  await Promise.resolve()
+  assert.equal(player.progress.nowPlayTime, 0)
+  assert.deepEqual(clock, [60000, 0])
+})
+
+test('paused seeks update the on-screen lyric row and discard late playback reads', async (t) => {
+  globalThis.window = {
+    requestAnimationFrame: (callback) => setTimeout(callback, 16),
+    cancelAnimationFrame: clearTimeout,
+  }
+  t.after(() => { delete globalThis.window })
+  const { default: Lyric } = await import('lrc-file-parser')
+  const reads = []
+  let currentLine
+  const desktopUpdates = []
+  const plugin = loadWithMocks('src/plugins/lyric.ts', {
+    react: { useState: () => [null, (value) => { currentLine = value }], useEffect: (effect) => effect() },
+    'lrc-file-parser': { default: Lyric },
+    './lyricWord': {},
+    '@/utils/debugLog': { getLogFilter: () => false },
+  })
+  await plugin.init()
+  plugin.setLyric('[00:00.00]Intro\n[01:00.00]Second\n[01:10.00]Third')
+  plugin.useLrcPlay()
+  const player = {
+    isPlay: true,
+    musicInfo: { id: 'song' },
+    playMusicInfo: { playbackId: 1 },
+    progress: { nowPlayTime: 65 },
+  }
+  const lyric = loadWithMocks('src/core/lyric.ts', {
+    '@/plugins/lyric': plugin,
+    '@/core/desktopLyric': {
+      playDesktopLyric: (time) => desktopUpdates.push(time),
+      pauseDesktopLyric: () => desktopUpdates.push('pause'),
+      setDesktopLyric: async () => {},
+    },
+    '@/plugins/player': { getPosition: () => new Promise((resolve) => reads.push(resolve)) },
+    '@/store/player/state': { default: player },
+  }, { setTimeout() {} })
+  lyric.play()
+  player.isPlay = false
+  lyric.seekLyric(65000)
+  assert.equal(currentLine.text, 'Second')
+  reads.shift()(5)
+  await new Promise(setImmediate)
+  assert.equal(currentLine.text, 'Second')
+  assert.deepEqual(desktopUpdates, [65000, 'pause'])
+
+  player.musicInfo.lrc = '[00:00.00]Intro\n[01:00.00]Updated second\n[01:10.00]Third'
+  await lyric.setLyric()
+  assert.equal(currentLine.text, 'Updated second')
+})
+
+test('the lyric offset matches the parser adjustment at each playback rate', async () => {
+  const { default: Lyric } = await import('lrc-file-parser')
+  const lyric = loadWithMocks('src/plugins/lyric.ts', {
+    react: {},
+    'lrc-file-parser': { default: Lyric },
+    './lyricWord': {},
+    '@/utils/debugLog': { getLogFilter: () => false },
+  })
+  await lyric.init()
+  lyric.setLyric('[offset:2000]\n[00:00.00]Intro\n[00:02.00]Second\n[00:04.00]Third')
+  assert.equal(lyric.getLyricOffsetMs(0.75), 1425)
+  assert.equal(lyric.getLyricOffsetMs(1.5), 2850)
+  assert.equal(lyric.getLyricSeekTime(1000, 0.75, 10), 0)
+  assert.equal(lyric.getLyricSeekTime(4500, 1.5, 10), 1.65)
+  lyric.setLyric('[00:00.00]Next song')
+  assert.equal(lyric.getLyricOffsetMs(1), -100)
+  assert.equal(lyric.getLyricSeekTime(10000, 1, 10), 10)
+})

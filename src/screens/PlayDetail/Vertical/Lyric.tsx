@@ -12,6 +12,7 @@ import {
 import {
   type Line,
   type WordLines,
+  getLyricSeekTime,
   isCurrentWordLyricForced,
   useLrcPlay,
   useLrcSet,
@@ -96,6 +97,8 @@ const LrcLine = memo(
     const isActive = activeLine == lineNum
     const displaySize = fontSize
     const renderActive = isActive && (lyricStyle === 'standard' || lyricVisible)
+    const animateActive = renderActive && (lyricStyle === 'standard' || animateLyric)
+    const staticActive = renderActive && !animateActive
     const hasWordTiming = shouldShowWordLyric && !!wordLines[lineNum]?.length
 
     const colors = useMemo(() => {
@@ -122,7 +125,7 @@ const LrcLine = memo(
     const isBlankLine = line.text.trim() === '' && line.extendedLyrics.every((lrc) => !lrc.trim())
     const interludeEnd = Number.isFinite(nextLineTime) ? nextLineTime : 0
     const showInterludeDots =
-      renderActive && isBlankLine && isBreathingInterlude(line.time, interludeEnd)
+      animateActive && isBlankLine && isBreathingInterlude(line.time, interludeEnd)
 
     const handleLayout = ({ nativeEvent }: LayoutChangeEvent) => {
       onLayout(lineNum, nativeEvent.layout.height, nativeEvent.layout.width)
@@ -178,9 +181,9 @@ const LrcLine = memo(
             words={wordLines[lineNum]}
             lineTime={line.time}
             total={lineTotal > 0 ? lineTotal : 4000}
-            unplayedColor={wordUnplayedColor}
+            unplayedColor={staticActive ? wordPlayedColor : wordUnplayedColor}
             playedColor={wordPlayedColor}
-            isActive={renderActive}
+            isActive={animateActive}
             emphasizeWord={lyricStyle === 'flow' && animateLyric}
             size={displaySize}
             textAlign={textAlign}
@@ -203,7 +206,7 @@ const LrcLine = memo(
             color={colors[0]}
             opacity={colors[2]}
             size={displaySize}
-            animate={renderActive && (lyricStyle === 'standard' || animateLyric)}
+            animate={animateActive}
           >
             {line.text}
           </AnimatedColorText>
@@ -216,9 +219,9 @@ const LrcLine = memo(
               words={wordLines[lineNum]}
               lineTime={line.time}
               total={lineTotal > 0 ? lineTotal : 4000}
-              unplayedColor={wordUnplayedColor}
+              unplayedColor={staticActive ? colors[1] : wordUnplayedColor}
               playedColor={colors[1]}
-              isActive={renderActive}
+              isActive={animateActive}
               size={displaySize * 0.8}
               textAlign={textAlign}
               fontWeight={lineFontWeight}
@@ -238,7 +241,7 @@ const LrcLine = memo(
               color={colors[1]}
               opacity={colors[2]}
               size={displaySize * 0.8}
-              animate={renderActive && (lyricStyle === 'standard' || animateLyric)}
+              animate={animateActive}
             >
               {lrc}
             </AnimatedColorText>
@@ -421,13 +424,17 @@ export default ({ active = true }: { active?: boolean }) => {
     []
   )
 
-  const handleScrollToActive = (index = lineRef.current.line, animated: boolean = false) => {
+  const handleScrollToActive = useCallback((index = lineRef.current.line, animated = false) => {
     if (index < 0) return
     if (!flatListRef.current) return
     try {
-      flatListRef.current.scrollToIndex({ index, animated, viewPosition: 0.42 })
+      flatListRef.current.scrollToIndex({
+        index,
+        animated: animated && (lyricStyle === 'standard' || animateLyric),
+        viewPosition: 0.42,
+      })
     } catch {}
-  }
+  }, [lyricStyle, animateLyric])
 
   const handleScroll = ({ nativeEvent }: NativeSyntheticEvent<NativeScrollEvent>) => {
     scrollInfoRef.current = nativeEvent
@@ -602,11 +609,13 @@ export default ({ active = true }: { active?: boolean }) => {
       isPauseScrollRef.current = false
       const line = lyricLines[index]
       if (line) {
-        global.app_event.setProgress(line.time / 1000)
+        global.app_event.setProgress(getLyricSeekTime(
+          line.time, settingState.setting['player.playbackRate'] || 1, playerState.progress.maxPlayTime
+        ))
       }
       handleScrollToActive(index)
     },
-    [isShowLyricProgressSetting, lyricLines]
+    [isShowLyricProgressSetting, lyricLines, handleScrollToActive]
   )
 
   const renderItem: FlatListType['renderItem'] = useCallback(

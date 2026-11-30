@@ -95,6 +95,17 @@ const lrcTools = {
 
 export const isCurrentWordLyricForced = () => lrcTools.wordText.startsWith('[lx:force-word]')
 
+export const getLyricOffsetMs = (rate: number) => {
+  const lyric = lrcTools.lrc
+  // The parser applies the offset in real time before scaling by playback rate.
+  return lyric ? Math.trunc(lyric.tags.offset + lyric.offset) * rate : 0
+}
+
+export const getLyricSeekTime = (lineTimeMs: number, rate: number, duration: number) => {
+  const time = Math.max(0, (lineTimeMs - getLyricOffsetMs(rate)) / 1000)
+  return duration > 0 ? Math.min(time, duration) : time
+}
+
 export const init = async () => {
   lrcTools.init()
 }

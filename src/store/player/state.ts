@@ -1,5 +1,6 @@
 export interface InitState {
   playMusicInfo: {
+    playbackId: number
     musicInfo: LX.Player.PlayMusicInfo['musicInfo'] | null
     listId: LX.Player.PlayMusicInfo['listId'] | null
     /**
@@ -44,6 +45,7 @@ const state: InitState = {
     playerPlayIndex: -1,
   },
   playMusicInfo: {
+    playbackId: 0,
     listId: null,
     musicInfo: null,
     sourceListId: null,

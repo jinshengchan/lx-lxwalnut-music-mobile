@@ -13,6 +13,8 @@ import { updateScrobblePlayTime, updateScrobbleTotalTime } from '@/core/player/s
 import { LIST_IDS } from '@/config/constant.ts'
 import listState from '@/store/list/state'
 import { seekLyricClock, syncLyricClock, stopLyricClock } from '@/core/player/lyricClock'
+import { seekLyric } from '@/core/lyric'
+import { getLyricOffsetMs } from '@/plugins/lyric'
 import { addPlayHistory } from '@/core/player/playHistory'
 
 const HISTORY_MIN_PLAY_TIME = 5
@@ -77,30 +79,41 @@ const delaySavePlayInfo = throttleBackgroundTimer(() => {
 export default () => {
   let updateTimeout: number | null = null
   let isScreenOn = true
+  let sampleRevision = 0
+  let pendingSeek: Promise<void> | null = null
 
-  const getCurrentTime = () => {
-    let id = playerState.musicInfo.id
+  const updateLyricClock = (position: number, update = syncLyricClock) => {
+    const rate = settingState.setting['player.playbackRate'] || 1
+    update(position * 1000 + getLyricOffsetMs(rate), playerState.isPlay, rate)
+  }
+
+  const getCurrentTime = (reconcileSeek = false) => {
+    const id = playerState.musicInfo.id
+    if (!id || pendingSeek) return
+    const revision = sampleRevision
+    const playbackId = playerState.playMusicInfo.playbackId
     void getPosition().then((position) => {
-      if (!position || id != playerState.musicInfo.id) return
+      if (revision !== sampleRevision || id !== playerState.musicInfo.id ||
+        playbackId !== playerState.playMusicInfo.playbackId ||
+        !Number.isFinite(position) || position < 0) return
       setNowPlayTime(position)
       snapshotPlayHistory(position)
       updateScrobblePlayTime(position)
 
-      syncLyricClock(
-        position * 1000,
-        playerState.isPlay,
-        settingState.setting['player.playbackRate'] || 1
-      )
+      updateLyricClock(position, reconcileSeek ? seekLyricClock : syncLyricClock)
+      if (reconcileSeek) seekLyric(position * 1000)
 
       if (!playerState.isPlay) return
       if (!playerState.playMusicInfo.isTempPlay && isScreenOn) {
         delaySavePlayInfo()
       }
-    })
+    }, () => {})
   }
 
   const getMaxTime = async () => {
+    const playbackId = playerState.playMusicInfo.playbackId
     const duration = await getDuration()
+    if (playbackId !== playerState.playMusicInfo.playbackId) return
     setMaxplayTime(duration)
     updateScrobbleTotalTime(duration)
 
@@ -124,6 +137,7 @@ export default () => {
   }
 
   const clearUpdateTimeout = () => {
+    sampleRevision++
     if (!updateTimeout) return
     BackgroundTimer.clearInterval(updateTimeout)
     updateTimeout = null
@@ -140,14 +154,21 @@ export default () => {
 
   const setProgress = (time: number, maxTime?: number) => {
     if (!playerState.musicInfo.id) return
+    const playbackId = playerState.playMusicInfo.playbackId
+    sampleRevision++
+    const seek = setCurrentTime(time)
+    pendingSeek = seek
+    void seek.then(() => {
+      if (pendingSeek === seek) pendingSeek = null
+    }, () => {
+      if (pendingSeek !== seek) return
+      pendingSeek = null
+      if (playbackId === playerState.playMusicInfo.playbackId) getCurrentTime(true)
+    })
     setNowPlayTime(time)
     updateScrobblePlayTime(time)
-    seekLyricClock(
-      time * 1000,
-      playerState.isPlay,
-      settingState.setting['player.playbackRate'] || 1
-    )
-    void setCurrentTime(time)
+    updateLyricClock(time, seekLyricClock)
+    seekLyric(time * 1000)
     if (maxTime != null) {
       setMaxplayTime(maxTime)
       updateScrobbleTotalTime(maxTime)
@@ -159,13 +180,19 @@ export default () => {
     startUpdateTimeout()
   }
 
+  const freezeLyricClock = () => {
+    const rate = settingState.setting['player.playbackRate'] || 1
+    stopLyricClock(playerState.progress.nowPlayTime * 1000 + getLyricOffsetMs(rate))
+  }
+
   const handlePause = () => {
     clearUpdateTimeout()
     flushPlayHistory()
-    stopLyricClock(playerState.progress.nowPlayTime * 1000)
+    freezeLyricClock()
   }
 
   const handleStop = () => {
+    pendingSeek = null
     clearUpdateTimeout()
     flushPlayHistory()
     setNowPlayTime(0)
@@ -175,9 +202,11 @@ export default () => {
 
   const handleError = () => {
     clearUpdateTimeout()
+    freezeLyricClock()
   }
 
   const handleSetPlayInfo = () => {
+    pendingSeek = null
     handlePause()
     if (!playerState.playMusicInfo.isTempPlay) {
       const playMusicInfo = playerState.playMusicInfo
@@ -200,8 +229,10 @@ export default () => {
     }
   }
 
-  const handleConfigUpdated: typeof global.state_event.configUpdated = (keys, settings) => {
-    if (keys.includes('player.playbackRate')) startUpdateTimeout()
+  const handleConfigUpdated = (keys: Array<keyof LX.AppSetting>) => {
+    if (!keys.includes('player.playbackRate')) return
+    updateLyricClock(playerState.progress.nowPlayTime, seekLyricClock)
+    if (playerState.isPlay) startUpdateTimeout()
   }
 
   const handleScreenStateChanged: Parameters<typeof onScreenStateChange>[0] = (state) => {
@@ -222,6 +253,9 @@ export default () => {
   global.app_event.on('error', handleError)
   global.app_event.on('setProgress', setProgress)
   global.app_event.on('musicToggled', handleSetPlayInfo)
+  global.app_event.on('lyricUpdated', () => {
+    updateLyricClock(playerState.progress.nowPlayTime, seekLyricClock)
+  })
   global.state_event.on('configUpdated', handleConfigUpdated)
   onScreenStateChange(handleScreenStateChanged)
 }

@@ -23,6 +23,7 @@ export default {
     sourceListId: string | null = null
   ) {
     state.playMusicInfo = {
+      playbackId: state.playMusicInfo.playbackId + 1,
       listId,
       musicInfo,
       sourceListId,

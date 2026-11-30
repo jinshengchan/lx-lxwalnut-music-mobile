@@ -4,7 +4,7 @@ import { readFileAssets } from 'react-native-fs'
 import WebView, { type WebViewMessageEvent } from 'react-native-webview'
 import Text from '@/components/common/Text'
 import { useI18n } from '@/lang'
-import type { Line } from '@/plugins/lyric'
+import { getLyricOffsetMs, type Line } from '@/plugins/lyric'
 import { usePlayMusicInfo } from '@/store/player/hook'
 import playerState from '@/store/player/state'
 import settingState from '@/store/setting/state'
@@ -19,7 +19,6 @@ import {
 
 const TIMEOUT_MS = 8000
 const CLOCK_INTERVAL_MS = 200
-const SEEK_SAMPLE_GRACE_MS = 250
 let localPage: Promise<{ html: string; baseUrl: string }> | undefined
 
 const loadLocalPage = () => {
@@ -49,7 +48,7 @@ export default memo(function LyricPvPane({
 
 function LyricPvSession({ lines }: { lines: Line[] }) {
   const [showList, setShowList] = useState(false)
-  const { musicInfo } = usePlayMusicInfo()
+  const { musicInfo, playbackId } = usePlayMusicInfo()
   const track = musicInfo?.id ?? ''
   const prepared = useMemo(() => makeLyricPvLines(lines), [lines])
   const t = useI18n()
@@ -58,28 +57,36 @@ function LyricPvSession({ lines }: { lines: Line[] }) {
   if (showList) {
     return <Toggle label={t('play_detail_lyric_style_kinetic')} onPress={() => setShowList(false)} />
   }
-  return <LyricPvWebView lines={prepared} track={track} onOpenList={() => setShowList(true)} />
+  return (
+    <LyricPvWebView
+      lines={prepared}
+      track={track}
+      playbackId={playbackId}
+      onOpenList={() => setShowList(true)}
+    />
+  )
 }
 
 interface LoadedSong {
   revision: number
   lines: LyricPvLine[]
-  track: string
+  playbackId: number
 }
 
-const getClock = (time = playerState.progress.nowPlayTime, playing = playerState.isPlay) => ({
-  time,
-  playing,
-  rate: settingState.setting['player.playbackRate'] || 1,
-})
+const getClock = (time = playerState.progress.nowPlayTime, playing = playerState.isPlay) => {
+  const rate = settingState.setting['player.playbackRate'] || 1
+  return { time: time + getLyricOffsetMs(rate) / 1000, playing, rate }
+}
 
 function LyricPvWebView({
   lines,
   track,
+  playbackId,
   onOpenList,
 }: {
   lines: LyricPvLine[]
   track: string
+  playbackId: number
   onOpenList: () => void
 }) {
   const webView = useRef<WebView>(null)
@@ -89,7 +96,7 @@ function LyricPvWebView({
   const [ready, setReady] = useState(false)
   const [failed, setFailed] = useState(false)
   const [rendered, setRendered] = useState<LoadedSong | null>(null)
-  const shown = !failed && rendered?.lines === lines && rendered.track === track
+  const shown = !failed && rendered?.lines === lines && rendered.playbackId === playbackId
   const t = useI18n()
 
   useEffect(() => {
@@ -106,11 +113,11 @@ function LyricPvWebView({
     if (failed || shown) return
     const timeout = setTimeout(() => setFailed(true), TIMEOUT_MS)
     return () => clearTimeout(timeout)
-  }, [failed, shown, source, ready, lines, track])
+  }, [failed, shown, source, ready, lines, playbackId])
 
   useEffect(() => {
-    if (!ready || failed) return
-    const load = { lines, track, revision: ++revision.current }
+    if (!ready || failed || playerState.playMusicInfo.playbackId !== playbackId) return
+    const load = { lines, playbackId, revision: ++revision.current }
     pending.current = load
     let seed = 17
     for (let i = 0; i < track.length; i++) seed = Math.imul(seed ^ track.charCodeAt(i), 16777619)
@@ -124,12 +131,13 @@ function LyricPvWebView({
     }))
 
     let lastSent = -Infinity
-    let lastSeek = -Infinity
-    const publish = (force: boolean, time?: number, playing?: boolean) => {
-      if ((playerState.playMusicInfo.musicInfo?.id ?? '') !== track) return
+    let lastTime = playerState.progress.nowPlayTime
+    const publish = (force: boolean, time = playerState.progress.nowPlayTime, playing?: boolean) => {
+      if (playerState.playMusicInfo.playbackId !== playbackId) return
       const now = Date.now()
       if (!force && now - lastSent < CLOCK_INTERVAL_MS) return
       lastSent = now
+      lastTime = time
       webView.current?.postMessage(JSON.stringify({
         type: 'clock',
         revision: load.revision,
@@ -138,14 +146,14 @@ function LyricPvWebView({
       }))
     }
     const onProgress = ({ nowPlayTime }: { nowPlayTime: number }) => {
-      if (Date.now() - lastSeek >= SEEK_SAMPLE_GRACE_MS) publish(false, nowPlayTime)
+      if (nowPlayTime !== playerState.progress.nowPlayTime) return
+      if (playerState.isPlay) publish(false, nowPlayTime)
+      else if (nowPlayTime !== lastTime) publish(true, nowPlayTime)
     }
     const onPlayState = () => publish(true)
     const onPause = () => publish(true, undefined, false)
     const onSeek = (time: number) => {
-      // An in-flight native progress sample may still report the position before this seek.
-      lastSeek = Date.now()
-      publish(true, time)
+      if (playerState.isPlay || time !== lastTime) publish(true, time)
     }
     const onSettings = (keys: Array<keyof LX.AppSetting>) => {
       if (keys.includes('player.playbackRate')) publish(true)
@@ -168,7 +176,7 @@ function LyricPvWebView({
       global.app_event.off('stop', onPause)
       global.app_event.off('error', onPause)
     }
-  }, [ready, failed, lines, track])
+  }, [ready, failed, lines, track, playbackId])
 
   const onMessage = ({ nativeEvent }: WebViewMessageEvent) => {
     const data = nativeEvent.data

@@ -5,6 +5,7 @@
   const subtitle = document.getElementById('subtitle')
   const context = canvas.getContext('2d')
   const fps = 24
+  const frameInterval = 1000 / fps
   const aspects = [
     ['9:16', 9 / 16], ['3:4', 3 / 4], ['4:5', 4 / 5], ['1:1', 1],
     ['4:3', 4 / 3], ['16:9', 16 / 9], ['21:9', 21 / 9],
@@ -41,7 +42,7 @@
 
   function updateClock(clock, force = false) {
     const now = performance.now()
-    const time = Math.max(0, Number(clock?.time) || 0)
+    const time = Number(clock?.time) || 0
     const rate = Math.max(0.25, Math.min(4, Number(clock?.rate) || 1))
     const playing = clock?.playing === true
     const jumped = Math.abs(positionAt(now) - time) > 0.18
@@ -102,16 +103,21 @@
     raf = 0
     if (!plan || document.hidden) return
     const time = Math.max(0, Math.min(positionAt(now), plan.duration))
-    if (redraw || now - lastFrame >= 1000 / fps - 2) {
+    const elapsed = now - lastFrame + 0.01
+    if (redraw || elapsed >= frameInterval) {
       try {
         renderer ||= new J.Renderer()
         renderer.frame(context, plan, time, { scale, fast: true, noGhost: true })
-        const index = J.cutAt(plan, time)?.line ?? -1
-        const text = model.lines[index]?.subtitles.join('\n') || ''
+        const cut = J.cutAt(plan, time)
+        const line = cut && model.lines[cut.line]
+        // JIZURA assigns a generated instrumental cut to the preceding lyric row.
+        const text = line && (cut.layout !== 'interlude' || !line.text)
+          ? line.subtitles.join('\n')
+          : ''
         if (subtitle.textContent !== text) subtitle.textContent = text
         subtitle.hidden = !text
+        lastFrame = redraw ? now : lastFrame + Math.floor(elapsed / frameInterval) * frameInterval
         redraw = false
-        lastFrame = now
         if (!delivered) {
           delivered = true
           send('rendered', model.revision)

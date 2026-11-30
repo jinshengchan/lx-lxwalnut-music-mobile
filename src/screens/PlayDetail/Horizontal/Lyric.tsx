@@ -12,6 +12,7 @@ import {
 import {
   type Line,
   type WordLines,
+  getLyricSeekTime,
   isCurrentWordLyricForced,
   useLrcPlay,
   useLrcSet,
@@ -75,6 +76,8 @@ const LrcLine = memo(
     const isActive = activeLine == lineNum
     const isPlayed = lineNum < activeLine
     const renderActive = isActive && (lyricStyle === 'standard' || lyricVisible)
+    const animateActive = renderActive && (lyricStyle === 'standard' || animateLyric)
+    const staticActive = renderActive && !animateActive
     const size = lrcFontSize / 10
     const lineHeight = setSpText(size) * 1.3
 
@@ -149,9 +152,9 @@ const LrcLine = memo(
               words={wordLines[lineNum]}
               lineTime={line.time}
               total={lineTotal > 0 ? lineTotal : 4000}
-              unplayedColor={wordUnplayedColor}
+              unplayedColor={staticActive ? wordPlayedColor : wordUnplayedColor}
               playedColor={wordPlayedColor}
-              isActive={renderActive}
+              isActive={animateActive}
               emphasizeWord={lyricStyle === 'flow' && animateLyric}
               size={size}
               textAlign={textAlign}
@@ -174,7 +177,7 @@ const LrcLine = memo(
               color={colors[0]}
               opacity={colors[2]}
               size={size}
-              animate={renderActive && (lyricStyle === 'standard' || animateLyric)}
+              animate={animateActive}
             >
               {line.text}
             </AnimatedColorText>
@@ -187,9 +190,9 @@ const LrcLine = memo(
                 words={wordLines[lineNum]}
                 lineTime={line.time}
                 total={lineTotal > 0 ? lineTotal : 4000}
-                unplayedColor={wordUnplayedColor}
+                unplayedColor={staticActive ? colors[1] : wordUnplayedColor}
                 playedColor={colors[1]}
-                isActive={renderActive}
+                isActive={animateActive}
                 size={size * 0.8}
                 textAlign={textAlign}
                 fontWeight={activeOnlyWeight}
@@ -210,7 +213,7 @@ const LrcLine = memo(
                 color={colors[1]}
                 opacity={colors[2]}
                 size={size * 0.8}
-                animate={renderActive && (lyricStyle === 'standard' || animateLyric)}
+                animate={animateActive}
               >
                 {lrc}
               </AnimatedColorText>
@@ -342,13 +345,17 @@ export default () => {
     []
   )
 
-  const handleScrollToActive = (index = lineRef.current.line) => {
+  const handleScrollToActive = useCallback((index = lineRef.current.line) => {
     if (index < 0) return
     if (!flatListRef.current) return
     try {
-      flatListRef.current.scrollToIndex({ index, animated: true, viewPosition: 0.42 })
+      flatListRef.current.scrollToIndex({
+        index,
+        animated: lyricStyle === 'standard' || animateLyric,
+        viewPosition: 0.42,
+      })
     } catch {}
-  }
+  }, [lyricStyle, animateLyric])
 
   const handleScroll = ({ nativeEvent }: NativeSyntheticEvent<NativeScrollEvent>) => {
     scrollInfoRef.current = nativeEvent
@@ -480,7 +487,9 @@ export default () => {
 
   const handlePlayLine = useCallback((time: number) => {
     playLineRef.current?.setVisible(false)
-    global.app_event.setProgress(time)
+    global.app_event.setProgress(getLyricSeekTime(
+      time * 1000, settingState.setting['player.playbackRate'] || 1, playerState.progress.maxPlayTime
+    ))
   }, [])
   const handleLinePress = useCallback(
     (index: number) => {
@@ -496,12 +505,14 @@ export default () => {
       isPauseScrollRef.current = false
       const line = lyricLines[index]
       if (line) {
-        global.app_event.setProgress(line.time / 1000)
+        global.app_event.setProgress(getLyricSeekTime(
+          line.time, settingState.setting['player.playbackRate'] || 1, playerState.progress.maxPlayTime
+        ))
       }
 
       handleScrollToActive(index)
     },
-    [isShowLyricProgressSetting, lyricLines]
+    [isShowLyricProgressSetting, lyricLines, handleScrollToActive]
   )
 
   const renderItem: FlatListType['renderItem'] = useCallback(
