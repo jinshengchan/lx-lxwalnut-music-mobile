@@ -9,12 +9,49 @@ const require = createRequire(import.meta.url)
 
 test('keeps the standard lyric view for old and unknown settings', () => {
   const { lyricStyles, resolveLyricStyle } = require('../../.tmp/autotest/src/screens/PlayDetail/lyricStyles.js')
-  assert.deepEqual(lyricStyles, ['standard', 'flow', 'monet', 'cappella'])
+  assert.deepEqual(lyricStyles, [
+    'standard', 'flow', 'monet', 'cappella', 'claddagh', 'partita', 'tilt', 'cadenza', 'fume',
+  ])
   for (const style of lyricStyles) assert.equal(resolveLyricStyle(style), style)
   assert.equal(resolveLyricStyle(undefined), 'standard')
   assert.equal(resolveLyricStyle('blank'), 'standard')
 })
 
+
+test('tracks nearby rows and reduces tilt on a narrow view or long line', () => {
+  const { lyricRowOffset, lyricRowPose } = require('../../.tmp/autotest/src/screens/PlayDetail/lyricStyles.js')
+  assert.equal(lyricRowOffset('standard', 11, 10), 0)
+  assert.equal(lyricRowOffset('claddagh', 11, 10), 1)
+  assert.equal(lyricRowOffset('claddagh', 20, 10), 3)
+  assert.equal(lyricRowOffset('partita', 1, 10), -3)
+  assert.equal(lyricRowOffset('tilt', 0, -1), 3)
+  assert.ok(lyricRowPose('claddagh', 1, false).opacity > lyricRowPose('claddagh', 2, false).opacity)
+  assert.ok(lyricRowPose('partita', 1, false).x > lyricRowPose('partita', -1, false).x)
+  assert.ok(Math.abs(lyricRowPose('tilt', 1, true).rotation) < Math.abs(lyricRowPose('tilt', 1, false).rotation))
+})
+
+test('groups real timed words into a bounded set of blocks', () => {
+  const { makeLyricBlocks } = require('../../.tmp/autotest/src/screens/PlayDetail/lyricStyles.js')
+  const words = [...'一二三四五六七八九十'].map((text, i) => ({ text, startTime: i * 300, time: 200 }))
+  const text = words.map((word) => word.text).join('')
+  const blocks = makeLyricBlocks(text, words, 2000)
+  assert.equal(blocks.length, 6)
+  assert.equal(blocks.map((block) => block.text).join(''), text)
+  assert.deepEqual(blocks[0], { text: '一', startMs: 2000, endMs: 2200 })
+  assert.deepEqual(blocks.at(-1), { text: '九十', startMs: 4400, endMs: 4900 })
+  words[8].time = 900
+  assert.equal(makeLyricBlocks(text, words, 2000).at(-1).endMs, 5300)
+})
+
+test('preserves plain, mixed and wrapped text without inventing word timing', () => {
+  const { makeLyricBlocks } = require('../../.tmp/autotest/src/screens/PlayDetail/lyricStyles.js')
+  const text = ' 夜空下 café 👨‍👩‍👧‍👦  Moon '
+  const blocks = makeLyricBlocks(text, [{ text: 'wrong', startTime: 0, time: 100 }], 10000)
+  assert.equal(blocks.map((block) => block.text).join(''), text)
+  assert.ok(blocks.some((block) => block.text.includes('👨‍👩‍👧‍👦')))
+  assert.ok(blocks.every((block) => block.startMs == null && block.endMs == null))
+  assert.deepEqual(makeLyricBlocks('  ', null, 10000), [])
+})
 test('limits word emphasis to the actual timed characters on each wrapped line', () => {
   const { getWordEmphasis } = require('../../.tmp/autotest/src/screens/PlayDetail/lyricStyles.js')
   const words = [

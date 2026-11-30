@@ -1,7 +1,7 @@
 import { createContext } from 'react'
 import { StyleSheet, View, type ViewProps } from 'react-native'
-import Animated, { useAnimatedStyle, withTiming } from 'react-native-reanimated'
-import type { LyricStyle } from '../lyricStyles'
+import Animated, { useAnimatedStyle, withSpring, withTiming } from 'react-native-reanimated'
+import { lyricRowPose, type LyricStyle } from '../lyricStyles'
 
 export const LyricMotionContext = createContext(false)
 
@@ -12,6 +12,8 @@ interface Props extends ViewProps {
   hasWordTiming: boolean
   lineNum: number
   color: string
+  rowOffset?: number
+  compact?: boolean
 }
 
 export default function LyricStyleLine({
@@ -24,6 +26,8 @@ export default function LyricStyleLine({
   hasWordTiming,
   lineNum,
   color,
+  rowOffset,
+  compact,
 }: Props) {
   return (
     <View style={style} onLayout={onLayout}>
@@ -37,6 +41,8 @@ export default function LyricStyleLine({
           hasWordTiming={hasWordTiming}
           lineNum={lineNum}
           color={color}
+          rowOffset={rowOffset}
+          compact={compact}
         >
           {children}
         </StyledLine>
@@ -53,15 +59,26 @@ function StyledLine({
   hasWordTiming,
   lineNum,
   color,
+  rowOffset = 0,
+  compact = false,
 }: Props) {
-  const opacity = mode === 'monet' && !active ? 0.48 : 1
-  const lift = mode === 'flow' && active && !hasWordTiming ? -3 : 0
-  const scale = mode === 'cappella' && !active ? 0.97 : 1
+  const pose = lyricRowPose(mode, rowOffset, compact)
+  const opacity = mode === 'monet' && !active ? 0.48 : pose.opacity
+  const lift = active && ((mode === 'flow' && !hasWordTiming) || mode === 'fume') ? -3 : pose.y
+  const scale = mode === 'cappella' && !active ? 0.97 : pose.scale
+  const rotation = `${pose.rotation}deg`
+  const spring = mode === 'claddagh'
   const style = useAnimatedStyle(() => ({
     opacity: animate ? withTiming(opacity, { duration: 200 }) : opacity,
     transform: [
-      { translateY: animate ? withTiming(lift, { duration: 180 }) : 0 },
+      { translateX: animate ? withTiming(pose.x, { duration: 180 }) : 0 },
+      {
+        translateY: !animate ? 0 : spring
+          ? withSpring(lift, { stiffness: 230, damping: 22, overshootClamping: true })
+          : withTiming(lift, { duration: 180 }),
+      },
       { scale: animate ? withTiming(scale, { duration: 180 }) : 1 },
+      { rotate: animate ? withTiming(rotation, { duration: 180 }) : '0deg' },
     ],
   }))
 

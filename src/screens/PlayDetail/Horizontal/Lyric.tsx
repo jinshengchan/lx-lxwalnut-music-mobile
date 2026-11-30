@@ -29,7 +29,8 @@ import playerState from '@/store/player/state'
 import PlayLine, { type PlayLineType } from '../components/PlayLine'
 import LyricWord from '../components/LyricWord'
 import LyricStyleLine, { LyricMotionContext } from '../components/LyricStyleLine'
-import { resolveLyricStyle, type LyricStyle } from '../lyricStyles'
+import { isLyricBlockStyle, lyricRowOffset, resolveLyricStyle, type LyricStyle } from '../lyricStyles'
+import LyricTextBlocks from '../components/LyricTextBlocks'
 import { useReducedMotion } from 'react-native-reanimated'
 import useLyricColors, { type LyricColors } from '@/utils/hooks/useLyricColors'
 import usePageScale from './usePageScale'
@@ -46,6 +47,7 @@ interface LineProps {
   onPress: (index: number) => void
   lyricColors?: LyricColors | null
   lyricStyle: LyricStyle
+  rowOffset: number
   lyricVisible: boolean
   animateLyric: boolean
 }
@@ -60,13 +62,14 @@ const LrcLine = memo(
     onPress,
     lyricColors,
     lyricStyle,
+    rowOffset,
     lyricVisible,
     animateLyric,
   }: LineProps) => {
     const theme = useTheme()
     const lrcFontSize = usePlayDetailProfileValue('playDetail.horizontal.style.lrcFontSize')
     const textAlign = usePlayDetailProfileValue('playDetail.style.align')
-    const { s } = usePageScale()
+    const { k, s } = usePageScale()
     const isActive = activeLine == lineNum
     const isPlayed = lineNum < activeLine
     const renderActive = isActive && (lyricStyle === 'standard' || lyricVisible)
@@ -112,6 +115,8 @@ const LrcLine = memo(
           animate={animateLyric}
           hasWordTiming={hasWordData}
           lineNum={lineNum}
+          rowOffset={rowOffset}
+          compact={k < 0.85 || line.text.length > 24}
           color={theme['c-primary-alpha-100']}
           style={{
             ...styles.line,
@@ -122,7 +127,21 @@ const LrcLine = memo(
           }}
           onLayout={handleLayout}
         >
-          {shouldShowWordLyric && wordLines[lineNum]?.length ? (
+          {isLyricBlockStyle(lyricStyle) && line.text.trim() ? (
+            <LyricTextBlocks
+              mode={lyricStyle}
+              text={line.text}
+              words={shouldShowWordLyric ? mainWords : null}
+              lineTime={line.time}
+              textAlign={textAlign}
+              animate={renderActive && animateLyric}
+              color={wordPlayedColor}
+              accent={theme['c-primary-alpha-200']}
+              size={size}
+              lineHeight={lineHeight}
+              fontWeight={playedWeight}
+            />
+          ) : shouldShowWordLyric && wordLines[lineNum]?.length ? (
             <LyricWord
               text={line.text}
               words={wordLines[lineNum]}
@@ -209,6 +228,7 @@ const LrcLine = memo(
       prevProps.onPress === nextProps.onPress &&
       prevProps.lyricColors === nextProps.lyricColors &&
       prevProps.lyricStyle === nextProps.lyricStyle &&
+      prevProps.rowOffset === nextProps.rowOffset &&
       prevProps.lyricVisible === nextProps.lyricVisible &&
       prevProps.animateLyric === nextProps.animateLyric
     )
@@ -236,8 +256,8 @@ export default () => {
   const reduceMotion = useReducedMotion()
   const animateLyric = lyricVisible && !reduceMotion
   const lyricStyle = resolveLyricStyle(useSettingValue('playDetail.lyricStyle'))
-  const usesBubbleLayout = lyricStyle === 'cappella'
-  const prevBubbleLayout = useRef(usesBubbleLayout)
+  const lineLayout = lyricStyle === 'cappella' ? 'bubble' : isLyricBlockStyle(lyricStyle) ? 'blocks' : 'text'
+  const prevLineLayout = useRef(lineLayout)
   const lyricLines = useLrcSet()
   const wordLines = useLrcWordSet()
   const { line } = useLrcPlay()
@@ -405,15 +425,15 @@ export default () => {
   }, [lyricLines])
 
   useLayoutEffect(() => {
-    if (prevBubbleLayout.current === usesBubbleLayout) return
-    prevBubbleLayout.current = usesBubbleLayout
+    if (prevLineLayout.current === lineLayout) return
+    prevLineLayout.current = lineLayout
     const infos = listLayoutInfoRef.current
     infos.lineHeights = []
     recomputeLyricPrefix(infos)
     if (!lyricVisible || isPauseScrollRef.current) return
     const frame = requestAnimationFrame(() => handleScrollToActive())
     return () => cancelAnimationFrame(frame)
-  }, [usesBubbleLayout, lyricVisible])
+  }, [lineLayout, lyricVisible])
 
   useEffect(() => {
     if (line < 0) return
@@ -495,6 +515,7 @@ export default () => {
           onPress={handleLinePress}
           lyricColors={lyricColors}
           lyricStyle={lyricStyle}
+          rowOffset={lyricRowOffset(lyricStyle, index, line)}
           lyricVisible={lyricVisible}
           animateLyric={animateLyric}
         />
