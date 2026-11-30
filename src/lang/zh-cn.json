@@ -316,6 +316,8 @@
   "play_detail_lyric_style_pendolo": "时计",
   "play_detail_lyric_style_prompt": "提示词",
   "play_detail_lyric_style_tempera": "凝彩",
+  "play_detail_lyric_style_kinetic": "文字 PV",
+  "play_detail_lyric_pv_list": "歌词列表",
   "player__matched_local": "本地",
   "player__online_quality_failed": "切换在线音质失败",
   "player_cache_migrating": "歌曲缓存迁移中，请稍等 ⌛️",

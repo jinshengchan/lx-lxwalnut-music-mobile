@@ -11,6 +11,7 @@ export const lyricStyles = [
   'cadenza',
   'fume',
   ...lyricSceneStyles,
+  'kinetic',
 ] as const
 export type LyricStyle = (typeof lyricStyles)[number]
 

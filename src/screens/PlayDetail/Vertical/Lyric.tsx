@@ -28,6 +28,7 @@ import LyricStyleLine, { LyricMotionContext } from '../components/LyricStyleLine
 import { isLyricBlockStyle, lyricRowOffset, resolveLyricStyle, type LyricStyle } from '../lyricStyles'
 import LyricTextBlocks from '../components/LyricTextBlocks'
 import LyricSceneLayer from '../components/LyricSceneLayer'
+import LyricPvPane from '../components/LyricPvPane'
 import { useReducedMotion } from 'react-native-reanimated'
 import InterludeDots, { isBreathingInterlude } from '../components/InterludeDots'
 import { setSpText } from '@/utils/pixelRatio'
@@ -705,6 +706,7 @@ export default ({ active = true }: { active?: boolean }) => {
         onScrollToIndexFailed={handleScrollToIndexFailed}
         onScroll={handleScroll}
       />
+      <LyricPvPane enabled={lyricStyle === 'kinetic' && animateLyric && isListReady} lines={lyricLines} />
       {isShowPlayerOnLyric ? null : (
         <TouchableOpacity
           style={[

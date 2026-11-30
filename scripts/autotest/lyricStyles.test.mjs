@@ -12,7 +12,7 @@ test('keeps the standard lyric view for old and unknown settings', () => {
   assert.deepEqual(lyricStyles, [
     'standard', 'flow', 'monet', 'cappella', 'claddagh', 'partita', 'tilt', 'cadenza', 'fume',
     'sonnet', 'diorama', 'hanabi', 'lumiere', 'machi',
-    'metaphor', 'nebbia', 'pendolo', 'prompt', 'tempera',
+    'metaphor', 'nebbia', 'pendolo', 'prompt', 'tempera', 'kinetic',
   ])
   for (const style of lyricStyles) assert.equal(resolveLyricStyle(style), style)
   assert.equal(resolveLyricStyle(undefined), 'standard')

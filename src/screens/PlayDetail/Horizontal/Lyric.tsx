@@ -32,6 +32,7 @@ import LyricStyleLine, { LyricMotionContext } from '../components/LyricStyleLine
 import { isLyricBlockStyle, lyricRowOffset, resolveLyricStyle, type LyricStyle } from '../lyricStyles'
 import LyricTextBlocks from '../components/LyricTextBlocks'
 import LyricSceneLayer from '../components/LyricSceneLayer'
+import LyricPvPane from '../components/LyricPvPane'
 import { useReducedMotion } from 'react-native-reanimated'
 import useLyricColors, { type LyricColors } from '@/utils/hooks/useLyricColors'
 import usePageScale from './usePageScale'
@@ -575,6 +576,7 @@ export default () => {
         onScrollToIndexFailed={handleScrollToIndexFailed}
         onScroll={handleScroll}
       />
+      <LyricPvPane enabled={lyricStyle === 'kinetic' && animateLyric} lines={lyricLines} />
       {isShowLyricProgressSetting ? (
         <PlayLine ref={playLineRef} onPlayLine={handlePlayLine} />
       ) : null}
