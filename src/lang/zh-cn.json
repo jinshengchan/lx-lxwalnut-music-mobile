@@ -604,7 +604,7 @@
   "setting_play_cache_save_delay": "播放多久后自动保存",
   "setting_play_cache_save_immediate": "立即",
   "setting_play_cache_save_seconds": "{seconds} 秒",
-  "setting_play_cache_save_tip": "只保存完整的单文件音频缓存，保存时不额外下载音频。",
+  "setting_play_cache_save_tip": "开启后，歌曲实际播放满设定时长、且整首音频已完整缓存时，将自动把播放缓存导出为下载文件，保存到下载列表。保存直接使用播放缓存，不会额外下载音频。\n\n注意：设定时长只是开始保存的门槛，不是到点立即保存。缓存未完整时不会保存，例如中途切歌、拖动进度、暂停过久都可能导致缓存不完整；如需立即保存某首歌，请使用手动下载。仅支持单文件音频，分段流（如哔哩哔哩源）不会保存；保存的音质与实际播放的音质相同。",
   "setting_play_liquid_glass": "液态玻璃",
   "setting_play_liquid_glass_enable": "启用液态玻璃",
   "setting_play_liquid_glass_opacity": "整体不透明度",

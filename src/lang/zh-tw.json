@@ -603,7 +603,7 @@
   "setting_play_cache_save_delay": "播放多久後自動儲存",
   "setting_play_cache_save_immediate": "立即",
   "setting_play_cache_save_seconds": "{seconds} 秒",
-  "setting_play_cache_save_tip": "只儲存完整的單一音訊檔快取，儲存時不額外下載音訊。",
+  "setting_play_cache_save_tip": "開啟後，歌曲實際播放滿設定時長、且整首音訊已完整快取時，將自動把播放快取匯出為下載檔案，儲存到下載清單。儲存直接使用播放快取，不會額外下載音訊。\n\n注意：設定時長只是開始儲存的門檻，不是到點立即儲存。快取未完整時不會儲存，例如中途切歌、拖動進度、暫停過久都可能導致快取不完整；如需立即儲存某首歌，請使用手動下載。僅支援單一音訊檔，分段流（如嗶哩嗶哩源）不會儲存；儲存的音質與實際播放的音質相同。",
   "setting_play_liquid_glass": "液態玻璃",
   "setting_play_liquid_glass_enable": "啟用液態玻璃",
   "setting_play_liquid_glass_opacity": "整體不透明度",

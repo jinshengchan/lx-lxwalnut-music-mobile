@@ -18,7 +18,7 @@ export default memo(() => {
 
   return (
     <>
-      <ToggleSettingItem settingKey="player.savePlaybackCache" label="setting_play_cache_save" />
+      <ToggleSettingItem settingKey="player.savePlaybackCache" label="setting_play_cache_save" helpDesc="setting_play_cache_save_tip" />
       {enabled ? (
         <>
           <View style={styles.row}>
@@ -35,7 +35,6 @@ export default memo(() => {
               onSelect={(id) => updateSetting({ 'player.savePlaybackCacheDelay': id as CacheSaveDelay })}
             />
           </View>
-          <Text size={12}>{t('setting_play_cache_save_tip')}</Text>
         </>
       ) : null}
     </>
