@@ -10,6 +10,7 @@ import playerState from '@/store/player/state'
 import settingState from '@/store/setting/state'
 import { useTheme } from '@/store/theme/hook'
 import { lyricPvFonts, lyricPvPresets, type LyricPvFont, type LyricPvStyle } from '../lyricPvPresets'
+import { shouldUseLyricPv } from '../lyricStyles'
 import {
   isLyricPvNavigation,
   lyricPvBaseUrl,
@@ -57,7 +58,7 @@ export default memo(function LyricPvPane({
   styleId: LyricPvStyle | 'standard'
   onRenderedChange: (shown: boolean) => void
 }) {
-  if (!enabled || styleId === 'standard' || Platform.OS !== 'android') return null
+  if (!enabled || !shouldUseLyricPv(styleId) || Platform.OS !== 'android') return null
   return (
     <LyricPvSession
       key={styleId}

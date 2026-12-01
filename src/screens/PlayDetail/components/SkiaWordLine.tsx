@@ -1,13 +1,13 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react'
 import { View, type LayoutChangeEvent, type TextStyle } from 'react-native'
 import { Skia, type FontWeight, type SkTypefaceFontProvider } from '@shopify/react-native-skia'
-import Animated, { useAnimatedStyle, useDerivedValue } from 'react-native-reanimated'
+import Animated, { useAnimatedStyle, useDerivedValue, type SharedValue } from 'react-native-reanimated'
 import Text from '@/components/common/Text'
 import { useTheme } from '@/store/theme/hook'
 import { resolveLocalFontPath } from '@/core/theme/font'
 import { setSpText } from '@/utils/pixelRatio'
 import { getCurrentPositionMsShared } from '@/core/player/lyricClock'
-import type { WordEmphasis } from '../lyricStyles'
+import { getFlowWordFrame, type WordEmphasis } from '../lyricStyles'
 
 interface SkiaWordLineProps {
   text: string
@@ -265,6 +265,14 @@ const SkiaWordLine = memo(
   }
 )
 
+type WordGlowText = {
+  text: string
+  width: number
+  size: number
+  color: string
+  textStyle: TextStyle
+}
+
 function WordGlow({
   text,
   ranges,
@@ -273,40 +281,52 @@ function WordGlow({
   size,
   color,
   textStyle,
-}: {
-  text: string
+}: WordGlowText & {
   ranges: WordEmphasis[]
   charX: number[]
-  width: number
-  size: number
-  color: string
-  textStyle: TextStyle
 }) {
   const positionMs = getCurrentPositionMsShared()
-  const emphasis = useDerivedValue(() => {
-    const time = positionMs.value
-    const range = ranges.find(({ startMs, endMs }) => startMs <= time && time < endMs)
-    if (!range) return { left: 0, width: 0, amount: 0 }
-    const left = charX[range.start] ?? 0
-    const right = charX[range.end] ?? width
-    const progress = (time - range.startMs) / (range.endMs - range.startMs)
+  const emphasis = useDerivedValue(() => getFlowWordFrame(ranges, positionMs.value))
+  const content = { text, charX, width, size, color, textStyle, emphasis }
+  return (
+    <>
+      <WordGlowSlice {...content} layer="trail" />
+      {ranges.length > 1 ? <WordGlowSlice {...content} layer="preview" /> : null}
+      <WordGlowSlice {...content} layer="focus" />
+    </>
+  )
+}
+
+function WordGlowSlice({
+  text, charX, width, size, color, textStyle, emphasis, layer,
+}: WordGlowText & {
+  charX: number[]
+  emphasis: SharedValue<ReturnType<typeof getFlowWordFrame>>
+  layer: keyof ReturnType<typeof getFlowWordFrame>
+}) {
+  const lift = Math.max(3, Math.min(7, size * 0.23))
+  const crop = useAnimatedStyle(() => {
+    const pose = emphasis.value[layer]
+    if (!pose) return { left: 0, width: 0, opacity: 0, transform: [{ translateY: 0 }] }
+    const left = charX[pose.range.start] ?? 0
+    const right = charX[pose.range.end] ?? width
     return {
       left,
       width: Math.max(0, right - left),
-      amount: Math.min(progress * 5, (1 - progress) * 3, 1),
+      opacity: pose.amount,
+      transform: [{ translateY: -lift * pose.amount }],
     }
   })
-  const crop = useAnimatedStyle(() => ({
-    left: emphasis.value.left,
-    width: emphasis.value.width,
-    opacity: emphasis.value.amount,
-    transform: [{ translateY: -3 * emphasis.value.amount }],
-  }))
-  const offset = useAnimatedStyle(() => ({ transform: [{ translateX: -emphasis.value.left }] }))
+  const offset = useAnimatedStyle(() => {
+    const pose = emphasis.value[layer]
+    return { transform: [{ translateX: pose ? -(charX[pose.range.start] ?? 0) : 0 }] }
+  })
   return (
     <Animated.View
       pointerEvents="none"
-      style={[{ position: 'absolute', top: 0, overflow: 'hidden' }, crop]}
+      importantForAccessibility="no-hide-descendants"
+      accessibilityElementsHidden
+      style={[{ position: 'absolute', top: -8, paddingVertical: 8, overflow: 'hidden' }, crop]}
     >
       <Animated.View style={offset}>
         <Text
@@ -320,7 +340,7 @@ function WordGlow({
               width,
               textShadowColor: color,
               textShadowOffset: { width: 0, height: 1 },
-              textShadowRadius: 5,
+              textShadowRadius: layer === 'focus' ? 7 : 5,
             },
           ]}
         >
