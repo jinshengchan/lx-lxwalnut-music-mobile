@@ -18,11 +18,6 @@ export type LyricStyle = (typeof lyricStyles)[number]
 export const resolveLyricStyle = (value: unknown): LyricStyle =>
   lyricStyles.find((style) => style === value) ?? 'standard'
 
-type NativeLyricStyle = 'standard' | 'flow' | 'monet' | 'cappella'
-
-export const shouldUseLyricPv = (mode: LyricStyle): mode is Exclude<LyricStyle, NativeLyricStyle> =>
-  mode !== 'standard' && mode !== 'flow' && mode !== 'monet' && mode !== 'cappella'
-
 interface WordRange {
   start: number
   end: number
@@ -34,45 +29,6 @@ export interface WordEmphasis {
   end: number
   startMs: number
   endMs: number
-}
-
-interface FlowWordPose {
-  range: WordEmphasis
-  amount: number
-}
-
-export const getFlowWordFrame = (ranges: readonly WordEmphasis[], time: number) => {
-  'worklet'
-  const previewMs = 140
-  const trailMs = 320
-  let active: WordEmphasis | undefined
-  let next: WordEmphasis | undefined
-  let previous: WordEmphasis | undefined
-  for (const range of ranges) {
-    if (time < range.startMs) {
-      if (range.startMs - time < previewMs && (!next || range.startMs < next.startMs)) next = range
-    } else if (time < range.endMs) {
-      if (!active || range.startMs >= active.startMs) active = range
-    } else if (time - range.endMs < trailMs && (!previous || range.endMs >= previous.endMs)) {
-      previous = range
-    }
-  }
-
-  const upcoming: FlowWordPose | null = next
-    ? { range: next, amount: 0.34 * Math.pow(1 - (next.startMs - time) / previewMs, 2) }
-    : null
-  let focus = upcoming
-  if (active) {
-    const span = active.endMs - active.startMs
-    const ramp = Math.min(110, span * 0.38)
-    const entry = Math.min((time - active.startMs) / ramp, 1)
-    const hold = Math.min((active.endMs - time) / ramp, 1)
-    focus = { range: active, amount: (0.34 + entry * 0.66) * (0.62 + hold * 0.38) }
-  }
-  const trail: FlowWordPose | null = previous
-    ? { range: previous, amount: 0.62 * Math.pow(1 - (time - previous.endMs) / trailMs, 2) }
-    : null
-  return { focus, trail, preview: active ? upcoming : null }
 }
 
 export const getWordEmphasis = (
@@ -109,47 +65,15 @@ export const isLyricBlockStyle = (
 ): mode is 'cadenza' | 'fume' | 'prompt' =>
   mode === 'cadenza' || mode === 'fume' || (mode === 'prompt' && (text == null || text.length <= 40))
 
-export const getLyricRowLayout = (mode: LyricStyle) =>
-  mode === 'cappella' ? 'bubble' : isLyricBlockStyle(mode) ? 'blocks' : 'text'
-
 export const lyricRowOffset = (mode: LyricStyle, row: number, active: number) => {
-  if (mode !== 'monet' && mode !== 'cappella' && mode !== 'claddagh' && mode !== 'partita' && mode !== 'tilt') return 0
+  if (mode !== 'claddagh' && mode !== 'partita' && mode !== 'tilt') return 0
   return active < 0 ? 3 : Math.max(-3, Math.min(row - active, 3))
 }
-
-export const isCappellaMessageVisible = (mode: LyricStyle, offset: number) =>
-  mode !== 'cappella' || offset <= 0
-
-export const getCappellaReveal = (positionMs: number, lineTime: number, animate: boolean) => {
-  'worklet'
-  const elapsed = positionMs - lineTime
-  if (elapsed < 0) return 0
-  return animate ? Math.min(1, 0.18 + elapsed / 220) : 1
-}
-
-export const getLyricScrollAnchor = (mode: LyricStyle) =>
-  mode === 'cappella' ? 0.73 : mode === 'monet' ? 0.36 : 0.42
 
 export const lyricRowPose = (mode: LyricStyle, offset: number, compact: boolean) => {
   const distance = Math.abs(offset)
   const widthFactor = compact ? 0.4 : 1
   switch (mode) {
-    case 'monet':
-      return {
-        x: 0,
-        y: offset < 0 ? -2 : 0,
-        scale: distance === 0 ? 1.035 : 0.96 - distance * 0.022,
-        opacity: distance === 0 ? 1 : Math.max(0.24, 0.8 - distance * 0.15 - (offset < 0 ? 0.1 : 0)),
-        rotation: 0,
-      }
-    case 'cappella':
-      return {
-        x: offset > 0 ? 7 : 0,
-        y: offset > 0 ? 8 : 0,
-        scale: distance === 0 ? 1 : 0.97,
-        opacity: offset > 0 ? 0 : Math.max(0.68, 1 - distance * 0.1),
-        rotation: 0,
-      }
     case 'claddagh':
       return {
         x: (offset < 0 ? -10 : 8) * widthFactor * Math.min(distance, 1),

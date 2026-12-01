@@ -26,15 +26,10 @@ import { usePlayDetailProfileValue } from '../usePlayDetailProfileValue'
 import { AnimatedColorText } from '@/components/common/Text'
 import LyricWord from '../components/LyricWord'
 import LyricStyleLine, { LyricMotionContext } from '../components/LyricStyleLine'
-import {
-  getLyricRowLayout, getLyricScrollAnchor, isCappellaMessageVisible, isLyricBlockStyle,
-  lyricRowOffset, resolveLyricStyle, type LyricStyle,
-} from '../lyricStyles'
+import { isLyricBlockStyle, lyricRowOffset, resolveLyricStyle, type LyricStyle } from '../lyricStyles'
 import LyricTextBlocks from '../components/LyricTextBlocks'
 import LyricSceneLayer from '../components/LyricSceneLayer'
 import LyricPvPane from '../components/LyricPvPane'
-import MonetPoster from '../components/MonetPoster'
-import useCappellaLineIndex from '../useCappellaLineIndex'
 import { useReducedMotion } from 'react-native-reanimated'
 import InterludeDots, { isBreathingInterlude } from '../components/InterludeDots'
 import { setSpText } from '@/utils/pixelRatio'
@@ -85,7 +80,7 @@ const LrcLine = memo(
     theme,
     fontSize,
     lineHeight,
-    textAlign: preferredTextAlign,
+    textAlign,
     fontWeight: lineFontWeight,
     shouldShowWordLyric,
     enablePress,
@@ -100,9 +95,6 @@ const LrcLine = memo(
     animateLyric,
   }: LineProps) => {
     const isActive = activeLine == lineNum
-    const messageVisible = isCappellaMessageVisible(lyricStyle, rowOffset)
-    const textAlign = (lyricStyle === 'monet' && preferredTextAlign === 'center') || lyricStyle === 'cappella'
-      ? 'left' : preferredTextAlign
     const displaySize = fontSize
     const renderActive = isActive && (lyricStyle === 'standard' || lyricVisible)
     const animateActive = renderActive && (lyricStyle === 'standard' || animateLyric)
@@ -124,8 +116,7 @@ const LrcLine = memo(
         : ([theme['c-450'], theme['c-400'], 0.8] as const)
     }, [isActive, theme, lyricColors])
     const wordPlayedColor = colors[0]
-    const wordUnplayedColor = lyricStyle === 'cappella' && !isActive
-      ? colors[0] : lyricColors?.wordUnplayed ?? theme['c-450']
+    const wordUnplayedColor = lyricColors?.wordUnplayed ?? theme['c-450']
     const mainWords = wordLines[lineNum]
     const wordTotal = mainWords?.length
       ? mainWords[mainWords.length - 1].startTime + mainWords[mainWords.length - 1].time
@@ -151,7 +142,6 @@ const LrcLine = memo(
         animate={animateLyric}
         hasWordTiming={hasWordTiming}
         lineNum={lineNum}
-        lineTime={line.time}
         rowOffset={rowOffset}
         compact={compact}
         color={theme['c-primary-alpha-100']}
@@ -260,13 +250,7 @@ const LrcLine = memo(
       </LyricStyleLine>
     )
     return enablePress ? (
-      <TouchableOpacity
-        activeOpacity={0.7}
-        disabled={!messageVisible}
-        accessibilityElementsHidden={!messageVisible}
-        importantForAccessibility={messageVisible ? 'auto' : 'no-hide-descendants'}
-        onPress={handlePress}
-      >
+      <TouchableOpacity activeOpacity={0.7} onPress={handlePress}>
         {lineBody}
       </TouchableOpacity>
     ) : (
@@ -337,13 +321,11 @@ export default ({ active = true }: { active?: boolean }) => {
   const [pvShown, setPvShown] = useState(false)
   const animateNativeLyric = animateLyric && !pvShown
   const lyricStyle = resolveLyricStyle(useSettingValue('playDetail.lyricStyle'))
-  const lineLayout = getLyricRowLayout(lyricStyle)
-  const scrollAnchor = getLyricScrollAnchor(lyricStyle)
-  const previousLayout = useRef({ lineLayout, scrollAnchor })
+  const lineLayout = lyricStyle === 'cappella' ? 'bubble' : isLyricBlockStyle(lyricStyle) ? 'blocks' : 'text'
+  const prevLineLayout = useRef(lineLayout)
   const lyricLines = useLrcSet()
   const wordLines = useLrcWordSet()
-  const { line: parserLine } = useLrcPlay()
-  const line = useCappellaLineIndex(lyricStyle, parserLine, lyricLines[0]?.time, lyricVisible)
+  const { line } = useLrcPlay()
   const lyricColors = useLyricColors()
   const { height: winHeight, width: winWidth } = useWindowDimensions()
   const isSmallWindow = winHeight < 700
@@ -444,21 +426,17 @@ export default ({ active = true }: { active?: boolean }) => {
     []
   )
 
-  const scrollToLyricIndex = useCallback((index: number, animated: boolean) => {
+  const handleScrollToActive = useCallback((index = lineRef.current.line, animated = false) => {
     if (index < 0) return
     if (!flatListRef.current) return
     try {
       flatListRef.current.scrollToIndex({
         index,
-        animated,
-        viewPosition: scrollAnchor,
+        animated: animated && (lyricStyle === 'standard' || animateNativeLyric),
+        viewPosition: 0.42,
       })
     } catch {}
-  }, [scrollAnchor])
-
-  const handleScrollToActive = useCallback((index = lineRef.current.line, animated = false) => {
-    scrollToLyricIndex(index, animated && (lyricStyle === 'standard' || animateNativeLyric))
-  }, [scrollToLyricIndex, lyricStyle, animateNativeLyric])
+  }, [lyricStyle, animateNativeLyric])
 
   const handleScroll = ({ nativeEvent }: NativeSyntheticEvent<NativeScrollEvent>) => {
     scrollInfoRef.current = nativeEvent
@@ -537,18 +515,15 @@ export default ({ active = true }: { active?: boolean }) => {
   }, [lyricLines])
 
   useLayoutEffect(() => {
-    const geometryChanged = previousLayout.current.lineLayout !== lineLayout
-    if (!geometryChanged && previousLayout.current.scrollAnchor === scrollAnchor) return
-    previousLayout.current = { lineLayout, scrollAnchor }
-    if (geometryChanged) {
-      const infos = listLayoutInfoRef.current
-      infos.lineHeights = []
-      recomputeLyricPrefix(infos)
-    }
+    if (prevLineLayout.current === lineLayout) return
+    prevLineLayout.current = lineLayout
+    const infos = listLayoutInfoRef.current
+    infos.lineHeights = []
+    recomputeLyricPrefix(infos)
     if (!active || isPauseScrollRef.current) return
-    const frame = requestAnimationFrame(() => scrollToLyricIndex(lineRef.current.line, false))
+    const frame = requestAnimationFrame(() => handleScrollToActive(lineRef.current.line, false))
     return () => cancelAnimationFrame(frame)
-  }, [lineLayout, scrollAnchor, active, scrollToLyricIndex])
+  }, [lineLayout, active])
 
   useEffect(() => {
     activeRef.current = active
@@ -708,7 +683,6 @@ export default ({ active = true }: { active?: boolean }) => {
 
   return (
     <View style={styles.container} {...panResponder.panHandlers}>
-      {lyricStyle === 'monet' && lyricLines.length > 0 ? <MonetPoster compact={isSmallWindow} /> : null}
       <LyricSceneLayer
         mode={lyricStyle}
         visible={lyricVisible && isListReady && !pvShown}
