@@ -57,6 +57,7 @@ export interface FoliaClockAnchor {
   position: number
   rate: number
   playing: boolean
+  foreground?: boolean
 }
 
 export const FOLIA_MODES = [
@@ -128,6 +129,36 @@ export function readFoliaBackground(message: unknown, revision: number): string 
   return color.length === 7 && /^#[0-9a-f]{6}$/i.test(color) ? color : null
 }
 
+export function resolveFoliaSampledTone(
+  pixels: ArrayLike<number>,
+  isDaylight: boolean,
+  previous?: string | null
+): string | null {
+  const totals = [0, 0, 0]
+  let count = 0
+  for (let i = 0; i + 3 < pixels.length; i += 4) {
+    if (pixels[i + 3] < 128) continue
+    totals[0] += pixels[i]
+    totals[1] += pixels[i + 1]
+    totals[2] += pixels[i + 2]
+    count++
+  }
+  if (!count) return null
+
+  const rgb = totals.map((channel) => channel / count)
+  const brightness = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]
+  const neutral = isDaylight ? 255 : 0
+  const mix = isDaylight
+    ? (brightness < 174 ? (174 - brightness) / (255 - brightness) : 0)
+    : (brightness > 104 ? (brightness - 104) / brightness : 0)
+  const channels = rgb.map((channel, index) => {
+    const adjusted = channel + (neutral - channel) * mix
+    const from = previous ? parseInt(previous.slice(1 + index * 2, 3 + index * 2), 16) : adjusted
+    return Math.round(from + (adjusted - from) * 0.35).toString(16).padStart(2, '0')
+  })
+  return `#${channels.join('')}`
+}
+
 export function findFoliaLine(lines: FoliaLine[], seconds: number) {
   let lo = 0
   let hi = lines.length
@@ -151,7 +182,8 @@ export function createFoliaClock() {
     },
     at(now: number) {
       if (!anchor) return 0
-      return anchor.position + (anchor.playing ? (Math.max(0, now - receivedAt) / 1000) * anchor.rate : 0)
+      if (!anchor.playing || anchor.foreground === false) return anchor.position
+      return anchor.position + (Math.max(0, now - receivedAt) / 1000) * anchor.rate
     },
   }
 }

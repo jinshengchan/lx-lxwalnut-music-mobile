@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs'
 const require = createRequire(import.meta.url)
 const {
   buildFoliaLines, createFoliaClock, FOLIA_MODES, createFoliaRandomPicker, normalizeFoliaRandomModes,
-  readFoliaBackground,
+  readFoliaBackground, resolveFoliaSampledTone,
 } = require('../../.tmp/autotest/src/screens/PlayDetail/folia/playback.js')
 
 test('Folia offers all 19 effects and no blank or still option, with localized names', () => {
@@ -63,6 +63,21 @@ test('only the current Folia frame can supply an opaque background color', () =>
   assert.equal(readFoliaBackground(null, 3), null)
 })
 
+test('Folia background sampling skips empty pixels and keeps controls readable', () => {
+  assert.equal(resolveFoliaSampledTone([240, 10, 30, 0], false), null)
+  assert.equal(resolveFoliaSampledTone([0, 40, 80, 255, 255, 0, 0, 0], false), '#002850')
+  assert.equal(resolveFoliaSampledTone([255, 255, 255, 255], false), '#686868')
+  assert.equal(resolveFoliaSampledTone([0, 0, 0, 255], true), '#aeaeae')
+})
+
+test('Folia background sampling follows changes without jumping to the next frame color', () => {
+  const settled = resolveFoliaSampledTone([0, 40, 80, 255], false)
+  const nextPixels = [80, 10, 5, 255]
+  const next = resolveFoliaSampledTone(nextPixels, false, settled)
+  assert.equal(next, '#1c1e36')
+  assert.notEqual(next, resolveFoliaSampledTone(nextPixels, false))
+})
+
 test('maps word offsets and distinctly labeled alternate lyrics to playback seconds', () => {
   const first = { time: 2000, text: 'Hello world', extendedLyrics: [] }
   const last = { time: 5000, text: 'End', extendedLyrics: ['duplicate timestamp'] }
@@ -108,4 +123,15 @@ test('clock rejects late messages across seek, lyric revisions, and song switche
   assert.equal(clock.accept({ revision: 3, sequence: 4, position: 0, rate: 2, playing: true }, 5000), true)
   assert.equal(clock.accept({ revision: 2, sequence: 5, position: 15, rate: 1, playing: true }, 5200), false)
   assert.equal(clock.at(6000), 2)
+})
+
+test('the lyric clock holds while hidden and resumes from the player position', () => {
+  const clock = createFoliaClock()
+  const anchor = { revision: 1, sequence: 1, position: 10, rate: 1.5, playing: true }
+  assert.equal(clock.accept(anchor, 1000), true)
+  assert.equal(clock.at(2000), 11.5)
+  assert.equal(clock.accept({ ...anchor, sequence: 2, position: 11.5, foreground: false }, 2000), true)
+  assert.equal(clock.at(5000), 11.5)
+  assert.equal(clock.accept({ ...anchor, sequence: 3, position: 16, foreground: true }, 5000), true)
+  assert.equal(clock.at(6000), 17.5)
 })

@@ -4,10 +4,15 @@ import { useMotionValue } from 'framer-motion';
 // Install Pixi's non-eval shader and uniform sync before a renderer starts under the WebView CSP.
 import 'pixi.js/unsafe-eval';
 import VisualizerRenderer from '../src/components/visualizer/VisualizerRenderer';
+import { useVisualizerSettingsStore } from '../src/stores/useVisualizerSettingsStore';
 import { buildBuiltinDualTheme } from '../src/hooks/themeControllerState';
 import { useBridgedAudio } from '../src/entries/useWallpaperBridgedAudio';
 import '../src/index.css';
-import { createFoliaClock, findFoliaLine, type FoliaMessage, type FoliaSong } from './playback';
+import { createFoliaClock, findFoliaLine, resolveFoliaSampledTone, type FoliaMessage, type FoliaSong } from './playback';
+
+// Use the same mobile cap for the shared animation queue and Kinetic's separate iframe.
+useVisualizerSettingsStore.getState().handleSetVisualizerFrameRate(30);
+const LyricRenderer = React.memo(VisualizerRenderer);
 
 declare global {
     interface Window {
@@ -44,6 +49,9 @@ function FoliaView() {
     const [lineIndex, setLineIndex] = useState(-1);
     const [playing, setPlaying] = useState(false);
     const songRef = useRef<FoliaSong | undefined>(undefined);
+    const [foreground, setForeground] = useState(true);
+    const stageRef = useRef<HTMLDivElement>(null);
+    const [sampledTone, setSampledTone] = useState<string | null>(null);
 
     useLayoutEffect(() => {
         window.lxFoliaReceive = (raw) => {
@@ -51,16 +59,18 @@ function FoliaView() {
             const now = performance.now();
             if (message.type === 'clock' && message.clock.revision !== songRef.current?.revision) return;
             if (!clock.accept(message.clock, now)) return;
+            const visible = message.clock.foreground !== false;
+            setForeground(visible);
             if (message.type === 'song') {
                 songRef.current = message.song;
                 setSong(message.song);
             }
             const current = songRef.current;
-            if (current) {
+            if (current && visible) {
                 currentTime.set(message.clock.position);
                 setLineIndex(findFoliaLine(current.lines, message.clock.position));
             }
-            setPlaying(message.clock.playing);
+            setPlaying(message.clock.playing && visible);
         };
         send('ready');
         return () => { delete window.lxFoliaReceive; };
@@ -90,16 +100,58 @@ function FoliaView() {
         return song?.isDaylight ? dual.light : dual.dark;
     }, [song?.isDaylight]);
 
+    const blendEdges = Boolean(song?.blendEdges);
+    const isDaylight = Boolean(song?.isDaylight);
+    const edgeTone = sampledTone ?? theme.backgroundColor;
     useEffect(() => {
-        if (song?.blendEdges) send('background', { revision: song.revision, color: theme.backgroundColor });
-    }, [song, theme.backgroundColor]);
+        setSampledTone(null);
+    }, [blendEdges, isDaylight, song?.mode]);
+    useEffect(() => {
+        if (!blendEdges || !foreground) return;
+        const sample = document.createElement('canvas');
+        sample.width = sample.height = 8;
+        const context = sample.getContext('2d', { willReadFrequently: true });
+        if (!context) return;
+        let timer: number;
+        let frame: number;
+        const read = () => {
+            // The first canvas is the base background. Lyrics, subtitles and overlays are outside this layer.
+            const source = stageRef.current?.querySelector<HTMLCanvasElement>('[data-lx-folia-backdrop] canvas');
+            if (!document.hidden && source?.width && source.height) {
+                try {
+                    context.clearRect(0, 0, 8, 8);
+                    context.drawImage(source, 0, 0, 8, 8);
+                    const pixels = context.getImageData(0, 0, 8, 8).data;
+                    setSampledTone(previous => resolveFoliaSampledTone(pixels, isDaylight, previous) ?? previous);
+                } catch {
+                    // Reset the scratch canvas after a read error so a later cover can be sampled.
+                    sample.width = 8;
+                    setSampledTone(null);
+                }
+            }
+            timer = window.setTimeout(() => { frame = requestAnimationFrame(read); }, playing ? 900 : 2400);
+        };
+        // Sample in a frame, before the WebGL drawing buffer can be cleared for presentation.
+        frame = requestAnimationFrame(read);
+        return () => {
+            cancelAnimationFrame(frame);
+            clearTimeout(timer);
+        };
+    }, [blendEdges, foreground, playing, isDaylight, song?.mode]);
 
+    useEffect(() => {
+        if (song?.blendEdges) send('background', { revision: song.revision, color: edgeTone });
+    }, [song, edgeTone]);
+
+    const seekLine = React.useCallback((time: number) => {
+        if (song?.canSeek) send('seek', { time, revision: song.revision });
+    }, [song]);
     if (!song) return null;
 
     return (
-        <div className="relative h-full w-full overflow-hidden" data-folia-lyric-surface="player"
+        <div ref={stageRef} className="relative h-full w-full overflow-hidden" data-folia-lyric-surface="player"
             style={{ backgroundColor: theme.backgroundColor, color: theme.primaryColor, colorScheme: song.isDaylight ? 'light' : 'dark' }}>
-            <VisualizerRenderer
+            <LyricRenderer
                 mode={song.mode}
                 currentTime={currentTime}
                 duration={song.duration}
@@ -118,11 +170,11 @@ function FoliaView() {
                 coverUrl={song.cover}
                 paused={!playing}
                 seed={song.title}
-                onLyricLineSeek={song.canSeek ? (time) => send('seek', { time, revision: song.revision }) : undefined}
+                onLyricLineSeek={song.canSeek ? seekLine : undefined}
             />
             {song.blendEdges && (
                 <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-20"
-                    style={{ background: `linear-gradient(${theme.backgroundColor} 2px, transparent) top / 100% 28px no-repeat, linear-gradient(to top, ${theme.backgroundColor} 2px, transparent) bottom / 100% 28px no-repeat` }} />
+                    style={{ background: `linear-gradient(${edgeTone} 2px, transparent) top / 100% 28px no-repeat, linear-gradient(to top, ${edgeTone} 2px, transparent) bottom / 100% 28px no-repeat` }} />
             )}
         </div>
     );

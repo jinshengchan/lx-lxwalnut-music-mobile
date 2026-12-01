@@ -13,7 +13,20 @@ export default defineConfig({
     publicDir: 'lx-folia/public',
     build: { rollupOptions: { input: resolve('lx-folia/index.html') } },
     resolve: { alias: { '@': resolve('src') } },
-    plugins: [commandPinyinPlugin(), traditionalLocalePlugin(), icuFoliaDataPlugin(), nebbiaStrokesPlugin(), react()],
+    plugins: [
+        commandPinyinPlugin(), traditionalLocalePlugin(), icuFoliaDataPlugin(), nebbiaStrokesPlugin(),
+        {
+            name: 'lx-folia-background-layer',
+            enforce: 'pre',
+            transform(code, id) {
+                if (!id.endsWith('/backgrounds/VisualizerBackgroundRenderer.tsx')) return;
+                const background = '{getVisualizerBackgroundRegistryEntry(mode).render(props)}';
+                if (!code.includes(background)) this.error('Folia background renderer changed');
+                return code.replace(background, `<div data-lx-folia-backdrop style={{ display: 'contents' }}>${background}</div>`);
+            },
+        },
+        react(),
+    ],
     worker: { format: 'es' },
     define: Object.fromEntries(Object.entries({
         __COMMIT_HASH__: revision,

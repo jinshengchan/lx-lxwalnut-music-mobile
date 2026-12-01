@@ -1,4 +1,4 @@
-import { type ComponentProps, type ReactNode, createContext, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { type ComponentProps, type ReactNode, createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { AppState, Platform, requireNativeComponent, StyleSheet, Text, View } from 'react-native'
 import RNFS from 'react-native-fs'
 import { State, usePlaybackState } from 'react-native-track-player'
@@ -8,6 +8,7 @@ import useOrientation from '@/hooks/useOrientation'
 import { PURE_MUSIC_LYRIC } from '@/core/music/utils'
 import { parseWordLyric } from '@/plugins/lyricWord'
 import { usePlayerMusicInfo, useProgress } from '@/store/player/hook'
+import playerState from '@/store/player/state'
 import { useSettingValue } from '@/store/setting/hook'
 import { useTheme } from '@/store/theme/hook'
 import {
@@ -54,7 +55,9 @@ function useCover(uri?: string | null) {
   return local && local.uri === uri ? local.data : null
 }
 
-function FoliaPane({ mode, canSeek, children }: { mode: FoliaMode; canSeek: boolean; children: ReactNode }) {
+function FoliaPane({ mode, foreground, canSeek, children }: {
+  mode: FoliaMode; foreground: boolean; canSeek: boolean; children: ReactNode
+}) {
   const ref = useRef<WebView>(null)
   const [ready, setReady] = useState(false)
   const [failed, setFailed] = useState(false)
@@ -102,8 +105,9 @@ function FoliaPane({ mode, canSeek, children }: { mode: FoliaMode; canSeek: bool
     const clock = {
       revision: state.revision,
       sequence: ++state.sequence,
-      position: switched ? 0 : progress.nowPlayTime,
+      position: switched ? 0 : playerState.progress.nowPlayTime,
       playing: playbackState === State.Playing,
+      foreground,
       rate,
     }
     const message: FoliaMessage = changed
@@ -112,22 +116,22 @@ function FoliaPane({ mode, canSeek, children }: { mode: FoliaMode; canSeek: bool
     state.snapshot = snapshot
     state.musicId = music.id
     ref.current?.injectJavaScript(`window.lxFoliaReceive?.(${JSON.stringify(JSON.stringify(message))}); true;`)
-  }, [ready, music.id, snapshot, progress.nowPlayTime, playbackState, rate])
+  }, [ready, music.id, snapshot, progress.nowPlayTime, playbackState, foreground, rate])
 
   useEffect(() => {
-    if (ready || failed) return
+    if (!foreground || ready || failed) return
     const timeout = setTimeout(() => {
       setReason('8 秒未收到页面 ready（页面脚本未启动或消息通道被拦）')
       setFailed(true)
     }, 8000)
     return () => clearTimeout(timeout)
-  }, [ready, failed])
+  }, [foreground, ready, failed])
 
   useEffect(() => {
-    if (!ready || failed || !backgroundColor || !updateBackground) return
-    updateBackground(backgroundColor)
-    return () => updateBackground(null)
+    updateBackground?.(ready && !failed ? backgroundColor : null)
   }, [ready, failed, backgroundColor, updateBackground])
+
+  useEffect(() => () => updateBackground?.(null), [updateBackground])
 
   if (failed) {
     return (
@@ -202,14 +206,23 @@ export default function FoliaSurface({ direction, active = true, canSeek, childr
   const mode = useSettingValue('playDetail.foliaMode')
   const available = useFoliaAssets()
   const [foreground, setForeground] = useState(AppState.currentState === 'active')
+  const mountedMode = useRef<FoliaMode>()
+  const selectedMode = active && available && orientation === direction ? FOLIA_MODES.find((id) => id === mode) : undefined
+  // Keep the same WebView and its last background when the app is hidden.
+  const renderMode = selectedMode && (foreground ? selectedMode : mountedMode.current)
+
+  useLayoutEffect(() => {
+    mountedMode.current = renderMode
+  }, [renderMode])
+
   useEffect(() => {
     if (!available || mode === 'native') return
     setForeground(AppState.currentState === 'active')
     const sub = AppState.addEventListener('change', (state) => setForeground(state === 'active'))
     return () => sub.remove()
   }, [available, mode])
-  if (!active || !available || !foreground || orientation !== direction || !FOLIA_MODES.some((id) => id === mode)) return children
-  return <FoliaPane key={mode} mode={mode as FoliaMode} canSeek={canSeek}>{children}</FoliaPane>
+  if (!renderMode) return children
+  return <FoliaPane key={renderMode} mode={renderMode} foreground={foreground} canSeek={canSeek}>{children}</FoliaPane>
 }
 
 const styles = StyleSheet.create({
