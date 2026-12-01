@@ -9,6 +9,7 @@ import { usePlayMusicInfo } from '@/store/player/hook'
 import playerState from '@/store/player/state'
 import settingState from '@/store/setting/state'
 import { useTheme } from '@/store/theme/hook'
+import { lyricPvFonts, lyricPvPresets, type LyricPvFont, type LyricPvStyle } from '../lyricPvPresets'
 import {
   isLyricPvNavigation,
   lyricPvBaseUrl,
@@ -19,49 +20,84 @@ import {
 
 const TIMEOUT_MS = 8000
 const CLOCK_INTERVAL_MS = 200
-let localPage: Promise<{ html: string; baseUrl: string }> | undefined
+let localScripts: Promise<[string, string]> | undefined
 
-const loadLocalPage = () => {
-  localPage ??= (async () => {
-    const [engine, host] = await Promise.all([
-      readFileAssets('lyric-pv/jizura.js', 'utf8'),
-      readFileAssets('lyric-pv/player.js', 'utf8'),
-    ])
-    return { html: makeLyricPvHtml(engine, host), baseUrl: lyricPvBaseUrl }
-  })().catch((error: unknown) => {
-    localPage = undefined
+const getPvSeed = (key: string) => {
+  let seed = 17
+  for (let i = 0; i < key.length; i++) seed = Math.imul(seed ^ key.charCodeAt(i), 16777619)
+  return seed >>> 0
+}
+
+const loadLocalPage = async (font: LyricPvFont) => {
+  localScripts ??= Promise.all([
+    readFileAssets('lyric-pv/jizura.js', 'utf8'),
+    readFileAssets('lyric-pv/player.js', 'utf8'),
+  ]).catch((error: unknown) => {
+    localScripts = undefined
     throw error
   })
-  return localPage
+  const readFont = (key: LyricPvFont) => readFileAssets(`lyric-pv/fonts/${lyricPvFonts[key].file}`, 'base64')
+  const [[engine, host], chinese, display] = await Promise.all([
+    localScripts,
+    readFont('sc'),
+    font === 'sc' ? undefined : readFont(font),
+  ])
+  const fonts = display ? { sc: chinese, [font]: display } : { sc: chinese }
+  return { html: makeLyricPvHtml(engine, host, fonts), baseUrl: lyricPvBaseUrl }
 }
 
 export default memo(function LyricPvPane({
   enabled,
   lines,
+  styleId,
+  onRenderedChange,
 }: {
   enabled: boolean
   lines: Line[]
+  styleId: LyricPvStyle | 'standard'
+  onRenderedChange: (shown: boolean) => void
 }) {
-  if (!enabled || Platform.OS !== 'android') return null
-  return <LyricPvSession lines={lines} />
+  if (!enabled || styleId === 'standard' || Platform.OS !== 'android') return null
+  return (
+    <LyricPvSession
+      key={styleId}
+      lines={lines}
+      styleId={styleId}
+      onRenderedChange={onRenderedChange}
+    />
+  )
 })
 
-function LyricPvSession({ lines }: { lines: Line[] }) {
+function LyricPvSession({
+  lines, styleId, onRenderedChange,
+}: {
+  lines: Line[]
+  styleId: LyricPvStyle
+  onRenderedChange: (shown: boolean) => void
+}) {
   const [showList, setShowList] = useState(false)
   const { musicInfo, playbackId } = usePlayMusicInfo()
   const track = musicInfo?.id ?? ''
+  const [font] = useState<LyricPvFont>(() => {
+    if (styleId !== 'kinetic') return lyricPvPresets[styleId].font
+    const choices = (Object.keys(lyricPvFonts) as LyricPvFont[]).filter((key) => key !== 'sc')
+    return choices[getPvSeed(track + '|font') % choices.length]
+  })
   const prepared = useMemo(() => makeLyricPvLines(lines), [lines])
   const t = useI18n()
   if (!prepared.length) return null
 
   if (showList) {
-    return <Toggle label={t('play_detail_lyric_style_kinetic')} onPress={() => setShowList(false)} />
+    return <Toggle label={t(`play_detail_lyric_style_${styleId}`)} onPress={() => setShowList(false)} />
   }
   return (
     <LyricPvWebView
       lines={prepared}
       track={track}
       playbackId={playbackId}
+      styleId={styleId}
+      font={font}
+      onRenderedChange={onRenderedChange}
       onOpenList={() => setShowList(true)}
     />
   )
@@ -82,11 +118,17 @@ function LyricPvWebView({
   lines,
   track,
   playbackId,
+  styleId,
+  font,
+  onRenderedChange,
   onOpenList,
 }: {
   lines: LyricPvLine[]
   track: string
   playbackId: number
+  styleId: LyricPvStyle
+  font: LyricPvFont
+  onRenderedChange: (shown: boolean) => void
   onOpenList: () => void
 }) {
   const webView = useRef<WebView>(null)
@@ -97,17 +139,24 @@ function LyricPvWebView({
   const [failed, setFailed] = useState(false)
   const [rendered, setRendered] = useState<LoadedSong | null>(null)
   const shown = !failed && rendered?.lines === lines && rendered.playbackId === playbackId
+  const preset = styleId === 'kinetic' ? undefined : lyricPvPresets[styleId]
   const t = useI18n()
 
   useEffect(() => {
     let mounted = true
-    void loadLocalPage().then((page) => {
+    void loadLocalPage(font).then((page) => {
       if (mounted) setSource(page)
     }).catch(() => {
       if (mounted) setFailed(true)
     })
     return () => { mounted = false }
-  }, [])
+  }, [font])
+
+  useEffect(() => {
+    if (!shown) return
+    onRenderedChange(true)
+    return () => onRenderedChange(false)
+  }, [shown, onRenderedChange])
 
   useEffect(() => {
     if (failed || shown) return
@@ -119,13 +168,12 @@ function LyricPvWebView({
     if (!ready || failed || playerState.playMusicInfo.playbackId !== playbackId) return
     const load = { lines, playbackId, revision: ++revision.current }
     pending.current = load
-    let seed = 17
-    for (let i = 0; i < track.length; i++) seed = Math.imul(seed ^ track.charCodeAt(i), 16777619)
     webView.current?.postMessage(JSON.stringify({
       type: 'load',
       revision: load.revision,
       lines,
-      seed: seed >>> 0,
+      seed: getPvSeed(track + '|' + styleId),
+      preset,
       duration: playerState.progress.maxPlayTime,
       clock: getClock(),
     }))
@@ -176,7 +224,7 @@ function LyricPvWebView({
       global.app_event.off('stop', onPause)
       global.app_event.off('error', onPause)
     }
-  }, [ready, failed, lines, track, playbackId])
+  }, [ready, failed, lines, track, playbackId, preset, styleId])
 
   const onMessage = ({ nativeEvent }: WebViewMessageEvent) => {
     const data = nativeEvent.data

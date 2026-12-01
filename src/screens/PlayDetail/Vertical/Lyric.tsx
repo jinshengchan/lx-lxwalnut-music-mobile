@@ -318,6 +318,8 @@ export default ({ active = true }: { active?: boolean }) => {
   const reduceMotion = useReducedMotion()
   const lyricVisible = active && isVisible
   const animateLyric = lyricVisible && !reduceMotion
+  const [pvShown, setPvShown] = useState(false)
+  const animateNativeLyric = animateLyric && !pvShown
   const lyricStyle = resolveLyricStyle(useSettingValue('playDetail.lyricStyle'))
   const lineLayout = lyricStyle === 'cappella' ? 'bubble' : isLyricBlockStyle(lyricStyle) ? 'blocks' : 'text'
   const prevLineLayout = useRef(lineLayout)
@@ -430,11 +432,11 @@ export default ({ active = true }: { active?: boolean }) => {
     try {
       flatListRef.current.scrollToIndex({
         index,
-        animated: animated && (lyricStyle === 'standard' || animateLyric),
+        animated: animated && (lyricStyle === 'standard' || animateNativeLyric),
         viewPosition: 0.42,
       })
     } catch {}
-  }, [lyricStyle, animateLyric])
+  }, [lyricStyle, animateNativeLyric])
 
   const handleScroll = ({ nativeEvent }: NativeSyntheticEvent<NativeScrollEvent>) => {
     scrollInfoRef.current = nativeEvent
@@ -642,7 +644,7 @@ export default ({ active = true }: { active?: boolean }) => {
           rowOffset={lyricRowOffset(lyricStyle, index, line)}
           compact={winWidth < 380 || item.text.length > 24}
           lyricVisible={lyricVisible}
-          animateLyric={animateLyric}
+          animateLyric={animateNativeLyric}
         />
       )
     },
@@ -664,7 +666,7 @@ export default ({ active = true }: { active?: boolean }) => {
       lyricColors,
       lyricStyle,
       lyricVisible,
-      animateLyric,
+      animateNativeLyric,
     ]
   )
   const getkey: FlatListType['keyExtractor'] = (item, index) => `${index}${item.text}`
@@ -683,8 +685,8 @@ export default ({ active = true }: { active?: boolean }) => {
     <View style={styles.container} {...panResponder.panHandlers}>
       <LyricSceneLayer
         mode={lyricStyle}
-        visible={lyricVisible && isListReady}
-        animate={animateLyric}
+        visible={lyricVisible && isListReady && !pvShown}
+        animate={animateNativeLyric}
         lineIndex={line}
         line={lyricLines[line]}
         nextLineTime={lyricLines[line + 1]?.time}
@@ -715,7 +717,12 @@ export default ({ active = true }: { active?: boolean }) => {
         onScrollToIndexFailed={handleScrollToIndexFailed}
         onScroll={handleScroll}
       />
-      <LyricPvPane enabled={lyricStyle === 'kinetic' && animateLyric && isListReady} lines={lyricLines} />
+      <LyricPvPane
+        enabled={animateLyric && isListReady}
+        lines={lyricLines}
+        styleId={lyricStyle}
+        onRenderedChange={setPvShown}
+      />
       {isShowPlayerOnLyric ? null : (
         <TouchableOpacity
           style={[

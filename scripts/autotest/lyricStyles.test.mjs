@@ -19,6 +19,13 @@ test('keeps the standard lyric view for old and unknown settings', () => {
   assert.equal(resolveLyricStyle('blank'), 'standard')
 })
 
+test('provides a PV preset for every native effect style while keeping the standard and auto choices', () => {
+  const { lyricStyles } = require('../../.tmp/autotest/src/screens/PlayDetail/lyricStyles.js')
+  const { lyricPvPresets } = require('../../.tmp/autotest/src/screens/PlayDetail/lyricPvPresets.js')
+  assert.deepEqual(Object.keys(lyricPvPresets), lyricStyles.filter((style) =>
+    style !== 'standard' && style !== 'kinetic'
+  ))
+})
 
 test('tracks nearby rows and reduces tilt on a narrow view or long line', () => {
   const { lyricRowOffset, lyricRowPose } = require('../../.tmp/autotest/src/screens/PlayDetail/lyricStyles.js')

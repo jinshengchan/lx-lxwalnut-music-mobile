@@ -4,7 +4,8 @@
   const canvas = document.getElementById('stage')
   const subtitle = document.getElementById('subtitle')
   const context = canvas.getContext('2d')
-  const fps = 24
+  const fps = 30
+  const maxCanvasSide = 1280
   const frameInterval = 1000 / fps
   const aspects = [
     ['9:16', 9 / 16], ['3:4', 3 / 4], ['4:5', 4 / 5], ['1:1', 1],
@@ -20,6 +21,7 @@
   let lastFrame = -Infinity
   let redraw = true
   let delivered = false
+  let loadedDisplayFont
   let anchor = { time: 0, at: 0, playing: false, rate: 1 }
 
   const send = (type, revision = 0) => {
@@ -52,6 +54,77 @@
     }
   }
 
+  function makeProject(aspect) {
+    const project = J.defaultProject()
+    const preset = model.preset
+    project.lyrics = model.lines.map((line) => line.text).join('\n')
+    project.aspect = aspect
+    project.seed = model.seed
+    project.fps = fps
+    project.timing = { ...project.timing, offset: 0, snap: false }
+    project.extra = true
+    Object.assign(project, {
+      wa: !preset, typo: true, kinetic: true, extra2: false, horror: false,
+    }, preset?.sets)
+
+    if (preset) {
+      project.style = preset.style
+      project.mood = preset.mood
+      // The chosen display face has a bundled Chinese fallback in J.fontCSS.
+      project.fonts = { display: preset.font, serif: preset.font, body: preset.font }
+      project.fx = {
+        ...project.fx, flash: false, glitch: 0, chroma: 0, texture: 0,
+        hud: 'off', koma: 0, onTwos: false, ...preset.fx,
+      }
+      project.unify = project.fx.flash
+      for (const group of J.GROUP_KEYS) {
+        let keys = preset.groups[group]
+        if (!keys) {
+          const matches = J.taggedWith(group, preset.mood).filter((key) => J.randomOk(project, group, key))
+          if (group === 'trans') keys = []
+          else if (matches.length >= 2) keys = matches
+        }
+        if (keys) {
+          project.enabled[group] = Object.fromEntries(J.order(group).map((key) => [key, keys.includes(key)]))
+        }
+      }
+    } else {
+      Object.assign(project, J.omakase(project, J.rng(model.seed)))
+      if (loadedDisplayFont) project.fonts.display = loadedDisplayFont
+      project.fx = {
+        ...project.fx, motion: Math.min(0.72, project.fx.motion),
+        density: Math.min(0.6, project.fx.density), decor: Math.min(0.61, project.fx.decor),
+        texture: Math.min(0.55, project.fx.texture), glitch: Math.min(0.28, project.fx.glitch),
+        chroma: Math.min(0.53, project.fx.chroma), onTwos: false, koma: 0, flash: false,
+      }
+    }
+
+    for (const key of ['invert', 'strobe', 'mirrorFlash', 'whiteFrame', 'blackFrame']) {
+      project.enabled.fx[key] = false
+    }
+    project.enabled.trans.flashCross = false
+    return project
+  }
+
+  function limitFlash(plan, timedAccents) {
+    // LX only supplies line timing. Use occasional line starts when there are no beat markers.
+    if (timedAccents) {
+      for (let i = 0; i < plan.lines.length; i += 3) {
+        const line = plan.lines[i]
+        if (!line.interlude) plan.events.push({ t: line.start, type: 'flash', amp: 0.16, dur: 3 / fps })
+      }
+      plan.events.sort((a, b) => a.t - b.t)
+    }
+    let lastFlash = -Infinity
+    plan.events = plan.events.filter((event) => {
+      if (event.type !== 'flash') return true
+      if (event.t - lastFlash < 2) return false
+      lastFlash = event.t
+      event.amp = Math.min(event.amp, 0.22)
+      return true
+    })
+  }
+
   function resize() {
     if (!model) return
     const width = Math.max(1, document.documentElement.clientWidth)
@@ -62,20 +135,7 @@
     )[0]
 
     if (!plan || nextAspect !== aspect) {
-      const project = J.defaultProject()
-      project.lyrics = model.lines.map((line) => line.text).join('\n')
-      project.aspect = nextAspect
-      project.seed = model.seed
-      project.fps = fps
-      project.timing = { ...project.timing, offset: 0, snap: false }
-      project.fx = {
-        ...project.fx,
-        flash: false, motion: 0.5, glitch: 0, chroma: 0, texture: 0,
-        density: 0.34, decor: 0.35, hud: 'off', koma: 0,
-      }
-      project.enabled.fx = Object.fromEntries(J.FXE_ORDER.map((id) => [id, false]))
-      const layouts = ['center', 'mixed', 'stack', 'condensed', 'type', 'diag']
-      project.enabled.layout = Object.fromEntries(J.LAYOUT_ORDER.map((id) => [id, layouts.includes(id)]))
+      const project = makeProject(nextAspect)
       const suppliedLyrics = {
         meta: {},
         lines: model.lines.map((line, index) => ({
@@ -85,12 +145,13 @@
         })),
       }
       plan = J.plan(project, { duration: model.duration }, suppliedLyrics)
+      limitFlash(plan, project.fx.flash)
       aspect = nextAspect
     }
 
     scale = Math.min(
       width / plan.W, height / plan.H,
-      960 / Math.max(plan.W, plan.H)
+      maxCanvasSide / Math.max(plan.W, plan.H)
     )
     canvas.width = Math.max(1, Math.round(plan.W * scale))
     canvas.height = Math.max(1, Math.round(plan.H * scale))
@@ -107,7 +168,7 @@
     if (redraw || elapsed >= frameInterval) {
       try {
         renderer ||= new J.Renderer()
-        renderer.frame(context, plan, time, { scale, fast: true, noGhost: true })
+        renderer.frame(context, plan, time, { scale, fast: true, noGhost: model.preset?.noGhost === true })
         const cut = J.cutAt(plan, time)
         const line = cut && model.lines[cut.line]
         // JIZURA assigns a generated instrumental cut to the preceding lyric row.
@@ -159,13 +220,13 @@
       if (!anchor.playing && redraw && !document.hidden) {
         cancelFrame()
         render(performance.now())
-      } else {
+      } else if (anchor.playing) {
         schedule()
       }
     }
   }
 
-  if (!context || typeof J === 'undefined' || !J.Renderer || !J.plan) {
+  if (!context || typeof J === 'undefined' || !J.Renderer || !J.plan || !J.omakase) {
     fail()
     return
   }
@@ -185,5 +246,18 @@
       schedule()
     }
   })
-  send('ready')
+  const faces = Array.from(document.fonts || [])
+    .map((face) => ({ face, family: face.family.replace(/^["']|["']$/g, '') }))
+    .filter(({ family }) => family.startsWith('LX PV '))
+  Promise.all(faces.map(({ face }) => face.load())).then(() => {
+    for (const { face, family } of faces) {
+      const key = family.slice('LX PV '.length)
+      J.FONTS[key] = {
+        ...J.FONTS[key], family: `"${family}"`, weight: Number(face.weight), user: true,
+        kind: J.FONTS[key]?.kind || 'mincho', label: family, fb: 'sans-serif',
+      }
+      if (key !== 'sc') loadedDisplayFont = key
+    }
+    send('ready')
+  }, fail)
 })()

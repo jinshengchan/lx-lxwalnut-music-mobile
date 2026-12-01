@@ -1,4 +1,4 @@
-import { memo, useMemo, useEffect, useLayoutEffect, useRef, useCallback, useContext } from 'react'
+import { memo, useMemo, useEffect, useLayoutEffect, useRef, useCallback, useContext, useState } from 'react'
 import {
   View,
   FlatList,
@@ -260,6 +260,8 @@ export default () => {
   const lyricVisible = useContext(LyricMotionContext)
   const reduceMotion = useReducedMotion()
   const animateLyric = lyricVisible && !reduceMotion
+  const [pvShown, setPvShown] = useState(false)
+  const animateNativeLyric = animateLyric && !pvShown
   const lyricStyle = resolveLyricStyle(useSettingValue('playDetail.lyricStyle'))
   const lineLayout = lyricStyle === 'cappella' ? 'bubble' : isLyricBlockStyle(lyricStyle) ? 'blocks' : 'text'
   const prevLineLayout = useRef(lineLayout)
@@ -351,11 +353,11 @@ export default () => {
     try {
       flatListRef.current.scrollToIndex({
         index,
-        animated: lyricStyle === 'standard' || animateLyric,
+        animated: lyricStyle === 'standard' || animateNativeLyric,
         viewPosition: 0.42,
       })
     } catch {}
-  }, [lyricStyle, animateLyric])
+  }, [lyricStyle, animateNativeLyric])
 
   const handleScroll = ({ nativeEvent }: NativeSyntheticEvent<NativeScrollEvent>) => {
     scrollInfoRef.current = nativeEvent
@@ -530,7 +532,7 @@ export default () => {
           lyricStyle={lyricStyle}
           rowOffset={lyricRowOffset(lyricStyle, index, line)}
           lyricVisible={lyricVisible}
-          animateLyric={animateLyric}
+          animateLyric={animateNativeLyric}
         />
       )
     },
@@ -543,7 +545,7 @@ export default () => {
       lyricColors,
       lyricStyle,
       lyricVisible,
-      animateLyric,
+      animateNativeLyric,
     ]
   )
   const getkey: FlatListType['keyExtractor'] = (item, index) => `${index}${item.text}`
@@ -557,8 +559,8 @@ export default () => {
     <View style={styles.container} {...panResponder.panHandlers}>
       <LyricSceneLayer
         mode={lyricStyle}
-        visible={lyricVisible}
-        animate={animateLyric}
+        visible={lyricVisible && !pvShown}
+        animate={animateNativeLyric}
         lineIndex={line}
         line={lyricLines[line]}
         nextLineTime={lyricLines[line + 1]?.time}
@@ -587,7 +589,7 @@ export default () => {
         onScrollToIndexFailed={handleScrollToIndexFailed}
         onScroll={handleScroll}
       />
-      <LyricPvPane enabled={lyricStyle === 'kinetic' && animateLyric} lines={lyricLines} />
+      <LyricPvPane enabled={animateLyric} lines={lyricLines} styleId={lyricStyle} onRenderedChange={setPvShown} />
       {isShowLyricProgressSetting ? (
         <PlayLine ref={playLineRef} onPlayLine={handlePlayLine} />
       ) : null}

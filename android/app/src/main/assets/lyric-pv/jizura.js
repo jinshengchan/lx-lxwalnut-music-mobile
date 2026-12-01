@@ -231,8 +231,6 @@ J.FONTS = {
   shippori:      { label: 'Shippori Mincho B1',        family: '"Shippori Mincho B1"', weight: 800, kind: 'mincho', fb: JP_SERIF_FB, gf: 'Shippori+Mincho+B1:wght@800' },
   sansui:        { label: 'IBM Plex Sans JP',          family: '"IBM Plex Sans JP"', weight: 500, kind: 'gothic', fb: JP_SANS_FB, gf: 'IBM+Plex+Sans+JP:wght@400;500;700' },
 };
-J.GOOGLE_FONTS_URL = 'https://fonts.googleapis.com/css2?family=Dela+Gothic+One&family=Noto+Sans+JP:wght@300;500;700;900&family=Noto+Serif+JP:wght@300;500;700&family=Zen+Kaku+Gothic+New:wght@900&family=Zen+Old+Mincho:wght@900&family=Kaisei+Tokumin:wght@800&family=M+PLUS+Rounded+1c:wght@800&family=Mochiy+Pop+One&family=DotGothic16&family=Yuji+Syuku&family=IBM+Plex+Mono:wght@500;600&family=IBM+Plex+Sans+JP:wght@400;500;700&display=swap';
-
 /* user fonts (local family names or uploaded files) */
 J.addUserFont = (key, label, family, weight = 400, kind = 'custom') => {
   J.FONTS[key] = { label, family: `"${family.replace(/"/g, '')}"`, weight, kind, fb: JP_SANS_FB, user: true };
@@ -273,24 +271,9 @@ J.missingUserFonts = (keys) => (keys || []).filter(k => J.FONTS[k] && J.FONTS[k]
 
 J.fontCSS = (key, px) => {
   const f = J.faceOf ? J.faceOf(key) : (J.FONTS[key] || J.FONTS.gothic_bold);   // per-language face (02b_lang.js)
-  return `${f.weight} ${px.toFixed(2)}px ${f.family},${f.fb}`;
+  return `${f.weight} ${px.toFixed(2)}px ${f.family},"LX PV sc",${f.fb}`;
 };
 
-/* Google Fonts stylesheets are attached lazily, one family at a time, only for the faces a plan actually uses —
-   adding faces to the catalogue therefore costs nothing until a style or setting picks them */
-const cssJobs = new Map();
-function attachFamily(spec) {
-  if (!spec || typeof document === 'undefined' || !document.head) return Promise.resolve();
-  if (cssJobs.has(spec)) return cssJobs.get(spec);
-  const job = new Promise(res => {
-    const l = document.createElement('link');
-    l.rel = 'stylesheet'; l.href = 'https://fonts.googleapis.com/css2?family=' + spec + '&display=swap';
-    const done = () => res(); l.onload = done; l.onerror = done; setTimeout(done, 5000);
-    document.head.appendChild(l);
-  });
-  cssJobs.set(spec, job);
-  return job;
-}
 /* font keys a plan draws with: style roles, per-cut font params, mono for HUD */
 J.fontsOfPlan = (plan) => {
   const set = new Set(['mono']);
@@ -304,32 +287,6 @@ J.fontsOfPlan = (plan) => {
   if ((plan.cuts || []).some(c => c.weightGrow)) out.push('@var');     // 太さ: the variable Noto Sans / Serif JP
   return out;
 };
-/* make sure the glyphs we need are loaded (Google Fonts are unicode-range split). keys = null → every catalogue face */
-J.ensureFonts = async (text, keys) => {
-  if (!document.fonts || !document.fonts.load) return;
-  const uniq = [...new Set([...text])].join('') || 'あ';
-  if (keys && keys.includes('@var')) {
-    await Promise.all(['Noto+Sans+JP:wght@100..900', 'Noto+Serif+JP:wght@200..900'].map(attachFamily));
-    await Promise.all(['100 64px "Noto Sans JP"', '900 64px "Noto Sans JP"', '200 64px "Noto Serif JP"', '900 64px "Noto Serif JP"'].map(f => document.fonts.load(f, uniq).catch(() => null)));
-  }
-  const list = (keys || Object.keys(J.FONTS)).filter(k => J.FONTS[k]);
-  // faces in the current lyric language (+ its fallback sans / serif), each with the weight it is drawn at
-  const faces = list.map(k => (J.faceOf ? J.faceOf(k) : J.FONTS[k]));
-  if (J.langBaseFaces) for (const b of J.langBaseFaces(list)) faces.push({ family: '"' + b.family + '"', weight: b.weight, gf: b.gf });
-  await Promise.all([...new Set(faces.map(f => f.gf).filter(Boolean))].map(attachFamily));
-  const jobs = [], seen = new Set();
-  for (const f of faces) {
-    const spec = `${f.weight} 64px ${f.family}`;
-    if (seen.has(spec)) continue; seen.add(spec);
-    jobs.push(document.fonts.load(spec, uniq).catch(() => null));
-  }
-  await Promise.all(jobs);
-  if (document.fonts.ready) await document.fonts.ready;
-  J.glyphs.clear();
-  J.metrics.clear();
-};
-
-/* ---------- metrics (advance widths) ---------- */
 const _mc = document.createElement('canvas').getContext('2d');
 J.metrics = {
   m: new Map(),
@@ -936,8 +893,9 @@ J.weightNow = (env) => {
 };
 J.varFontCSS = (key, px, e) => {
   const f = J.FONTS[key] || {}, serif = f.kind === 'mincho';
+  if (f.user) return J.fontCSS(key, px);
   const w = Math.round(serif ? 200 + e * 700 : 100 + e * 800);
-  return `${w} ${px.toFixed(2)}px ${serif ? '"Noto Serif JP"' : '"Noto Sans JP"'},${f.fb || 'sans-serif'}`;
+  return `${w} ${px.toFixed(2)}px ${serif ? '"Noto Serif JP"' : '"Noto Sans JP"'},"LX PV sc",${f.fb || 'sans-serif'}`;
 };
 
 /* returns true if pieces were drawn (i.e. not at rest) */
@@ -4280,4 +4238,10394 @@ function prevBeat(beats, t) {
   return ans;
 }
 J.Renderer = Renderer;
+})();
+
+// src/11p_decor.js
+/* JIZURA pack: decor — 45 refined graphic accents: HUD / measuring marks, geometry, particles & light, hand-drawn marks, type ornaments */
+(() => {
+'use strict';
+const E = J.E;
+const PK = 'decor';
+const DEG = J.DEG, TAU = J.TAU;
+
+/* ============================================================
+   shared helpers
+   ============================================================ */
+const U = env => Math.min(env.W, env.H) / 1080;                    // 1 at 1080p short side
+const MG = env => Math.round(Math.min(env.W, env.H) * 0.05);        // safe margin
+const monoF = env => (env.st.fonts.mono && env.st.fonts.mono[0]) || 'mono';
+const bodyF = env => (env.st.fonts.body && env.st.fonts.body[0]) || 'gothic_med';
+const serifF = env => (env.st.fonts.serif && env.st.fonts.serif[0]) || 'mincho';
+const dark = env => J.lum(env.sc.bg) < 0.5;
+const inE = (env, d = 0.4, delay = 0, ease = E.outExpo) => ease(J.clamp((env.lt - delay) / d));
+const outE = env => 1 - E.inCubic(env.pOut);
+const L2 = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+const colOf = (env, c, g) => (env.pass === 'main' ? c : g ? env.passColor : null);
+const FS = env => Math.max(12, 16 * U(env));                         // small label size
+
+/* lyric bbox: remember the last real one per cut so decor never jumps to the centre while the text is hidden */
+const BBC = new WeakMap();
+const getBB = (env, bb) => {
+  if (bb && isFinite(bb.x0 + bb.x1 + bb.y0 + bb.y1) && bb.x1 > bb.x0 && bb.y1 > bb.y0) {
+    const b = { x0: Math.max(bb.x0, -env.W * 0.1), x1: Math.min(bb.x1, env.W * 1.1), y0: Math.max(bb.y0, -env.H * 0.1), y1: Math.min(bb.y1, env.H * 1.1), boxes: bb.boxes || [], cx: bb.cx, cy: bb.cy };
+    if (b.x1 <= b.x0) { b.x0 = bb.x0; b.x1 = bb.x1; }
+    if (b.y1 <= b.y0) { b.y0 = bb.y0; b.y1 = bb.y1; }
+    if (env.cut) BBC.set(env.cut, b);
+    return b;
+  }
+  const c = env.cut && BBC.get(env.cut);
+  return c || Object.assign({ boxes: [] }, J.centerBB(env, null));
+};
+const bw = bb => bb.x1 - bb.x0, bh = bb => bb.y1 - bb.y0;
+const hitBB = (x0, y0, x1, y1, bb, pad = 0) => !(x1 < bb.x0 - pad || x0 > bb.x1 + pad || y1 < bb.y0 - pad || y0 > bb.y1 + pad);
+
+/* place a w×h box next to the lyric (outside it, inside the safe margin). returns {x, y, cx, cy, ok, sx, sy} (top-left + centre) */
+function nearBB(env, bb, w, h, P, gap) {
+  const { W, H } = env, m = MG(env) * 0.8;
+  const sx0 = P.right ? 1 : -1, sy0 = P.low ? 1 : -1;
+  const order = P.corner ? [[sx0, sy0], [-sx0, sy0], [sx0, -sy0], [-sx0, -sy0]] : [[sx0, sy0], [sx0, -sy0], [-sx0, sy0], [-sx0, -sy0]];
+  const tries = [];
+  for (const [sx, sy] of order) {
+    const ax = sx > 0 ? bb.x1 - w : bb.x0, ox = sx > 0 ? bb.x1 + gap : bb.x0 - gap - w;
+    const ay = sy > 0 ? bb.y1 + gap : bb.y0 - gap - h, iy = sy > 0 ? bb.y1 - h : bb.y0;
+    if ((P.v | 0) % 2) tries.push([ox, iy, sx, sy], [ax, ay, sx, sy], [ox, ay, sx, sy]);
+    else tries.push([ax, ay, sx, sy], [ox, iy, sx, sy], [ox, ay, sx, sy]);
+  }
+  for (const [x, y, sx, sy] of tries) {
+    const X = J.clamp(x, m, Math.max(m, W - m - w)), Y = J.clamp(y, m, Math.max(m, H - m - h));
+    if (!hitBB(X, Y, X + w, Y + h, bb, gap * 0.4)) return { x: X, y: Y, cx: X + w / 2, cy: Y + h / 2, ok: true, sx, sy };
+  }
+  return cornerSpot(env, bb, w, h, P);
+}
+/* a screen corner (inside the margin) that keeps clear of the lyric */
+function cornerSpot(env, bb, w, h, P, mk = 1) {
+  const { W, H } = env, m = MG(env) * mk;
+  const sx0 = P.right ? 1 : -1, sy0 = P.low ? 1 : -1;
+  const order = [[sx0, sy0], [-sx0, sy0], [sx0, -sy0], [-sx0, -sy0]];
+  let best = null, bestA = 1e18;
+  for (const [sx, sy] of order) {
+    const X = sx > 0 ? W - m - w : m, Y = sy > 0 ? H - m - h : m;
+    if (!hitBB(X, Y, X + w, Y + h, bb, 8)) return { x: X, y: Y, cx: X + w / 2, cy: Y + h / 2, ok: true, sx, sy };
+    const ov = Math.max(0, Math.min(X + w, bb.x1) - Math.max(X, bb.x0)) * Math.max(0, Math.min(Y + h, bb.y1) - Math.max(Y, bb.y0));
+    if (ov < bestA) { bestA = ov; best = { x: X, y: Y, cx: X + w / 2, cy: Y + h / 2, ok: false, sx, sy }; }
+  }
+  return best;
+}
+
+/* stroke a polyline (round caps optional); ghost=false → main pass only */
+function stroke(env, pts, c, lw, a = 1, g = false, o) {
+  const k = colOf(env, c, g); if (!k || a <= 0.003 || !pts || pts.length < 2) return;
+  const ctx = env.ctx;
+  ctx.globalAlpha = Math.min(1, a); ctx.strokeStyle = k; ctx.lineWidth = lw;
+  ctx.lineCap = (o && o.cap) || 'butt'; ctx.lineJoin = (o && o.join) || 'miter';
+  ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]);
+  for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+  if (o && o.close) ctx.closePath();
+  ctx.stroke(); ctx.globalAlpha = 1; ctx.lineCap = 'butt'; ctx.lineJoin = 'miter';
+}
+/* many straight segments [[x0,y0,x1,y1],…] in one path */
+function segs(env, list, c, lw, a = 1, g = false, cap) {
+  const k = colOf(env, c, g); if (!k || a <= 0.003 || !list.length) return;
+  const ctx = env.ctx;
+  ctx.globalAlpha = Math.min(1, a); ctx.strokeStyle = k; ctx.lineWidth = lw; ctx.lineCap = cap || 'butt';
+  ctx.beginPath();
+  for (const s of list) { ctx.moveTo(s[0], s[1]); ctx.lineTo(s[2], s[3]); }
+  ctx.stroke(); ctx.globalAlpha = 1; ctx.lineCap = 'butt';
+}
+/* many filled circles [[x,y,r],…] in one path */
+function dots(env, list, c, a = 1, g = false) {
+  const k = colOf(env, c, g); if (!k || a <= 0.003 || !list.length) return;
+  const ctx = env.ctx;
+  ctx.globalAlpha = Math.min(1, a); ctx.fillStyle = k; ctx.beginPath();
+  for (const d of list) { if (d[2] <= 0.05) continue; ctx.moveTo(d[0] + d[2], d[1]); ctx.arc(d[0], d[1], d[2], 0, TAU); }
+  ctx.fill(); ctx.globalAlpha = 1;
+}
+/* many filled rects [[x,y,w,h],…] */
+function rects(env, list, c, a = 1, g = false) {
+  const k = colOf(env, c, g); if (!k || a <= 0.003 || !list.length) return;
+  const ctx = env.ctx;
+  ctx.globalAlpha = Math.min(1, a); ctx.fillStyle = k; ctx.beginPath();
+  for (const r of list) if (r[2] > 0 && r[3] > 0) ctx.rect(r[0], r[1], r[2], r[3]);
+  ctx.fill(); ctx.globalAlpha = 1;
+}
+/* filled polygons [[pts],…] in one path */
+function polys(env, list, c, a = 1, g = false) {
+  const k = colOf(env, c, g); if (!k || a <= 0.003 || !list.length) return;
+  const ctx = env.ctx;
+  ctx.globalAlpha = Math.min(1, a); ctx.fillStyle = k; ctx.beginPath();
+  for (const pts of list) { if (pts.length < 3) continue; ctx.moveTo(pts[0][0], pts[0][1]); for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]); ctx.closePath(); }
+  ctx.fill(); ctx.globalAlpha = 1;
+}
+/* dashed straight line (main pass only) */
+function dash(env, x0, y0, x1, y1, on, off, c, lw, a = 1, phase = 0) {
+  if (env.pass !== 'main' || a <= 0.003) return;
+  const L = Math.hypot(x1 - x0, y1 - y0); if (L < 1) return;
+  const dx = (x1 - x0) / L, dy = (y1 - y0) / L, per = on + off, list = [];
+  let s = -(((phase % per) + per) % per);
+  for (let i = 0; i < 600 && s < L; i++, s += per) {
+    const a0 = Math.max(0, s), a1 = Math.min(L, s + on);
+    if (a1 > a0) list.push([x0 + dx * a0, y0 + dy * a0, x0 + dx * a1, y0 + dy * a1]);
+  }
+  segs(env, list, c, lw, a, false);
+}
+/* sub-polyline between length fractions e0..e1 */
+function part(pts, e0, e1) {
+  e0 = J.clamp(e0); e1 = J.clamp(e1);
+  if (e1 <= e0 || pts.length < 2) return [];
+  const d = [0];
+  for (let i = 1; i < pts.length; i++) d.push(d[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+  const L = d[d.length - 1]; if (L <= 0) return [];
+  const A = e0 * L, B = e1 * L;
+  const at = s => { let i = 1; while (i < d.length - 1 && d[i] < s) i++; const k = (s - d[i - 1]) / Math.max(1e-6, d[i] - d[i - 1]); return L2(pts[i - 1], pts[i], J.clamp(k)); };
+  const out = [at(A)];
+  for (let i = 1; i < pts.length - 1; i++) if (d[i] > A && d[i] < B) out.push(pts[i]);
+  out.push(at(B));
+  return out;
+}
+/* small secondary text (never ghosted) */
+const label = (env, text, x, y, o) => env.draw(Object.assign({ text: String(text), font: monoF(env), size: FS(env), x, y, color: env.sc.sub, align: 'left', track: 0.08, ghost: false }, o || {}));
+const textW = (text, font, size, track = 0.08) => J.measure({ text: String(text), font, size, track }).w;
+const pad2 = (n, k = 2) => String(Math.max(0, Math.floor(n))).padStart(k, '0');
+/* a character from the lyric: prefer kanji, then kana */
+function lyricChar(env, salt) {
+  const arr = [...String(env.cut.text || env.cut.lineText || '')].filter(c => c.trim() && !J.isPunct(c));
+  if (!arr.length) return '';
+  const kan = arr.filter(c => J.isKanji(c));
+  const pool = kan.length ? kan : arr.filter(c => J.isKata(c) || J.isHira(c) || J.isLatin(c));
+  const p = pool.length ? pool : arr;
+  return p[J.h(env.cut.seed, salt | 0, 5) % p.length];
+}
+const star5 = (cx, cy, R, r, rot = -90) => { const o = []; for (let i = 0; i < 10; i++) { const a = (rot + i * 36) * DEG, q = i % 2 ? r : R; o.push([cx + Math.cos(a) * q, cy + Math.sin(a) * q]); } return o; };
+const glint = (cx, cy, R, w, rot = 0) => {        // 4-point concave star
+  const o = []; const n = 4;
+  for (let i = 0; i < n * 2; i++) { const a = rot * DEG + i * Math.PI / n, q = i % 2 ? w : R; o.push([cx + Math.cos(a) * q, cy + Math.sin(a) * q]); }
+  // add concave in-between control points
+  const out = [];                                   // pull each edge midpoint inward → concave sides
+  for (let i = 0; i < o.length; i++) { out.push(o[i]); out.push(L2(L2(o[i], o[(i + 1) % o.length], 0.5), [cx, cy], 0.35)); }
+  return out;
+};
+const heart = (cx, cy, s) => {
+  const o = [];
+  for (let i = 0; i < 28; i++) { const t = i / 28 * TAU; const x = 16 * Math.pow(Math.sin(t), 3), y = 13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t); o.push([cx + x * s / 17, cy - y * s / 17]); }
+  return o;
+};
+
+const DEF = {};
+
+/* ============================================================
+   HUD / technical
+   ============================================================ */
+
+/* 照準線 — hairlines through the lyric centre, broken around it, graduated near the gap */
+DEF.crosshair = {
+  name: '照準線', tags: ['graphic', 'editorial', 'glitch'], w: 1, layer: 'front',
+  draw(env, bb0, P) {
+    if (env.pass !== 'main') return;
+    const bb = getBB(env, bb0), { W, H, sc } = env, u = U(env), m = MG(env);
+    const o = outE(env); if (o <= 0.003 || env.lt < 0) return;
+    const cx = (bb.x0 + bb.x1) / 2, cy = (bb.y0 + bb.y1) / 2;
+    const gx = 26 * u + bw(bb) * 0.02, gy = 22 * u + bh(bb) * 0.1;
+    const v = (P.v | 0) % 3, lw = Math.max(1, 1.3 * u);
+    // vertical arms always; horizontal arms only where there is room beside the lyric
+    const arms = [[[cx, bb.y0 - gy], [cx, m * 0.5]], [[cx, bb.y1 + gy], [cx, H - m * 0.5]], [[bb.x0 - gx, cy], [m * 0.5, cy]], [[bb.x1 + gx, cy], [W - m * 0.5, cy]]];
+    const pOut = E.inCubic(env.pOut);
+    arms.forEach(([a, b], i) => {
+      const len = Math.hypot(b[0] - a[0], b[1] - a[1]); if (len < 40 * u) return;
+      const ee = E.outExpo(J.clamp((env.lt - i * 0.06) / 0.6));
+      if (ee <= pOut) return;
+      stroke(env, [L2(a, b, pOut), L2(a, b, ee)], sc.sub, lw, 0.75);
+      const dx = (b[0] - a[0]) / len, dy = (b[1] - a[1]) / len, nx = -dy, ny = dx;
+      if (v !== 2 || i < 2) {        // graduation near the gap
+        const st = 10 * u, nt = Math.min(20, Math.floor(len * 0.5 / st)), list = [];
+        for (let t = 1; t <= nt; t++) {
+          const d = t * st; if (d > len * ee || d < len * pOut) continue;
+          const tl = (t % 5 === 0 ? 8 : 3.5) * u * J.clamp((ee * len - d) / (40 * u));
+          list.push([a[0] + dx * d - nx * tl, a[1] + dy * d - ny * tl, a[0] + dx * d + nx * tl, a[1] + dy * d + ny * tl]);
+        }
+        segs(env, list, sc.fg, lw, 0.8 * o);
+      }
+      const cap = 9 * u * ee;          // accent cap at the inner end
+      if (pOut < 0.02) stroke(env, [[a[0] - nx * cap, a[1] - ny * cap], [a[0] + nx * cap, a[1] + ny * cap]], i < 2 || P.accent ? sc.accent : sc.fg, 2.4 * u, ee * o);
+      if (v === 1) env.circle(b[0], b[1], 3 * u * ee, null, sc.fg, lw, o * ee, false);
+    });
+    if (v !== 2) {
+      const e = inE(env, 0.3, 0.35) * o, fs = FS(env) * 0.85;
+      label(env, `Y ${pad2(bb.y0, 4)}`, cx + 12 * u, bb.y0 - gy - fs * 0.9, { size: fs, alpha: e });
+      label(env, `Y ${pad2(bb.y1, 4)}`, cx + 12 * u, bb.y1 + gy + fs * 0.9, { size: fs, alpha: e });
+      label(env, `X ${pad2(cx, 4)}`, cx - 12 * u, H - m * 0.5 - fs * 0.6, { size: fs, align: 'right', alpha: e, color: sc.fg });
+    }
+  },
+};
+
+/* トンボ — printer's crop / registration marks around the lyric */
+DEF.cropMarks = {
+  name: 'トンボ', tags: ['editorial', 'graphic', 'calm'], w: 1.1, layer: 'front',
+  draw(env, bb0, P) {
+    if (env.pass !== 'main') return;
+    const bb = getBB(env, bb0), { sc } = env, u = U(env);
+    const o = outE(env); if (o <= 0.003) return;
+    const pad = 14 * u + Math.min(bw(bb), bh(bb)) * 0.08 + P.r * 10 * u;
+    const cm = 12 * u;
+    const X0 = Math.max(cm, bb.x0 - pad), X1 = Math.min(env.W - cm, bb.x1 + pad), Y0 = Math.max(cm, bb.y0 - pad), Y1 = Math.min(env.H - cm, bb.y1 + pad);
+    const g = 8 * u, Lm = 26 * u + Math.min(bw(bb), bh(bb)) * 0.05, b = 9 * u, lw = Math.max(1, 1 * u);
+    const col = sc.fg;
+    [[-1, -1], [1, -1], [1, 1], [-1, 1]].forEach(([sx, sy], k) => {
+      const e = E.outExpo(J.clamp((env.lt - k * 0.05) / 0.45)); if (e <= 0) return;
+      const X = sx < 0 ? X0 : X1, Y = sy < 0 ? Y0 : Y1;
+      const hl = (y) => [[X + sx * g, y], [X + sx * (g + Lm * e), y]];
+      const vl = (x) => [[x, Y + sy * g], [x, Y + sy * (g + Lm * e)]];
+      segs(env, [[...hl(Y)[0], ...hl(Y)[1]], [...vl(X)[0], ...vl(X)[1]]], col, lw, 0.9 * o);
+      segs(env, [[...hl(Y + sy * b)[0], ...hl(Y + sy * b)[1]], [...vl(X + sx * b)[0], ...vl(X + sx * b)[1]]], col, lw, 0.55 * o);
+    });
+    // centre marks (十) + register circles
+    const e2 = inE(env, 0.45, 0.15); if (e2 <= 0) return;
+    const cx = (X0 + X1) / 2, cy = (Y0 + Y1) / 2, cl = 20 * u * e2, rr = 6 * u;
+    const rc = P.accent ? sc.accent : sc.fg;
+    const marks = [[cx, Y0 - g, 0, -1], [cx, Y1 + g, 0, 1]];
+    if (P.big || bh(bb) > bw(bb)) marks.push([X0 - g, cy, -1, 0], [X1 + g, cy, 1, 0]);
+    for (const [x, y, dx, dy] of marks) {
+      const ex = x + dx * cl, ey = y + dy * cl, mx = x + dx * cl * 0.55, my = y + dy * cl * 0.55;
+      segs(env, [[x, y, ex, ey], [mx - dy * cl * 0.45, my - dx * cl * 0.45, mx + dy * cl * 0.45, my + dx * cl * 0.45]], rc, lw, 0.85 * o);
+      if (P.big) env.circle(mx, my, rr * e2, null, rc, lw, 0.85 * o, false);
+    }
+  },
+};
+
+/* ロックオン — a targeting reticle that shrinks, spins and locks beside the lyric */
+DEF.reticle = {
+  name: 'ロックオン', tags: ['glitch', 'graphic'], w: 0.9, layer: 'front',
+  draw(env, bb0, P) {
+    if (env.pass !== 'main') return;
+    const bb = getBB(env, bb0), { sc } = env, u = U(env);
+    const o = outE(env); if (o <= 0.003 || env.lt < 0) return;
+    const R = J.clamp(Math.min(bw(bb), bh(bb)) * 0.3, 40 * u, 72 * u), LW = FS(env) * 3.6;
+    const sp = nearBB(env, bb, R * 2.8 + LW, R * 2.6, P, 18 * u);
+    const lLeft = sp.cx > env.W / 2, cx = lLeft ? sp.x + LW + R * 1.4 : sp.x + R * 1.4, cy = sp.cy;
+    const lock = E.outExpo(J.clamp(env.lt / 0.6)), r = R * (2.1 - 1.1 * lock) * (1 + 0.25 * E.inCubic(env.pOut));
+    const rot = (1 - lock) * 140 + env.ltb * 16 + P.r * 90, lw = Math.max(1.2, 1.6 * u), a = Math.min(1, env.lt / 0.12) * o;
+    const on = lock > 0.97 || env.step % 2 === 0;
+    for (let k = 0; k < 4; k++) env.arc(cx, cy, r, rot + k * 90 - 28, rot + k * 90 + 28, sc.fg, lw, a * (on ? 1 : 0.5), false);
+    env.arc(cx, cy, r * 0.62, -90, -90 + 360 * lock, sc.sub, Math.max(1, u), a * 0.6, false);
+    const tk = [];
+    for (let k = 0; k < 4; k++) { const an = k * 90 * DEG; tk.push([cx + Math.cos(an) * r * 0.74, cy + Math.sin(an) * r * 0.74, cx + Math.cos(an) * r * 1.16, cy + Math.sin(an) * r * 1.16]); }
+    segs(env, tk, sc.fg, Math.max(1, u), a * 0.9);
+    const tri = [], r2 = r * 1.32;
+    for (let k = 0; k < 3; k++) {
+      const an = (-env.ltb * 30 + k * 120 + P.r * 60) * DEG, px = cx + Math.cos(an) * r2, py = cy + Math.sin(an) * r2, s = 5 * u;
+      const ix = -Math.cos(an), iy = -Math.sin(an), nx = -iy, ny = ix;
+      tri.push([[px + ix * s, py + iy * s], [px - ix * s * 0.6 + nx * s * 0.8, py - iy * s * 0.6 + ny * s * 0.8], [px - ix * s * 0.6 - nx * s * 0.8, py - iy * s * 0.6 - ny * s * 0.8]]);
+    }
+    polys(env, tri, sc.accent, a);
+    env.circle(cx, cy, 2.6 * u, sc.accent, null, 0, a * (lock > 0.97 ? 1 : (env.step % 2 ? 1 : 0.2)), false);
+    const fs = FS(env) * 0.9, lx = lLeft ? cx - R * 1.5 : cx + R * 1.5, al = lLeft ? 'right' : 'left';
+    label(env, lock > 0.97 ? 'LOCK' : 'SCAN', lx, cy - R * 0.9, { size: fs, align: al, color: lock > 0.97 ? sc.accent : sc.sub, alpha: a });
+    label(env, (lock * 100).toFixed(1).padStart(5, '0'), lx, cy - R * 0.9 + fs * 1.3, { size: fs, align: al, alpha: a * 0.8 });
+  },
+};
+
+/* レーダー — a small scope with a sweeping beam and blips in a free corner */
+DEF.radar = {
+  name: 'レーダー', tags: ['glitch', 'graphic'], w: 0.7, layer: 'front',
+  draw(env, bb0, P) {
+    if (env.pass !== 'main') return;
+    const bb = getBB(env, bb0), { sc } = env, u = U(env);
+    const o = outE(env); if (o <= 0.003 || env.lt < 0) return;
+    const R = J.clamp(Math.min(env.W, env.H) * 0.07, 40 * u, 96 * u), fs = FS(env) * 0.85;
+    const sp = cornerSpot(env, bb, R * 2 + 8 * u, R * 2 + fs * 2.2, P);
+    const cx = sp.cx, cy = sp.y + R + 4 * u;
+    const e = E.outExpo(J.clamp(env.lt / 0.5)), s = e * (1 - 0.15 * E.inCubic(env.pOut)), rr = R * s, lw = Math.max(1, u);
+    const a = o * (sp.ok ? 1 : 0.35);
+    [1, 0.66, 0.33].forEach((k, i) => env.arc(cx, cy, rr * k, -90, -90 + 360 * J.clamp(e * 1.4 - i * 0.15), sc.sub, lw, 0.55 * a, false));
+    segs(env, [[cx - rr, cy, cx + rr, cy], [cx, cy - rr, cx, cy + rr]], sc.sub, lw, 0.3 * a);
+    const tk = [];
+    for (let i = 0; i < 36; i++) { const an = i * 10 * DEG, l = i % 3 === 0 ? 5 * u : 2.5 * u; tk.push([cx + Math.cos(an) * rr, cy + Math.sin(an) * rr, cx + Math.cos(an) * (rr + l), cy + Math.sin(an) * (rr + l)]); }
+    segs(env, tk, sc.fg, lw, 0.6 * a);
+    const sw = (env.ltb * 150 + P.r * 360) % 360;
+    for (let k = 14; k >= 0; k--) {
+      const an = (sw - k * 3.2) * DEG;
+      stroke(env, [[cx, cy], [cx + Math.cos(an) * rr, cy + Math.sin(an) * rr]], sc.accent, k ? lw : 1.6 * lw, a * (k ? 0.3 * (1 - k / 15) : 0.95));
+    }
+    const bl = [];
+    for (let i = 0; i < 3 + (P.n | 0); i++) {
+      const ang = J.r(P.seed, i, 1) * 360, rad = J.rr(0.2, 0.9, P.seed, i, 2);
+      const since = (((sw - ang) % 360) + 360) % 360, glow = Math.exp(-since / 70);
+      if (glow > 0.03) bl.push([cx + Math.cos(ang * DEG) * rr * rad, cy + Math.sin(ang * DEG) * rr * rad, (2 + 2.2 * glow) * u, glow]);
+    }
+    for (const b of bl) env.circle(b[0], b[1], b[2], sc.fg, null, 0, a * b[3], false);
+    const ea = inE(env, 0.3, 0.3) * a;
+    label(env, `RDR-${pad2((env.cut.line | 0) + 1)}`, cx - R, sp.y + R * 2 + fs * 1.4, { size: fs, alpha: ea });
+    label(env, `${pad2(sw, 3)}°`, cx + R, sp.y + R * 2 + fs * 1.4, { size: fs, align: 'right', alpha: ea, color: sc.fg });
+  },
+};
+
+/* 進行リング — a thin gauge that fills with the cut's progress */
+DEF.progressRing = {
+  name: '進行リング', tags: ['graphic', 'editorial', 'calm'], w: 0.9, layer: 'front',
+  draw(env, bb0, P) {
+    if (env.pass !== 'main') return;
+    const bb = getBB(env, bb0), { sc } = env, u = U(env);
+    const o = outE(env); if (o <= 0.003 || env.lt < 0) return;
+    const R = J.clamp(Math.min(env.W, env.H) * 0.05, 34 * u, 64 * u);
+    const sp = nearBB(env, bb, R * 2 + 24 * u, R * 2 + 24 * u, P, 22 * u);
+    const cx = sp.cx, cy = sp.cy, lw = Math.max(1, u);
+    const e = E.outExpo(J.clamp(env.lt / 0.5)), a = o * (sp.ok ? 1 : 0.4);
+    const prog = J.clamp(env.lt / Math.max(0.1, env.cut.dur));
+    const tk = [], nT = 60;
+    for (let i = 0; i < nT * e; i++) { const an = (-90 + i * 6) * DEG, l = i % 5 === 0 ? 6 * u : 3 * u, r0 = R + 6 * u; tk.push([cx + Math.cos(an) * r0, cy + Math.sin(an) * r0, cx + Math.cos(an) * (r0 + l), cy + Math.sin(an) * (r0 + l)]); }
+    segs(env, tk, sc.sub, lw, 0.55 * a);
+    if ((P.v | 0) % 2) {
+      const nS = 24;
+      for (let i = 0; i < nS; i++) {
+        const a0 = -90 + i * 360 / nS + 2, a1 = a0 + 360 / nS - 4, lit = (i + 1) / nS <= prog + 1e-3;
+        if (i / nS > e) break;
+        env.arc(cx, cy, R, a0, a1, lit ? sc.accent : sc.sub, lit ? 3 * u : lw, a * (lit ? 1 : 0.35), false);
+      }
+    } else {
+      env.arc(cx, cy, R, -90, -90 + 360 * e, sc.sub, lw, 0.35 * a, false);
+      env.arc(cx, cy, R, -90, -90 + 360 * prog * e, sc.accent, 2.6 * u, a, false);
+      const ha = (-90 + 360 * prog * e) * DEG;
+      env.circle(cx + Math.cos(ha) * R, cy + Math.sin(ha) * R, 3.2 * u, sc.accent, null, 0, a, false);
+    }
+    const fs = R * 0.52;
+    label(env, pad2(prog * 100), cx - fs * 0.12, cy, { size: fs, align: 'center', color: sc.fg, alpha: a * e, track: 0.02 });
+    label(env, '%', cx + fs * 0.72, cy + fs * 0.12, { size: fs * 0.42, align: 'left', alpha: a * e });
+  },
+};
+
+/* タイムコード — rolling SMPTE readout + a mini scrub bar with in/out points */
+DEF.timecodeBar = {
+  name: 'タイムコード', tags: ['editorial', 'glitch', 'graphic'], w: 0.9, layer: 'front',
+  draw(env, bb0, P) {
+    if (env.pass !== 'main') return;
+    const bb = getBB(env, bb0), { W, H, sc } = env, u = U(env), m = MG(env);
+    const o = outE(env); if (o <= 0.003 || env.lt < 0) return;
+    const fs = FS(env), w = Math.min(W * 0.38, 460 * u), h = fs * 3.4;
+    let low = !!P.low, x0 = P.right ? W - m - w : m;
+    let y0 = low ? H - m - h : m;
+    if (hitBB(x0, y0, x0 + w, y0 + h, bb, 10 * u)) { low = !low; y0 = low ? H - m - h : m; }
+    const a = o * (hitBB(x0, y0, x0 + w, y0 + h, bb, 0) ? 0.3 : 1);
+    const e = E.outExpo(J.clamp(env.lt / 0.5));
+    const t = Math.max(0, env.t || 0), fr = Math.floor(t * 24);
+    const tc = `${pad2(t / 3600)}:${pad2((t / 60) % 60)}:${pad2(t % 60)}:${pad2(fr % 24)}`;
+    const n = Math.ceil(tc.length * J.clamp(env.lt / 0.35));
+    const ty = y0 + fs * 0.8;
+    const tcW = textW('TC ', monoF(env), fs * 0.8, 0.1);
+    label(env, 'TC', x0, ty + fs * 0.12, { size: fs * 0.8, color: sc.accent, alpha: a });
+    label(env, tc.slice(0, n), x0 + tcW, ty, { size: fs * 1.25, color: sc.fg, alpha: a, track: 0.06 });
+    label(env, `F ${pad2(Math.floor(env.lt * 24), 4)}`, x0 + w, ty + fs * 0.12, { size: fs * 0.8, align: 'right', alpha: a * e });
+    // scrub bar
+    const by = y0 + h - fs * 0.6, lw = Math.max(1, u), prog = J.clamp(env.lt / Math.max(0.1, env.cut.dur));
+    stroke(env, [[x0, by], [x0 + w * e, by]], sc.sub, lw, 0.6 * a);
+    const tk = [];
+    for (let i = 0; i <= 48; i++) { const x = x0 + w * i / 48; if (x > x0 + w * e) break; const l = i % 12 === 0 ? 7 * u : i % 4 === 0 ? 4 * u : 2 * u; tk.push([x, by, x, by - l]); }
+    segs(env, tk, sc.sub, lw, 0.6 * a);
+    const px = x0 + w * prog * e;
+    stroke(env, [[x0, by], [px, by]], sc.fg, 2.2 * u, a);
+    polys(env, [[[px - 5 * u, by - 12 * u], [px + 5 * u, by - 12 * u], [px, by - 4 * u]]], sc.accent, a);
+    const ib = [[x0, by + 4 * u, x0, by + 10 * u], [x0 + w * e, by + 4 * u, x0 + w * e, by + 10 * u]];
+    segs(env, ib, sc.fg, lw, a * e);
+    label(env, 'IN', x0 + 4 * u, by + 9 * u + fs * 0.35, { size: fs * 0.6, alpha: a * e * 0.8 });
+    label(env, 'OUT', x0 + w * e - 4 * u, by + 9 * u + fs * 0.35, { size: fs * 0.6, align: 'right', alpha: a * e * 0.8 });
+  },
+};
+
+/* 端の定規 — a graduated ruler on one screen edge whose markers track the lyric */
+DEF.rulerEdge = {
+  name: '端の定規', tags: ['editorial', 'graphic', 'calm'], w: 1, layer: 'front',
+  draw(env, bb0, P) {
+    if (env.pass !== 'main') return;
+    const bb = getBB(env, bb0), { W, H, sc } = env, u = U(env), m = MG(env);
+    const o = outE(env); if (o <= 0.003 || env.lt < 0) return;
+    const vert = P.corner ? true : false, fs = FS(env) * 0.72, lw = Math.max(1, u);
+    const st = 10 * u, e = E.outCubic(J.clamp(env.lt / 0.55));
+    const len = vert ? H : W, a0 = m, a1 = len - m;
+    const side = vert ? (P.right ? 1 : -1) : (P.low ? 1 : -1);
+    const base = vert ? (side > 0 ? W - m * 0.55 : m * 0.55) : (side > 0 ? H - m * 0.55 : m * 0.55);
+    const inward = -side;
+    const P2 = (along, off) => (vert ? [base + inward * off, along] : [along, base + inward * off]);
+    const n = Math.floor((a1 - a0) / st), list = [];
+    const head = a0 + (a1 - a0) * e;
+    for (let i = 0; i <= n; i++) {
+      const s = a0 + i * st; if (s > head) break;
+      const l = (i % 10 === 0 ? 14 : i % 5 === 0 ? 9 : 4.5) * u * J.clamp((head - s) / (60 * u));
+      const p = P2(s, 0), q = P2(s, l);
+      list.push([p[0], p[1], q[0], q[1]]);
+    }
+    const a = o;
+    segs(env, list, sc.sub, lw, 0.7 * a);
+    const bl0 = P2(a0, 0), bl1 = P2(head, 0);
+    stroke(env, [bl0, bl1], sc.sub, lw, 0.5 * a);
+    for (let i = 0; i <= n; i += 10) {
+      const s = a0 + i * st; if (s > head - 20 * u) break;
+      const q = P2(s + (vert ? 0 : 3 * u), 20 * u + fs * 0.4);
+      label(env, pad2(i, 3), vert ? q[0] : q[0], vert ? q[1] + 0 : q[1], { size: fs, align: vert ? (inward > 0 ? 'left' : 'right') : 'left', alpha: 0.7 * a });
+    }
+    // lyric markers
+    const em = inE(env, 0.5, 0.2, E.outCubic) * o;
+    if (em <= 0) return;
+    const lo = vert ? bb.y0 : bb.x0, hi = vert ? bb.y1 : bb.x1, mid = (lo + hi) / 2;
+    const from = vert ? H / 2 : W / 2;
+    const Lo = J.lerp(from, J.clamp(lo, a0, a1), em), Hi = J.lerp(from, J.clamp(hi, a0, a1), em), Mid = J.lerp(from, J.clamp(mid, a0, a1), em);
+    const off = 26 * u;
+    stroke(env, [P2(Lo, off), P2(Hi, off)], sc.accent, 2 * u, 0.9 * em);
+    segs(env, [[...P2(Lo, off - 5 * u), ...P2(Lo, off + 5 * u)], [...P2(Hi, off - 5 * u), ...P2(Hi, off + 5 * u)]], sc.accent, 2 * u, 0.9 * em);
+    const tp = P2(Mid, 3 * u), s5 = 5 * u;
+    const tri = vert ? [[tp[0], tp[1]], [tp[0] + inward * s5 * 1.6, tp[1] - s5], [tp[0] + inward * s5 * 1.6, tp[1] + s5]] : [[tp[0], tp[1]], [tp[0] - s5, tp[1] + inward * s5 * 1.6], [tp[0] + s5, tp[1] + inward * s5 * 1.6]];
+    polys(env, [tri], sc.fg, em);
+    const lp = P2(Mid, off + 8 * u + fs);
+    label(env, `${pad2(hi - lo, 4)}`, lp[0] + (vert ? 0 : 6 * u), lp[1], { size: fs, color: sc.fg, align: vert ? (inward > 0 ? 'left' : 'right') : 'left', alpha: em });
+  },
+};
+
+/* 寸法線 — drafting dimension lines measuring the lyric (width / height) */
+DEF.dimension = {
+  name: '寸法線', tags: ['editorial', 'graphic'], w: 1, layer: 'front',
+  draw(env, bb0, P) {
+    if (env.pass !== 'main') return;
+    const bb = getBB(env, bb0), { W, H, sc } = env, u = U(env), m = MG(env);
+    const o = outE(env); if (o <= 0.003 || env.lt < 0) return;
+    const lw = Math.max(1, u), fs = FS(env) * 0.85, arch = (P.v | 0) % 2 === 1;
+    const gap = 20 * u + bh(bb) * 0.1;
+    let below = !!P.low;
+    let y = below ? bb.y1 + gap : bb.y0 - gap;
+    if (y < m * 0.6 || y > H - m * 0.6) { below = !below; y = below ? bb.y1 + gap : bb.y0 - gap; }
+    const e = E.outExpo(J.clamp(env.lt / 0.55)), e2 = inE(env, 0.35, 0.05);
+    const x0 = bb.x0, x1 = bb.x1, cx = (x0 + x1) / 2, sy = below ? 1 : -1;
+    const lab = `${Math.round(x1 - x0)}`;
+    const lwid = textW(lab, monoF(env), fs, 0.08) + 14 * u;
+    const X0 = J.lerp(cx, x0, e), X1 = J.lerp(cx, x1, e);
+    // extension lines
+    const ext = [[x0, (below ? bb.y1 : bb.y0) + sy * 6 * u, x0, y + sy * 8 * u], [x1, (below ? bb.y1 : bb.y0) + sy * 6 * u, x1, y + sy * 8 * u]];
+    segs(env, ext.map(s => [s[0], s[1], s[2], J.lerp(s[1], s[3], e2)]), sc.sub, lw, 0.7 * o);
+    // dimension line with a gap for the value
+    if (X1 - X0 > lwid) {
+      segs(env, [[X0, y, cx - lwid / 2, y], [cx + lwid / 2, y, X1, y]], sc.fg, lw, 0.9 * o);
+    }
+    const ea = J.clamp((e - 0.7) / 0.3) * o;
+    if (arch) segs(env, [[x0 - 5 * u, y + 5 * u, x0 + 5 * u, y - 5 * u], [x1 - 5 * u, y + 5 * u, x1 + 5 * u, y - 5 * u]], sc.fg, 1.6 * u, ea);
+    else polys(env, [[[x0, y], [x0 + 10 * u, y - 3.5 * u], [x0 + 10 * u, y + 3.5 * u]], [[x1, y], [x1 - 10 * u, y - 3.5 * u], [x1 - 10 * u, y + 3.5 * u]]], sc.fg, ea);
+    label(env, lab, cx, y, { size: fs, align: 'center', color: P.accent ? sc.accent : sc.fg, alpha: e2 * o });
+    // height dimension on one side
+    if (P.big || (P.v | 0) % 3 === 0) {
+      const gx = 20 * u + bw(bb) * 0.02;
+      let right = !!P.right, x = right ? bb.x1 + gx : bb.x0 - gx;
+      if (x < m || x > W - m) { right = !right; x = right ? bb.x1 + gx : bb.x0 - gx; }
+      const sx = right ? 1 : -1, cy = (bb.y0 + bb.y1) / 2;
+      const Y0 = J.lerp(cy, bb.y0, e), Y1 = J.lerp(cy, bb.y1, e);
+      const labH = `${Math.round(bh(bb))}`, lh = textW(labH, monoF(env), fs, 0.08) + 14 * u;
+      const ex2 = [[(right ? bb.x1 : bb.x0) + sx * 6 * u, bb.y0, x + sx * 8 * u, bb.y0], [(right ? bb.x1 : bb.x0) + sx * 6 * u, bb.y1, x + sx * 8 * u, bb.y1]];
+      segs(env, ex2.map(s => [s[0], s[1], J.lerp(s[0], s[2], e2), s[3]]), sc.sub, lw, 0.7 * o);
+      if (Y1 - Y0 > lh) segs(env, [[x, Y0, x, cy - lh / 2], [x, cy + lh / 2, x, Y1]], sc.fg, lw, 0.9 * o);
+      if (arch) segs(env, [[x - 5 * u, bb.y0 + 5 * u, x + 5 * u, bb.y0 - 5 * u], [x - 5 * u, bb.y1 + 5 * u, x + 5 * u, bb.y1 - 5 * u]], sc.fg, 1.6 * u, ea);
+      else polys(env, [[[x, bb.y0], [x - 3.5 * u, bb.y0 + 10 * u], [x + 3.5 * u, bb.y0 + 10 * u]], [[x, bb.y1], [x - 3.5 * u, bb.y1 - 10 * u], [x + 3.5 * u, bb.y1 - 10 * u]]], sc.fg, ea);
+      label(env, labH, x, cy, { size: fs, align: 'center', rot: -90, color: sc.fg, alpha: e2 * o });
+    }
+  },
+};
+
+/* 通し番号 — a thin numeral "03 / 12" with rolling digits in a free corner */
+DEF.indexNum = {
+  name: '通し番号', tags: ['editorial', 'graphic', 'calm'], w: 1, layer: 'front',
+  draw(env, bb0, P) {
+    if (env.pass !== 'main') return;
+    const bb = getBB(env, bb0), { sc } = env, u = U(env);
+    const o = outE(env); if (o <= 0.003 || env.lt < 0) return;
+    const lines = env.plan && env.plan.lines ? env.plan.lines.length : 0;
+    const idx = env.cut.line >= 0 ? (env.cut.line | 0) + 1 : (env.cut.index | 0) + 1;
+    const num = pad2(idx), tot = '/' + pad2(Math.max(lines, idx));
+    const font = (P.v | 0) % 2 ? 'mincho_light' : 'gothic_light';
+    const S = J.clamp(Math.min(env.W, env.H) * 0.1, 64 * u, 132 * u), ts = S * 0.3;
+    const nw = textW(num, font, S, 0.02), tw = textW(tot, font, ts, 0.06);
+    const w = nw + tw + S * 0.12, h = S * 1.25;
+    const sp = cornerSpot(env, bb, w, h, P, 1.1);
+    const a = o * (sp.ok ? 1 : 0.35) * E.outCubic(J.clamp(env.lt / 0.2)), x0 = sp.x, base = sp.y + S * 0.8;
+    const ctx = env.ctx, digits = [...num];
+    let x = x0;
+    // rolling digits (clipped window, main pass only)
+    if (env.pass === 'main') {
+      digits.forEach((d, i) => {
+        const dw = textW(d, font, S, 0.02);
+        const p = E.outExpo(J.clamp((env.lt - 0.04 - i * 0.08) / 0.55));
+        const steps = P.mode === 'count' ? 6 + i * 3 : 3;
+        const off = (1 - p) * steps;                   // how many digits still to roll
+        ctx.save(); ctx.beginPath(); ctx.rect(x - 2, base - S * 0.5, dw + 4, S * 0.98); ctx.clip();
+        const fl = Math.floor(off), frac = off - fl;
+        for (let k = 0; k <= (frac > 0.001 ? 1 : 0); k++) {
+          const val = ((+d - (fl + k)) % 10 + 10) % 10, dy = (k - frac) * S * 1.25;
+          env.draw({ text: String(val), font, size: S, x: x + dw / 2, y: base + dy, color: sc.fg, align: 'center', track: 0.02, alpha: a * (1 - Math.abs(k - frac) * 0.6), ghost: false });
+        }
+        ctx.restore();
+        x += dw;
+      });
+    } else x += nw;
+    const e2 = inE(env, 0.4, 0.25);
+    label(env, tot, x + S * 0.1, base + S * 0.26, { font, size: ts, color: sc.sub, alpha: a * e2, track: 0.06 });
+    const ry = base + S * 0.52;
+    stroke(env, [[x0, ry], [x0 + w * E.outExpo(J.clamp((env.lt - 0.1) / 0.5)), ry]], sc.sub, Math.max(1, u), 0.8 * a);
+    env.rect(x0, ry - 1.5 * u, S * 0.22 * e2, 3 * u, sc.accent, a, false);
+    label(env, env.cut.line >= 0 ? 'LYRIC' : 'INTRO', x0, ry + FS(env) * 0.9, { size: FS(env) * 0.72, alpha: a * e2, track: 0.3 });
+  },
+};
+
+/* 日付写真 — orange seven-segment date imprint like an old film camera */
+const SEG = { 0: 'abcdef', 1: 'bc', 2: 'abged', 3: 'abgcd', 4: 'fgbc', 5: 'afgcd', 6: 'afgedc', 7: 'abc', 8: 'abcdefg', 9: 'abcdfg' };
+function segDigit(x, y, dw, dh, t, d, sk) {
+  const out = [], h2 = dh / 2, k = t / 2;
+  const hs = (x0, x1, yy) => [[x0 + k, yy], [x0 + 2 * k, yy - k], [x1 - 2 * k, yy - k], [x1 - k, yy], [x1 - 2 * k, yy + k], [x0 + 2 * k, yy + k]];
+  const vs = (xx, y0, y1) => [[xx, y0 + k], [xx + k, y0 + 2 * k], [xx + k, y1 - 2 * k], [xx, y1 - k], [xx - k, y1 - 2 * k], [xx - k, y0 + 2 * k]];
+  const S2 = { a: hs(x, x + dw, y), g: hs(x, x + dw, y + h2), d: hs(x, x + dw, y + dh), f: vs(x, y, y + h2), b: vs(x + dw, y, y + h2), e: vs(x, y + h2, y + dh), c: vs(x + dw, y + h2, y + dh) };
+  for (const s of SEG[d] || '') out.push([s, S2[s].map(p => [p[0] + (y + dh / 2 - p[1]) * sk, p[1]])]);
+  return out;
+}
+DEF.dateStamp = {
+  name: '日付写真', tags: ['emotional', 'pop', 'calm'], w: 0.7, layer: 'front',
+  draw(env, bb0, P) {
+    if (env.pass !== 'main') return;
+    const bb = getBB(env, bb0), { sc } = env, u = U(env);
+    const o = outE(env); if (o <= 0.003 || env.lt < 0) return;
+    const yy = J.h(P.seed, 1) % 2 ? 90 + J.h(P.seed, 2) % 10 : J.h(P.seed, 3) % 27, mm = 1 + J.h(P.seed, 4) % 12, dd = 1 + J.h(P.seed, 5) % 28;
+    const groups = [pad2(yy), String(mm), pad2(dd)];
+    const dh = J.clamp(Math.min(env.W, env.H) * 0.034, 24 * u, 46 * u), dw = dh * 0.52, t = dh * 0.12, gapD = dw * 0.42, gapG = dw * 1.35;
+    const width = groups.reduce((s, g) => s + g.length * (dw + gapD), 0) + gapG * 2 + dw * 0.5;
+    const sp = cornerSpot(env, bb, width, dh * 1.4, { right: (P.v | 0) % 3 === 2 ? !P.right : true, low: true }, 1.2);
+    let x = sp.x + dw * 0.5; const y = sp.y + dh * 0.2;
+    const pieces = [];
+    pieces.push(['q', [[x - dw * 0.1, y - t * 0.2], [x + t * 0.9, y - t * 0.2], [x + t * 0.2, y + dh * 0.32], [x - dw * 0.1 - t * 0.6, y + dh * 0.32]]]);
+    x += dw * 0.35;
+    groups.forEach(g => { for (const ch of g) { segDigit(x, y, dw, dh, t, +ch, 0.1).forEach(s => pieces.push(s)); x += dw + gapD; } x += gapG - gapD; });
+    const ctx = env.ctx, col = sc.accent;
+    if (env.pass !== 'main') return;
+    const on = [];
+    pieces.forEach((pc, i) => {
+      const t0 = 0.05 + J.r(P.seed, i, 7) * 0.35;
+      if (env.lt < t0) return;
+      const fl = env.lt - t0 < 0.12 ? (J.r(P.seed, i, env.step) < 0.5 ? 0.3 : 1) : 1;
+      on.push([pc[1], fl]);
+    });
+    ctx.save();
+    if (env.allowFilter) { ctx.shadowColor = J.rgba(col, 0.8); ctx.shadowBlur = 10 * u * (env.scale || 1); }
+    polys(env, on.filter(p => p[1] === 1).map(p => p[0]), col, 0.92 * o * (sp.ok ? 1 : 0.4));
+    polys(env, on.filter(p => p[1] !== 1).map(p => p[0]), col, 0.3 * o);
+    ctx.restore();
+  },
+};
+
+/* QR風 — a QR-like module block that scans in, with finder squares */
+DEF.qrBlock = {
+  name: 'QR風ブロック', tags: ['graphic', 'glitch', 'pop'], w: 0.7, layer: 'front',
+  draw(env, bb0, P) {
+    if (env.pass !== 'main') return;
+    const bb = getBB(env, bb0), { sc } = env, u = U(env);
+    const o = outE(env); if (o <= 0.003 || env.lt < 0) return;
+    const N = 21, S = J.clamp(Math.min(env.W, env.H) * 0.1, 76 * u, 140 * u), c = S / N, fs = FS(env) * 0.72;
+    const sp = cornerSpot(env, bb, S, S + fs * 2, P, 1.1);
+    const x0 = sp.x, y0 = sp.y, a = o * (sp.ok ? 1 : 0.35);
+    const e = J.clamp(env.lt / 0.55), pOut = env.pOut;
+    const fg = [], acc = [];
+    const finder = (i, j) => { for (const [fi, fj] of [[0, 0], [N - 7, 0], [0, N - 7]]) { const di = i - fi, dj = j - fj; if (di >= 0 && di < 7 && dj >= 0 && dj < 7) { const r = Math.max(Math.abs(di - 3), Math.abs(dj - 3)); return r === 3 || r <= 1 ? (r <= 1 ? 2 : 1) : 0; } } return -1; };
+    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+      let f = finder(i, j);
+      if (f === -1) {
+        if ((i === 7 || j === 7) && (i < 8 && j < 8 || i > N - 9 && j < 8 || i < 8 && j > N - 9)) f = 0;
+        else if (i === 6 || j === 6) f = (i + j) % 2 === 0 ? 1 : 0;
+        else f = J.r(P.seed, i, j, 3) < 0.48 ? 1 : 0;
+      }
+      if (!f) continue;
+      const d = (i + j) / (2 * N - 2);
+      if (d > e * 1.25 - 0.1 + (J.r(P.seed, i, j, 9) - 0.5) * 0.1) continue;
+      if (pOut > 0 && J.r(P.seed, i, j, 11) < pOut * 1.1) continue;
+      (f === 2 && P.accent ? acc : fg).push([x0 + i * c, y0 + j * c, c + 0.35, c + 0.35]);
+    }
+    rects(env, fg, sc.fg, a);
+    rects(env, acc, sc.accent, a);
+    // scan line during the build
+    if (e < 1) { const sy = y0 + S * e * 1.1; if (sy < y0 + S) stroke(env, [[x0 - 6 * u, sy], [x0 + S + 6 * u, sy]], sc.accent, 1.5 * u, a); }
+    label(env, `ID ${(J.h(P.seed, 12) % 0xffffff).toString(16).toUpperCase().padStart(6, '0')}`, x0, y0 + S + fs * 1.2, { size: fs, alpha: a * inE(env, 0.3, 0.4), track: 0.14 });
+  },
+};
+
+/* グリッチ片 — flickering data slivers and hollow frames hugging the lyric's sides */
+DEF.glitchRects = {
+  name: 'グリッチ片', tags: ['glitch'], w: 0.9, layer: 'front',
+  draw(env, bb0, P) {
+    const bb = getBB(env, bb0), { W, H, sc } = env, u = U(env);
+    const o = outE(env); if (o <= 0.003 || env.lt < 0) return;
+    const burst = Math.max(1 - J.clamp(env.lt / 0.45), env.pOut > 0 ? 1 - env.pOut * 0.6 : 0);
+    const st = env.step, idle = (J.h(P.seed, st, 1) % 5) === 0;
+    const n = Math.round((burst > 0 ? 7 + 6 * burst : idle ? 3 : 1) * (0.7 + 0.2 * (P.n | 0)));
+    const gap = 10 * u + bh(bb) * 0.06;
+    const cols = [sc.fg, sc.accent, sc.ghostA || sc.accent, sc.ghostB || sc.sub];
+    const solid = [[], [], [], []], hollow = [];
+    for (let i = 0; i < n; i++) {
+      const r = k => J.r(P.seed, st, i, k);
+      const right = r(1) < 0.5, h = (1.5 + r(3) * 9) * u, room = right ? W - bb.x1 - gap : bb.x0 - gap;
+      let w = (18 + r(4) * r(4) * 220) * u, x, y;
+      if (room > 60 * u && r(8) < 0.75) {
+        y = J.lerp(bb.y0, bb.y1, r(2)); w = Math.min(w, room - 8 * u);
+        x = right ? bb.x1 + gap + r(5) * Math.max(0, room - w - 8 * u) * 0.5 : bb.x0 - gap - w - r(5) * Math.max(0, room - w - 8 * u) * 0.5;
+      } else {                                   // cramped sides: hug the top / bottom edge instead
+        const top = r(9) < 0.5; y = top ? bb.y0 - gap - r(2) * 40 * u : bb.y1 + gap + r(2) * 40 * u;
+        x = J.lerp(bb.x0, bb.x1 - w, r(5));
+      }
+      x = J.clamp(x, 4 * u, W - w - 4 * u);
+      if (hitBB(x, y, x + w, y + h, bb, 2)) continue;
+      if (r(6) < 0.25) hollow.push([x, y - h * 1.5, w * 0.7, h * 3.5]);
+      else solid[Math.floor(r(7) * 4)].push([x, y, w, h]);
+    }
+    solid.forEach((l, k) => rects(env, l, cols[k], 0.9 * o, k < 2));
+    for (const hr of hollow) stroke(env, [[hr[0], hr[1]], [hr[0] + hr[2], hr[1]], [hr[0] + hr[2], hr[1] + hr[3]], [hr[0], hr[1] + hr[3]]], sc.fg, Math.max(1, u), 0.8 * o, false, { close: true });
+    if (burst > 0.2 || idle) {
+      const r = k => J.r(P.seed, st, 99, k), right = r(1) < 0.5;
+      const x = right ? bb.x1 + gap : bb.x0 - gap, y = J.lerp(bb.y0, bb.y1, r(2));
+      label(env, `0x${(J.h(P.seed, st, 5) % 0xffff).toString(16).toUpperCase().padStart(4, '0')}`, x, y - 10 * u, { size: FS(env) * 0.75, align: right ? 'left' : 'right', color: sc.accent, alpha: o });
+    }
+  },
+};
+
+/* ============================================================
+   geometry
+   ============================================================ */
+
+/* 同心四角 — nested hairline squares: a slow twist or an endless tunnel */
+DEF.concentricSquares = {
+  name: '同心四角', tags: ['graphic', 'calm', 'editorial'], w: 1, layer: 'front',
+  draw(env, bb0, P) {
+    if (env.pass !== 'main') return;
+    const bb = getBB(env, bb0), { sc } = env, u = U(env);
+    const o = outE(env); if (o <= 0.003 || env.lt < 0) return;
+    const S = J.clamp(Math.min(env.W, env.H) * 0.17, 100 * u, 220 * u);
+    const sp = P.corner ? cornerSpot(env, bb, S * 1.2, S * 1.2, P) : nearBB(env, bb, S * 1.2, S * 1.2, P, 24 * u);
+    const cx = sp.cx, cy = sp.cy, n = 5 + (P.n | 0), lw = Math.max(1, 1.2 * u), tunnel = (P.v | 0) % 2 === 1;
+    const a = o * (sp.ok ? 1 : 0.35);
+    for (let i = 0; i < n; i++) {
+      let s, rot, al = 1;
+      if (tunnel) { const f = ((i / n + env.ltb * 0.18) % 1); s = S * 0.5 * (0.08 + 0.92 * f); rot = 45 * (P.r > 0.5 ? 1 : 0); al = Math.sin(Math.PI * f); }
+      else { s = S * 0.5 * (1 - i / n * 0.86); rot = i * (6 + P.r * 8) + env.ltb * 7 * (P.right ? 1 : -1); }
+      const e = E.outExpo(J.clamp((env.lt - i * 0.045) / 0.5));
+      if (e <= 0) continue;
+      const pts = [];
+      for (let k = 0; k <= 4; k++) { const an = (rot + 45 + k * 90) * DEG; pts.push([cx + Math.cos(an) * s * Math.SQRT2, cy + Math.sin(an) * s * Math.SQRT2]); }
+      stroke(env, part(pts, 0, e), i === (P.n | 0) ? sc.accent : sc.fg, i === (P.n | 0) ? lw * 1.6 : lw, a * al * (0.45 + 0.55 * (1 - i / n)));
+    }
+    env.circle(cx, cy, 2.4 * u, sc.accent, null, 0, a * inE(env, 0.3, 0.3), false);
+  },
+};
+
+/* 回転三角 — a huge hairline triangle whose edges circle clear of the lyric, or a counter-rotating pair with an orbiting solid */
+DEF.triangleSpin = {
+  name: '回転三角', tags: ['graphic', 'pop', 'glitch'], w: 0.9, layer: 'front',
+  draw(env, bb0, P) {
+    const bb = getBB(env, bb0), { W, H, sc } = env, u = U(env);
+    const o = outE(env); if (o <= 0.003 || env.lt < 0) return;
+    const e = E.outExpo(J.clamp(env.lt / 0.6)), lw = Math.max(1, 1.4 * u);
+    const tri = (cx, cy, R, rot) => { const p = []; for (let k = 0; k <= 3; k++) { const an = (rot - 90 + k * 120) * DEG; p.push([cx + Math.cos(an) * R, cy + Math.sin(an) * R]); } return p; };
+    const dir = P.right ? 1 : -1;
+    const rin = Math.hypot(bw(bb) / 2, bh(bb) / 2) + 18 * u;
+    if (P.big && rin * 2 < Math.max(W, H) * 0.62) {          // one big triangle whose edges stay clear of the lyric
+      const cx = (bb.x0 + bb.x1) / 2, cy = (bb.y0 + bb.y1) / 2, R = rin * 2 * (1 + 0.08 * E.inCubic(env.pOut));
+      const rot = dir * ((1 - e) * -70 + env.ltb * 5) + P.r * 120;
+      if (env.pass !== 'main') return;
+      stroke(env, part(tri(cx, cy, R, rot), 0, e), sc.fg, lw, 0.75 * o);
+      stroke(env, part(tri(cx, cy, R * 1.07, -rot * 0.6 + 60), 0, E.outExpo(J.clamp((env.lt - 0.12) / 0.6))), P.accent ? sc.accent : sc.sub, lw, 0.45 * o);
+      return;
+    }
+    // counter-rotating concentric pair + a small solid triangle orbiting them
+    const S = J.clamp(Math.min(W, H) * 0.19, 110 * u, 230 * u);
+    const sp = P.corner ? cornerSpot(env, bb, S, S, P) : nearBB(env, bb, S, S, P, 24 * u), a = o * (sp.ok ? 1 : 0.35);
+    const cx = sp.cx, cy = sp.cy + S * 0.06, R = S * 0.42;
+    const r1 = dir * (env.ltb * 16 + (1 - e) * -90) + P.r * 120, r2 = -dir * (env.ltb * 24 + (1 - e) * -140) + 60;
+    stroke(env, part(tri(cx, cy, R, r1), 0, e), sc.fg, lw * 1.1, a);
+    stroke(env, part(tri(cx, cy, R * 0.62, r2), 0, E.outExpo(J.clamp((env.lt - 0.1) / 0.6))), sc.sub, lw, 0.8 * a);
+    const q = E.outBack(J.clamp((env.lt - 0.25) / 0.35), 1.8);
+    if (q > 0) {
+      const an = (env.ltb * 50 * dir + P.r * 360) * DEG, rr = R * 1.18;
+      polys(env, [tri(cx + Math.cos(an) * rr, cy + Math.sin(an) * rr, R * 0.13 * q, env.ltb * 90 * dir)], sc.accent, a, true);
+    }
+    env.circle(cx, cy, 2.2 * u, sc.accent, null, 0, a * e, false);
+  },
+};
+
+/* 放射線 — short emphasis dashes radiating from the lyric's outline */
+const superR = (a, b, p, th) => { const c = Math.abs(Math.cos(th)), s = Math.abs(Math.sin(th)); return 1 / Math.pow(Math.pow(c / a, p) + Math.pow(s / b, p), 1 / p); };
+DEF.lineBurst = {
+  name: '放射線', tags: ['pop', 'graphic', 'emotional'], w: 1.1, layer: 'front',
+  draw(env, bb0, P) {
+    const bb = getBB(env, bb0), { sc } = env, u = U(env);
+    const o = outE(env); if (o <= 0.003 || env.lt < 0 || env.pass !== 'main') return;
+    const cx = (bb.x0 + bb.x1) / 2, cy = (bb.y0 + bb.y1) / 2, pad = 18 * u + bh(bb) * 0.14;
+    const A = bw(bb) / 2 * 1.08 + pad, B = bh(bb) / 2 * 1.12 + pad;
+    // sample the outline and space the dashes evenly along its length
+    const M = 180, pts = [], cum = [0];
+    for (let i = 0; i <= M; i++) { const th = i / M * TAU, r = superR(A, B, 4, th); pts.push([cx + Math.cos(th) * r, cy + Math.sin(th) * r]); if (i) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1])); }
+    const L = cum[M], N = Math.round(J.clamp(L / (34 * u), 24, 76) * (0.8 + 0.1 * (P.n | 0)));
+    const beat = env.beat ? Math.exp(-env.beat.since * 7) : 0.5 + 0.5 * Math.sin(env.ltb * 5);
+    const main = [], acc = [], pOut = E.inCubic(env.pOut);
+    let j = 1;
+    for (let i = 0; i < N; i++) {
+      const s = ((i + 0.5 + J.rs(P.seed, i, 1) * 0.3) / N) * L;
+      while (j < M && cum[j] < s) j++;
+      const k = (s - cum[j - 1]) / Math.max(1e-6, cum[j] - cum[j - 1]), p = L2(pts[j - 1], pts[j], k);
+      let tx = pts[j][0] - pts[j - 1][0], ty = pts[j][1] - pts[j - 1][1]; const tl = Math.hypot(tx, ty) || 1; tx /= tl; ty /= tl;
+      let nx = ty, ny = -tx; if (nx * (p[0] - cx) + ny * (p[1] - cy) < 0) { nx = -nx; ny = -ny; }
+      const len = J.rr(10, 30, P.seed, i, 3) * u * (P.big ? 1.5 : 1) * (1 + 0.2 * beat * J.r(P.seed, i, 4));
+      const sE = E.outExpo(J.clamp((env.lt - J.r(P.seed, i, 5) * 0.18) / 0.35));
+      if (sE <= 0) continue;
+      const d0 = J.r(P.seed, i, 2) * 8 * u + pOut * 60 * u, d1 = d0 + len * sE;
+      (i % 6 === 0 ? acc : main).push([p[0] + nx * d0, p[1] + ny * d0, p[0] + nx * d1, p[1] + ny * d1]);
+    }
+    segs(env, main, sc.fg, 1.6 * u, 0.85 * o, false, 'round');
+    segs(env, acc, sc.accent, 2.4 * u, o, false, 'round');
+  },
+};
+
+/* プラス格子 — a precise grid of + marks with a scanning highlight */
+DEF.plusGrid = {
+  name: 'プラス格子', tags: ['graphic', 'editorial', 'calm'], w: 1, layer: 'front',
+  draw(env, bb0, P) {
+    if (env.pass !== 'main') return;
+    const bb = getBB(env, bb0), { sc } = env, u = U(env);
+    const o = outE(env); if (o <= 0.003 || env.lt < 0) return;
+    const cols = 4 + (P.n | 0) + ((P.v | 0) % 3), rows = 2 + ((P.v | 0) % 2) + (P.big ? 1 : 0);
+    const s = J.clamp(Math.min(env.W, env.H) * 0.034, 24 * u, 44 * u), ps = s * 0.22;
+    const w = (cols - 1) * s + ps * 2, h = (rows - 1) * s + ps * 2;
+    const sp = P.corner ? cornerSpot(env, bb, w, h, P) : nearBB(env, bb, w, h, P, 26 * u);
+    const a = o * (sp.ok ? 1 : 0.35), list = [], hl = Math.floor(env.ltb * 7 + P.r * 50) % (cols * rows);
+    let hx = 0, hy = 0;
+    for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
+      const q = E.outBack(J.clamp((env.lt - (i + j) * 0.03) / 0.3), 2);
+      if (q <= 0) continue;
+      const x = sp.x + ps + i * s, y = sp.y + ps + j * s, k = ps * q;
+      if (j * cols + i === hl && env.lt > 0.5) { hx = x; hy = y; continue; }
+      list.push([x - k, y, x + k, y], [x, y - k, x, y + k]);
+    }
+    segs(env, list, sc.sub, Math.max(1, 1.3 * u), a);
+    if (hx) { const k = ps * 1.5; segs(env, [[hx - k, hy - k, hx + k, hy + k], [hx - k, hy + k, hx + k, hy - k]], sc.accent, 1.8 * u, a); }
+  },
+};
+
+/* ガイド線 — dashed layout guides along the lyric's edges, with handles and readouts */
+DEF.guides = {
+  name: 'ガイド線', tags: ['editorial', 'graphic', 'calm'], w: 1, layer: 'front',
+  draw(env, bb0, P) {
+    if (env.pass !== 'main') return;
+    const bb = getBB(env, bb0), { W, H, sc } = env, u = U(env);
+    const o = outE(env); if (o <= 0.003 || env.lt < 0) return;
+    const pad = 10 * u + bh(bb) * 0.05, e = E.outExpo(J.clamp(env.lt / 0.6)), lw = Math.max(1, 1.1 * u);
+    const X0 = bb.x0 - pad, X1 = bb.x1 + pad, Y0 = bb.y0 - pad, Y1 = bb.y1 + pad, cx = (X0 + X1) / 2, cy = (Y0 + Y1) / 2;
+    const col = P.accent ? sc.accent : (sc.accent2 && J.contrast(sc.accent2, sc.bg) > 2 ? sc.accent2 : sc.accent);
+    const hw = W * 0.55 * e, hh = H * 0.55 * e, a = 0.75 * o;
+    const vert = P.big || (P.v | 0) % 2 === 1 || bh(bb) > bw(bb);
+    for (const y of [Y0, Y1]) if (y > 0 && y < H) dash(env, cx - hw, y, cx + hw, y, 7 * u, 5 * u, col, lw, a);
+    if (vert) for (const x of [X0, X1]) if (x > 0 && x < W) dash(env, x, cy - hh, x, cy + hh, 7 * u, 5 * u, col, lw, a);
+    const ea = inE(env, 0.3, 0.3) * o, hs = 3.5 * u;
+    for (const [x, y] of [[X0, Y0], [X1, Y0], [X0, Y1], [X1, Y1]]) {
+      stroke(env, [[x - hs, y - hs], [x + hs, y - hs], [x + hs, y + hs], [x - hs, y + hs]], sc.fg, lw, ea, false, { close: true });
+    }
+    const fs = FS(env) * 0.75, m = MG(env) * 0.5;
+    label(env, `Y ${pad2(Y0, 4)}`, m, Y0 - fs * 0.8, { size: fs, color: col, alpha: ea });
+    label(env, `Y ${pad2(Y1, 4)}`, m, Y1 + fs * 0.9, { size: fs, color: col, alpha: ea });
+    if (vert) label(env, `X ${pad2(X1, 4)}`, X1 + 6 * u, m + fs * 0.6, { size: fs, color: col, alpha: ea });
+  },
+};
+
+/* 波線 — a long, precise sine hairline pair drifting across the free band */
+function freeBand(env, bb, low) {
+  const { H } = env, m = MG(env);
+  const above = bb.y0 - m * 0.5, below = H - m * 0.5 - bb.y1;
+  let lo = low;
+  if ((lo ? below : above) < 60 * U(env) && (lo ? above : below) > (lo ? below : above)) lo = !lo;
+  const room = lo ? below : above;
+  const d = Math.min(room * 0.5, 40 * U(env) + room * 0.22);
+  return { low: lo, room, y: lo ? bb.y1 + d : bb.y0 - d };
+}
+DEF.waveLine = {
+  name: '波線', tags: ['calm', 'emotional', 'graphic'], w: 1, layer: 'front',
+  draw(env, bb0, P) {
+    if (env.pass !== 'main') return;
+    const bb = getBB(env, bb0), { W, sc } = env, u = U(env), m = MG(env);
+    const o = outE(env); if (o <= 0.003 || env.lt < 0) return;
+    const fb = freeBand(env, bb, !!P.low); if (fb.room < 30 * u) return;
+    const A = J.clamp(fb.room * 0.1, 5 * u, 14 * u), lam = J.clamp(Math.min(W, env.H) * 0.07, 44 * u, 96 * u);
+    const dir = P.right ? 1 : -1, ph = env.ltb * 2.4 * dir, x0 = m, x1 = W - m;
+    const e = E.inOutCubic(J.clamp(env.lt / 0.7)), pOut = E.inCubic(env.pOut);
+    const mk = (amp, off) => { const p = []; for (let x = x0; x <= x1 + 0.1; x += 6 * u) { const env2 = Math.min(1, (x - x0) / (lam * 1.5), (x1 - x) / (lam * 1.5)); p.push([x, fb.y + Math.sin((x - x0) / lam * TAU + ph + off) * amp * env2]); } return p; };
+    if ((P.v | 0) % 3 === 2) {
+      const pts = mk(A, 0), d = [];
+      for (let i = 0; i < pts.length; i += 2) { const f = i / pts.length; if (f <= e && f >= pOut) d.push([pts[i][0], pts[i][1], 1.8 * u]); }
+      dots(env, d, sc.fg, 0.85 * o);
+    } else {
+      stroke(env, part(mk(A, 0), pOut, e), sc.fg, 1.4 * u, 0.85 * o);
+      stroke(env, part(mk(A * 0.55, Math.PI * 0.6), pOut, E.inOutCubic(J.clamp((env.lt - 0.12) / 0.7))), P.accent ? sc.accent : sc.sub, Math.max(1, u), 0.6 * o);
+    }
+  },
+};
+
+/* 渦巻き — an Archimedean or square spiral drawn on from its centre */
+DEF.spiralLine = {
+  name: '渦巻き', tags: ['graphic', 'pop', 'calm'], w: 0.8, layer: 'front',
+  draw(env, bb0, P) {
+    if (env.pass !== 'main') return;
+    const bb = getBB(env, bb0), { sc } = env, u = U(env);
+    const o = outE(env); if (o <= 0.003 || env.lt < 0) return;
+    const R = J.clamp(Math.min(env.W, env.H) * 0.085, 54 * u, 104 * u);
+    const sp = nearBB(env, bb, R * 2.3, R * 2.3, P, 20 * u), cx = sp.cx, cy = sp.cy, a = o * (sp.ok ? 1 : 0.35);
+    const turns = 3 + (P.n | 0) * 0.5, pts = [], sq = (P.v | 0) % 2 === 1;
+    const rot = env.ltb * 18 * (P.right ? 1 : -1) * DEG + P.r * TAU;
+    if (sq) {
+      const n = Math.round(turns * 4), d = R / (n / 2);
+      let x = 0, y = 0; pts.push([0, 0]);
+      for (let k = 0; k < n; k++) { const L = d * (Math.floor(k / 2) + 1), dirs = [[1, 0], [0, 1], [-1, 0], [0, -1]][k % 4]; x += dirs[0] * L; y += dirs[1] * L; pts.push([x, y]); }
+    } else {
+      const M = Math.round(turns * 40);
+      for (let k = 0; k <= M; k++) { const th = k / M * turns * TAU, r = R * k / M; pts.push([Math.cos(th) * r, Math.sin(th) * r]); }
+    }
+    const tp = pts.map(([x, y]) => [cx + x * Math.cos(rot) - y * Math.sin(rot), cy + x * Math.sin(rot) + y * Math.cos(rot)]);
+    const e = E.inOutCubic(J.clamp(env.lt / 0.7)), pOut = E.inCubic(env.pOut);
+    const seg = part(tp, pOut, e);
+    stroke(env, seg, sc.fg, 1.4 * u, 0.85 * a, false, { cap: 'round', join: 'round' });
+    if (seg.length) { const q = seg[seg.length - 1]; env.circle(q[0], q[1], 3.2 * u, sc.accent, null, 0, a, false); }
+  },
+};
+
+/* 網点 — a halftone (dot or line screen) gradient bleeding from a screen corner, under the lyric */
+DEF.halftonePatch = {
+  name: '網点', tags: ['graphic', 'pop', 'editorial'], w: 1, layer: 'back', subtle: true,
+  draw(env, bb, P) {
+    const { W, H, sc } = env, u = U(env);
+    const o = outE(env); if (o <= 0.003 || env.lt < 0 || env.pass !== 'main') return;
+    const sx = P.right ? 1 : -1, sy = P.low ? 1 : -1, ox = sx > 0 ? W : 0, oy = sy > 0 ? H : 0;
+    const pw = W * J.rr(0.38, 0.58, P.seed, 1), ph = H * J.rr(0.38, 0.6, P.seed, 2);
+    let g = J.clamp(Math.min(W, H) * 0.018, 12 * u, 22 * u);
+    while ((pw / g) * (ph / g) > 1100) g *= 1.15;
+    const col = P.accent ? sc.accent : sc.sub, al = (P.accent ? 0.3 : 0.2) * (dark(env) ? 1 : 0.8) * o;
+    const lines = (P.v | 0) % 2 === 1;
+    const grow = J.clamp(env.lt / 0.7) * 1.3;
+    const f = (x, y) => { const d = Math.hypot((x - ox) / pw, (y - oy) / ph); return J.clamp(1 - d) * J.clamp((grow - d) * 3); };
+    if (lines) {
+      const list = [];
+      for (let y = oy - sy * g * 0.5; Math.abs(y - oy) < ph; y -= sy * g) {
+        const top = [], bot = [];
+        for (let x = ox; Math.abs(x - ox) <= pw; x -= sx * g * 0.5) { const t = g * 0.46 * Math.pow(f(x, y), 1.1); top.push([x, y - t]); bot.push([x, y + t]); }
+        list.push(top.concat(bot.reverse()));
+      }
+      polys(env, list, col, al);
+    } else {
+      const list = []; let row = 0;
+      for (let y = oy - sy * g * 0.5; Math.abs(y - oy) < ph; y -= sy * g, row++) {
+        for (let x = ox - sx * (row % 2 ? g : g * 0.5); Math.abs(x - ox) <= pw; x -= sx * g) { const r = g * 0.5 * Math.pow(f(x, y), 1.2); if (r > 0.4) list.push([x, y, r]); }
+      }
+      dots(env, list, col, al);
+    }
+  },
+};
+
+/* 市松 — a small checkerboard band that wipes open and scrolls */
+DEF.checkerStrip = {
+  name: '市松の帯', tags: ['pop', 'graphic'], w: 0.8, layer: 'front',
+  draw(env, bb0, P) {
+    if (env.pass !== 'main') return;
+    const bb = getBB(env, bb0), { W, sc } = env, u = U(env);
+    const o = outE(env); if (o <= 0.003 || env.lt < 0) return;
+    const v = (P.v | 0) % 3, rows = v === 1 ? 3 : v === 2 ? 1 : 2;
+    const c = J.clamp(Math.min(W, env.H) * 0.016, 10 * u, 18 * u), L = Math.min(W * 0.32, 400 * u), h = rows * c;
+    const sp = cornerSpot(env, bb, L, h + (v === 2 ? 10 * u : 0), P, 1);
+    const a = o * (sp.ok ? 1 : 0.35), x0 = sp.x, y0 = sp.y + (v === 2 ? 5 * u : 0);
+    const e = E.outExpo(J.clamp(env.lt / 0.55)), vis = L * e, off = (env.ltb * c * 1.6 * (P.right ? -1 : 1)) % (2 * c);
+    const list = [];
+    for (let j = 0; j < rows; j++) for (let i = -2; i * c < L + 2 * c; i++) {
+      if ((i + j) % 2 !== 0) continue;
+      let x = x0 + i * c + off, w = c;
+      const k = v === 1 ? J.clamp(1 - (i * c) / L * 0.95) : 1;
+      const cw = w * k, ch = c * k, cx0 = x + (w - cw) / 2;
+      const xa = Math.max(cx0, x0), xb = Math.min(cx0 + cw, x0 + vis);
+      if (xb <= xa) continue;
+      list.push([xa, y0 + j * c + (c - ch) / 2, xb - xa, ch]);
+    }
+    rects(env, list, P.accent ? sc.accent : sc.fg, 0.9 * a);
+    if (v === 2) { const lw = Math.max(1, u); segs(env, [[x0, y0 - 5 * u, x0 + vis, y0 - 5 * u], [x0, y0 + h + 5 * u, x0 + vis, y0 + h + 5 * u]], sc.fg, lw, 0.8 * a); }
+  },
+};
+
+/* 拍の輪 — thin rings that ripple outward from the centre on every beat (under the lyric) */
+DEF.beatRing = {
+  name: '拍の輪', tags: ['pop', 'emotional', 'calm'], w: 1, layer: 'back', subtle: true,
+  draw(env, bb, P) {
+    if (env.pass !== 'main') return;
+    const { W, H, sc } = env, u = U(env);
+    const o = outE(env) * inE(env, 0.4, 0, E.outCubic); if (o <= 0.003 || env.lt < 0) return;
+    let since, len;
+    if (env.beat) { since = env.beat.since; len = env.beat.len; } else { len = 0.5; since = ((env.ltb % len) + len) % len; }
+    const cx = W / 2, cy = H / 2, r0 = Math.min(W, H) * 0.2, r1 = Math.hypot(W, H) * 0.55;
+    const col = P.accent ? sc.accent : sc.sub, base = (P.accent ? 0.45 : 0.4) * o, dashed = (P.v | 0) % 2 === 1;
+    for (let k = 0; k < 3; k++) {
+      const p = (since + k * len) / (len * 3); if (p >= 1) continue;
+      const r = J.lerp(r0, r1, E.outCubic(p)), al = base * Math.pow(1 - p, 1.6);
+      if (dashed) { for (let s = 0; s < 48; s++) env.arc(cx, cy, r, s * 7.5, s * 7.5 + 4, col, 1.4 * u, al, false); }
+      else env.circle(cx, cy, r, null, col, (1 + 1.5 * (1 - p)) * u, al, false);
+    }
+    const pulse = Math.exp(-since * 9);
+    env.circle(cx, cy, r0 * (1 + 0.03 * pulse), null, col, (1 + 2.2 * pulse) * u, base * 0.6, false);
+  },
+};
+
+/* 周回する点 — a tilted orbit around the lyric; dots and trails pass "behind" the text */
+DEF.orbitDots = {
+  name: '周回する点', tags: ['calm', 'emotional', 'graphic'], w: 1, layer: 'front',
+  draw(env, bb0, P) {
+    if (env.pass !== 'main') return;
+    const bb = getBB(env, bb0), { W, sc } = env, u = U(env);
+    const o = outE(env); if (o <= 0.003 || env.lt < 0) return;
+    const cx = (bb.x0 + bb.x1) / 2, cy = (bb.y0 + bb.y1) / 2;
+    const tall = bh(bb) > bw(bb) * 1.2;
+    const rx = tall ? Math.max(bw(bb) * 0.9, 50 * u) : Math.min(bw(bb) / 2 + 50 * u + bw(bb) * 0.08, W * 0.47);
+    const ry = tall ? Math.min(bh(bb) / 2 + 50 * u + bh(bb) * 0.08, env.H * 0.47) : Math.max(bh(bb) * 0.9, 50 * u);
+    const tilt = (P.r - 0.5) * 22 * DEG, ct = Math.cos(tilt), st = Math.sin(tilt);
+    const pt = th => { const x = Math.cos(th) * rx, y = Math.sin(th) * ry; return [cx + x * ct - y * st, cy + x * st + y * ct]; };
+    const pad = 8 * u, inside = p => p[0] > bb.x0 - pad && p[0] < bb.x1 + pad && p[1] > bb.y0 - pad && p[1] < bb.y1 + pad;
+    const e = E.inOutCubic(J.clamp(env.lt / 0.7)), th0 = P.r * TAU;
+    // orbit path, skipping the parts hidden by the lyric
+    const M = 160, segsL = [];
+    let prev = null;
+    for (let k = 0; k <= M * e; k++) { const p = pt(th0 + k / M * TAU); if (prev && !inside(p) && !inside(prev)) segsL.push([prev[0], prev[1], p[0], p[1]]); prev = p; }
+    segs(env, segsL, sc.sub, Math.max(1, u), 0.55 * o);
+    const nd = 2 + (P.n | 0) % 3, dir = P.right ? 1 : -1;
+    for (let d = 0; d < nd; d++) {
+      const w = (0.35 + d * 0.22) * dir * (1 + 2 * E.inCubic(env.pOut));
+      const th = th0 + d * TAU / nd + env.ltb * w, sz = (d === 0 ? 5 : 3.2) * u;
+      const trail = [];
+      for (let k = 0; k < 10; k++) { const a1 = th - k * 0.045 * Math.sign(w), a2 = th - (k + 1) * 0.045 * Math.sign(w); const p1 = pt(a1), p2 = pt(a2); if (!inside(p1) && !inside(p2)) trail.push([p1, p2, 1 - k / 10]); }
+      for (const [p1, p2, f] of trail) stroke(env, [p1, p2], d === 0 ? sc.accent : sc.fg, sz * 0.8 * f, 0.6 * f * o * e);
+      const p = pt(th);
+      if (!inside(p)) env.circle(p[0], p[1], sz * e, d === 0 ? sc.accent : sc.fg, null, 0, o, false);
+    }
+  },
+};
+
+/* 星座 — a small constellation: stars joined by hairlines, drawn in sequence */
+DEF.constellation = {
+  name: '星座', tags: ['calm', 'emotional', 'editorial'], w: 0.9, layer: 'front',
+  draw(env, bb0, P) {
+    if (env.pass !== 'main') return;
+    const bb = getBB(env, bb0), { sc } = env, u = U(env);
+    const o = outE(env); if (o <= 0.003 || env.lt < 0) return;
+    const w = J.clamp(Math.min(env.W, env.H) * 0.3, 190 * u, 340 * u), h = w * 0.62;
+    const sp = P.corner ? cornerSpot(env, bb, w, h, P) : nearBB(env, bb, w, h, P, 30 * u), a = o * (sp.ok ? 1 : 0.35);
+    const n = 5 + (P.n | 0), cells = [];
+    for (let i = 0; i < 12; i++) cells.push([i % 4, Math.floor(i / 4), J.r(P.seed, i, 1)]);
+    cells.sort((a, b) => a[2] - b[2]);
+    const raw = cells.slice(0, n).map(([cx, cy], i) => [sp.x + w * (cx + 0.5 + J.rs(P.seed, i, 2) * 0.35) / 4, sp.y + h * (cy + 0.5 + J.rs(P.seed, i, 3) * 0.35) / 3]);
+    raw.sort((a, b) => a[0] - b[0]);
+    const pts = [raw.shift()];
+    while (raw.length) { const q = pts[pts.length - 1]; let bi = 0, bd = 1e18; raw.forEach((r, i) => { const d = (r[0] - q[0]) ** 2 + (r[1] - q[1]) ** 2; if (d < bd) { bd = d; bi = i; } }); pts.push(raw.splice(bi, 1)[0]); }
+    const path = pts.slice();
+    const branch = [pts[Math.floor(n / 2)], [sp.x + w * J.rr(0.3, 0.7, P.seed, 9), sp.y + h * (pts[Math.floor(n / 2)][1] - sp.y > h / 2 ? 0.08 : 0.92)]];
+    const e = E.inOutCubic(J.clamp((env.lt - 0.1) / 0.8));
+    stroke(env, part(path, 0, e), sc.sub, Math.max(1, u), 0.7 * a);
+    stroke(env, part(branch, 0, J.clamp((env.lt - 0.6) / 0.4)), sc.sub, Math.max(1, u), 0.7 * a);
+    const all = pts.concat([branch[1]]), stars = [], big = [];
+    all.forEach((p, i) => {
+      const q = E.outBack(J.clamp((env.lt - i * 0.06) / 0.3), 2);
+      if (q <= 0) return;
+      const tw = 0.65 + 0.35 * J.noise1(env.ltb * 2.5 + i * 3, P.seed);
+      const r = (J.r(P.seed, i, 4) < 0.3 ? 3.6 : 2.2) * u * q;
+      stars.push([p[0], p[1], r]);
+      if (r > 3 * u * q && i % 2 === 0) big.push([p, tw]);
+    });
+    dots(env, stars, sc.fg, a);
+    for (const [p, tw] of big) { const L = 11 * u * tw; segs(env, [[p[0] - L, p[1], p[0] + L, p[1]], [p[0], p[1] - L, p[0], p[1] + L]], sc.accent, Math.max(1, u), a * tw); }
+    label(env, `C-${pad2((env.cut.line | 0) + 1)}`, all[0][0] + 8 * u, all[0][1] - 12 * u, { size: FS(env) * 0.72, alpha: a * inE(env, 0.3, 0.5) });
+  },
+};
+
+/* ============================================================
+   organic / atmosphere
+   ============================================================ */
+/* alpha that fades a particle out near the lyric (front particles never cover it) */
+const clearOf = (bb, x, y, pad, soft) => { const dx = Math.max(bb.x0 - pad - x, 0, x - bb.x1 - pad), dy = Math.max(bb.y0 - pad - y, 0, y - bb.y1 - pad); return J.clamp(Math.hypot(dx, dy) / soft); };
+const wrap = (v, lo, span) => lo + (((v - lo) % span) + span) % span;
+
+/* 紙吹雪 — tumbling confetti drifting down around (never over) the lyric */
+DEF.confetti = {
+  name: '紙吹雪', tags: ['pop', 'emotional'], w: 0.9, layer: 'front',
+  draw(env, bb0, P) {
+    if (env.pass !== 'main') return;
+    const bb = getBB(env, bb0), { W, H, sc } = env, u = U(env);
+    const o = outE(env); if (o <= 0.003 || env.lt < 0) return;
+    const N = Math.min(56, 26 + (P.n | 0) * 9), cols = [sc.accent, sc.accent2 || sc.fg, sc.fg, sc.sub], buckets = [[], [], [], []];
+    const pad = 10 * u, soft = 24 * u;
+    for (let i = 0; i < N; i++) {
+      const r = k => J.r(P.seed, i, k);
+      const q = E.outBack(J.clamp((env.lt - r(1) * 0.35) / 0.3), 1.8);
+      if (q <= 0) continue;
+      const vy = (70 + r(2) * 110) * u * (1 + E.inCubic(env.pOut)), span = H + 80 * u;
+      const y = wrap(r(3) * H + vy * env.ltb, -40 * u, span);
+      const x = r(4) * W + Math.sin(env.ltb * (1 + r(5) * 1.8) + r(6) * 6) * (10 + r(7) * 30) * u;
+      const al = clearOf(bb, x, y, pad, soft); if (al <= 0.02) continue;
+      const w = (11 + r(8) * 11) * u * q, h = w * (0.4 + r(9) * 0.3), rot = r(10) * TAU + env.ltb * (r(11) - 0.5) * 8;
+      const flip = Math.max(0.15, Math.abs(Math.cos(env.ltb * (2 + r(12) * 4) + r(13) * 6)));
+      const c = Math.cos(rot), s = Math.sin(rot), hw = w / 2 * flip, hh = h / 2;
+      const pts = [[-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh]].map(([px, py]) => [x + px * c - py * s, y + px * s + py * c]);
+      if (al < 1) { if (al > 0.5) buckets[i % 4].push(pts); }
+      else buckets[i % 4].push(pts);
+    }
+    buckets.forEach((l, k) => polys(env, l, cols[k], 0.95 * o));
+  },
+};
+
+/* 花びら — cherry petals tumbling diagonally on the wind, clear of the lyric */
+const PETAL = (() => { const h = [[0, -0.5], [0.16, -0.38], [0.3, -0.18], [0.36, 0.04], [0.32, 0.24], [0.22, 0.42], [0.1, 0.5], [0, 0.4]]; return h.concat(h.slice(1, -1).reverse().map(([x, y]) => [-x, y])); })();
+DEF.petals = {
+  name: '花びら', tags: ['emotional', 'calm', 'pop'], w: 0.9, layer: 'front',
+  draw(env, bb0, P) {
+    if (env.pass !== 'main') return;
+    const bb = getBB(env, bb0), { W, H, sc } = env, u = U(env);
+    const o = outE(env); if (o <= 0.003 || env.lt < 0) return;
+    const N = Math.min(26, 10 + (P.n | 0) * 5), dir = P.right ? 1 : -1;
+    const cA = [], cB = [];
+    for (let i = 0; i < N; i++) {
+      const r = k => J.r(P.seed, i, k);
+      const q = E.outCubic(J.clamp((env.lt - r(1) * 0.4) / 0.35));
+      if (q <= 0) continue;
+      const vy = (40 + r(2) * 60) * u, vx = dir * (30 + r(3) * 50) * u;
+      const x = wrap(r(4) * W + vx * env.ltb + Math.sin(env.ltb * (0.8 + r(5)) + r(6) * 6) * 30 * u, -60 * u, W + 120 * u);
+      const y = wrap(r(7) * H + vy * env.ltb, -60 * u, H + 120 * u);
+      const al = clearOf(bb, x, y, 12 * u, 28 * u); if (al <= 0.5) continue;
+      const L = (24 + r(8) * 20) * u * q, rot = r(9) * TAU + env.ltb * (r(10) - 0.5) * 3;
+      const fx = Math.max(0.2, Math.abs(Math.cos(env.ltb * (1.2 + r(11) * 2) + r(12) * 6)));
+      const c = Math.cos(rot), s = Math.sin(rot);
+      const pts = PETAL.map(([px, py]) => { const X = px * L * fx, Y = py * L; return [x + X * c - Y * s, y + X * s + Y * c]; });
+      (r(13) < 0.7 ? cA : cB).push(pts);
+    }
+    polys(env, cA, sc.accent, 0.9 * o);
+    polys(env, cB, dark(env) ? sc.fg : sc.sub, 0.85 * o);
+  },
+};
+
+/* 雨の筋 — fine slanted rain streaks falling behind the lyric */
+DEF.rainStreaks = {
+  name: '雨の筋', tags: ['emotional', 'calm', 'glitch'], w: 0.9, layer: 'back', subtle: true,
+  draw(env, bb, P) {
+    const { W, H, sc } = env, u = U(env);
+    const o = outE(env) * inE(env, 0.45, 0, E.outCubic); if (o <= 0.003 || env.lt < 0 || env.pass !== 'main') return;
+    const N = Math.min(110, 60 + (P.n | 0) * 16), sl = (P.right ? 1 : -1) * (8 + P.r * 10) * DEG, tn = Math.tan(sl);
+    const b = [[], [], []];
+    for (let i = 0; i < N; i++) {
+      const r = k => J.r(P.seed, i, k), z = r(1);
+      const v = (1200 + z * 1300) * u, len = (36 + z * 80) * u, span = H + len + 80 * u;
+      const y = wrap(r(2) * span + v * env.ltb, -len - 40 * u, span);
+      const x = r(3) * (W + H * Math.abs(tn)) - (tn > 0 ? H * tn : 0) + y * tn;
+      b[z < 0.4 ? 0 : z < 0.8 ? 1 : 2].push([x, y, x + len * tn, y + len]);
+    }
+    const col = dark(env) ? sc.sub : sc.fg;
+    const k = dark(env) ? 1 : 0.75;
+    segs(env, b[0], col, Math.max(1, 0.9 * u), 0.18 * o * k);
+    segs(env, b[1], col, Math.max(1, 1.2 * u), 0.3 * o * k);
+    segs(env, b[2], col, 1.6 * u, 0.46 * o * k);
+  },
+};
+
+/* 雪 — soft snow in three depth layers, gently swaying (under the lyric) */
+DEF.snow = {
+  name: '雪', tags: ['calm', 'emotional'], w: 0.8, layer: 'back', subtle: true,
+  draw(env, bb, P) {
+    const { W, H, sc } = env, u = U(env);
+    const o = outE(env) * inE(env, 0.5, 0, E.outCubic); if (o <= 0.003 || env.lt < 0 || env.pass !== 'main') return;
+    const N = Math.min(90, 46 + (P.n | 0) * 14), L = [[], [], []], halo = [];
+    for (let i = 0; i < N; i++) {
+      const r = k => J.r(P.seed, i, k), z = r(1), lay = z < 0.5 ? 0 : z < 0.85 ? 1 : 2;
+      const rad = [2, 3.4, 5.6][lay] * u * (0.8 + r(2) * 0.4), vy = (22 + lay * 22 + r(3) * 14) * u;
+      const y = wrap(r(4) * H + vy * env.ltb, -10 * u, H + 20 * u);
+      const x = wrap(r(5) * W + Math.sin(env.ltb * (0.6 + r(6)) + r(7) * 6) * (8 + lay * 10) * u + (P.right ? 1 : -1) * env.ltb * 8 * u, -10 * u, W + 20 * u);
+      L[lay].push([x, y, rad]);
+      if (lay) halo.push([x, y, rad * 2.2]);
+    }
+    const col = dark(env) ? sc.fg : sc.sub, k = dark(env) ? 1 : 0.55;
+    dots(env, halo, col, 0.08 * o * k);
+    dots(env, L[0], col, 0.35 * o * k);
+    dots(env, L[1], col, 0.55 * o * k);
+    dots(env, L[2], col, 0.75 * o * k);
+  },
+};
+
+/* 光漏れ — a soft warm light leak breathing in from a screen edge (main pass only) */
+DEF.lightLeak = {
+  name: '光漏れ', tags: ['emotional', 'calm', 'pop'], w: 1, layer: 'back', subtle: true,
+  draw(env, bb, P) {
+    const { W, H, sc, ctx } = env;
+    if (env.pass !== 'main' || env.lt < 0) return;
+    const o = outE(env) * inE(env, 0.6, 0, E.outCubic); if (o <= 0.003) return;
+    const dk = dark(env), pick = c => c && (dk ? J.lum(c) > 0.2 : J.lum(c) < 0.85) ? c : null;
+    const c1 = pick(sc.accent) || pick(sc.accent2) || sc.sub, c2 = pick(sc.accent2) || c1;
+    const breathe = 0.85 + 0.15 * Math.sin(env.ltb * 1.4 + P.r * 6);
+    const sx = P.right ? 1 : -1, sy = P.low ? 1 : -1;
+    const blob = (x, y, R, c, a) => {
+      const g = ctx.createRadialGradient(x, y, 0, x, y, R);
+      g.addColorStop(0, J.rgba(c, a)); g.addColorStop(0.35, J.rgba(c, a * 0.5)); g.addColorStop(1, J.rgba(c, 0));
+      ctx.fillStyle = g; ctx.fillRect(x - R, y - R, R * 2, R * 2);
+    };
+    ctx.save();
+    ctx.globalCompositeOperation = dk ? 'screen' : 'multiply';
+    const A = (dk ? 0.5 : 0.28) * o * breathe, M = Math.max(W, H);
+    const drift = env.ltb * 18 * (P.corner ? 1 : -1);
+    blob((sx > 0 ? W : 0) + sx * M * 0.05, (sy > 0 ? H : 0) * 0.9 + H * 0.05 + drift, M * J.rr(0.42, 0.6, P.seed, 1), c1, A);
+    blob((sx > 0 ? W : 0) - sx * M * 0.02, H * J.rr(0.3, 0.7, P.seed, 2) - drift, M * J.rr(0.22, 0.32, P.seed, 3), c2, A * 0.8);
+    if ((P.v | 0) % 2) {
+      ctx.translate(sx > 0 ? W * 0.82 : W * 0.18, H / 2); ctx.rotate(sx * 14 * DEG);
+      const w = W * 0.12, g = ctx.createLinearGradient(-w, 0, w, 0);
+      g.addColorStop(0, J.rgba(c1, 0)); g.addColorStop(0.5, J.rgba(c1, A * 0.5)); g.addColorStop(1, J.rgba(c1, 0));
+      ctx.fillStyle = g; ctx.fillRect(-w + drift * 0.5, -H, w * 2, H * 2);
+    }
+    ctx.restore();
+  },
+};
+
+/* ボケ玉 — out-of-focus light discs (or aperture hexagons) that pull into focus */
+DEF.bokeh = {
+  name: 'ボケ玉', tags: ['emotional', 'calm', 'pop'], w: 1, layer: 'back', subtle: true,
+  draw(env, bb, P) {
+    const { W, H, sc } = env, u = U(env);
+    const o = outE(env); if (o <= 0.003 || env.lt < 0 || env.pass !== 'main') return;
+    const N = Math.min(18, 8 + (P.n | 0) * 3), hex = (P.v | 0) % 2 === 1, M = Math.min(W, H);
+    const cols = [sc.accent, sc.accent2 || sc.fg, sc.fg];
+    const dk = dark(env);
+    for (let i = 0; i < N; i++) {
+      const r = k => J.r(P.seed, i, k);
+      const f = E.outCubic(J.clamp((env.lt - r(1) * 0.4) / 0.6));
+      if (f <= 0) continue;
+      const R0 = M * (0.025 + r(2) * r(2) * 0.075), R = R0 * (1.5 - 0.5 * f);
+      const x = r(3) * W + Math.sin(env.ltb * 0.5 + r(4) * 6) * 14 * u, y = wrap(r(5) * H - env.ltb * (6 + r(6) * 12) * u, -R0, H + R0 * 2);
+      const c = cols[i % 3], al = (dk ? 0.06 + r(7) * 0.1 : 0.05 + r(7) * 0.07) * f * o;
+      if (hex) {
+        const pts = []; for (let k = 0; k < 6; k++) { const an = (k * 60 + 15) * DEG; pts.push([x + Math.cos(an) * R, y + Math.sin(an) * R]); }
+        polys(env, [pts], c, al);
+        stroke(env, pts, c, 1.4 * u, al * 1.4, false, { close: true });
+      } else {
+        env.circle(x, y, R, c, null, 0, al, false);
+        env.circle(x, y, R * 0.97, null, c, 1.6 * u, al * 1.3, false);
+      }
+    }
+  },
+};
+
+/* 集中線 — manga speed lines rushing in from the edges, stopping short of the lyric */
+DEF.speedCorner = {
+  name: '集中線', tags: ['pop', 'emotional', 'glitch'], w: 0.9, layer: 'front',
+  draw(env, bb0, P) {
+    const bb = getBB(env, bb0), { W, H, sc } = env, u = U(env);
+    const o = outE(env); if (o <= 0.003 || env.lt < 0 || env.pass !== 'main') return;
+    const cx = (bb.x0 + bb.x1) / 2, cy = (bb.y0 + bb.y1) / 2, pad = 30 * u + bh(bb) * 0.2;
+    const A = bw(bb) / 2 * 1.1 + pad, B = bh(bb) / 2 * 1.15 + pad;
+    const N = Math.min(150, 80 + (P.n | 0) * 22), corners = !!P.corner;
+    const pOut = E.inCubic(env.pOut), list = [];
+    for (let i = 0; i < N; i++) {
+      const r = k => J.r(P.seed, i, k);
+      let th = r(1) * TAU;
+      if (corners) { const q = Math.floor(r(2) * 4), base = Math.atan2((q < 2 ? -1 : 1) * H, (q % 2 ? 1 : -1) * W); th = base + (r(3) - 0.5) * 0.7; }
+      const c = Math.cos(th), s = Math.sin(th);
+      const tx = c > 0 ? (W + 4 - cx) / c : c < 0 ? (-4 - cx) / c : 1e9, ty = s > 0 ? (H + 4 - cy) / s : s < 0 ? (-4 - cy) / s : 1e9;
+      const dEdge = Math.min(tx, ty), dIn = superR(A, B, 4, th) + (20 + r(4) * 0.35 * Math.max(0, dEdge - superR(A, B, 4, th))) * u / u;
+      if (dEdge - dIn < 30 * u) continue;
+      const jit = 0.85 + 0.15 * J.r(P.seed, i, env.step);
+      const e = E.outExpo(J.clamp((env.lt - r(5) * 0.15) / 0.3));
+      const tip = J.lerp(dEdge, J.lerp(dEdge, dIn, jit), e) , tipO = J.lerp(tip, dEdge, pOut);
+      if (dEdge - tipO < 4 * u) continue;
+      const wd = (1.2 + r(6) * 4.5) * u, nx = -s * wd, ny = c * wd;
+      const ex = cx + c * dEdge, ey = cy + s * dEdge;
+      list.push([[ex + nx, ey + ny], [ex - nx, ey - ny], [cx + c * tipO, cy + s * tipO]]);
+    }
+    polys(env, list, dark(env) ? sc.fg : sc.ink || sc.fg, 0.8 * o);
+  },
+};
+
+/* 立ち上る粒 — small embers / light motes rising and fading (under the lyric) */
+DEF.risingParticles = {
+  name: '立ち上る粒', tags: ['emotional', 'calm', 'glitch'], w: 0.9, layer: 'back', subtle: true,
+  draw(env, bb, P) {
+    const { W, H, sc } = env, u = U(env);
+    const o = outE(env) * inE(env, 0.45, 0, E.outCubic); if (o <= 0.003 || env.lt < 0 || env.pass !== 'main') return;
+    const N = Math.min(54, 24 + (P.n | 0) * 10), shape = (P.v | 0) % 3;
+    const col = P.accent || shape === 1 ? sc.accent : (dark(env) ? sc.fg : sc.sub);
+    const heads = [[], [], []], trails = [[], [], []], glow = [];
+    for (let i = 0; i < N; i++) {
+      const r = k => J.r(P.seed, i, k);
+      const vy = (40 + r(1) * 90) * u, span = H + 120 * u;
+      const y = H + 60 * u - wrap(r(2) * span + vy * env.ltb, 0, span);
+      const p = J.clamp(1 - y / H), fade = Math.pow(Math.sin(Math.PI * J.clamp(p)), 0.7);
+      if (fade <= 0.05) continue;
+      const ph = r(5) * 6, f = 0.7 + r(4), sw = 14 * u;
+      const x = r(3) * W + Math.sin(env.ltb * f + ph) * sw, dx = Math.cos(env.ltb * f + ph) * f * sw;   // dx: sway velocity
+      const s = (1.6 + r(6) * 2.6) * u, b = fade > 0.66 ? 2 : fade > 0.33 ? 1 : 0, tl = vy * 0.28;
+      if (shape === 2) heads[b].push([[x, y - s * 1.6], [x + s, y], [x, y + s * 1.6], [x - s, y]]);
+      else heads[b].push([x, y, s]);
+      trails[b].push([x, y + s * 1.5, x - dx * tl / vy, y + s * 1.5 + tl]);
+      if (s > 3 * u) glow.push([x, y, s * 3.2]);
+    }
+    dots(env, glow, col, 0.06 * o);
+    const lw = Math.max(1, u);
+    for (let b = 0; b < 3; b++) {
+      segs(env, trails[b], col, lw, [0.08, 0.16, 0.26][b] * o, false, 'round');
+      (shape === 2 ? polys : dots)(env, heads[b], col, [0.25, 0.5, 0.85][b] * o);
+    }
+  },
+};
+
+/* きらめき — four-point glints twinkling just outside the lyric's corners */
+DEF.twinkle = {
+  name: 'きらめき', tags: ['pop', 'emotional', 'calm'], w: 1, layer: 'front',
+  draw(env, bb0, P) {
+    if (env.pass !== 'main') return;
+    const bb = getBB(env, bb0), { W, H, sc } = env, u = U(env);
+    const o = outE(env); if (o <= 0.003 || env.lt < 0) return;
+    const K = Math.min(7, 3 + (P.n | 0) + (P.big ? 1 : 0)), pad = 16 * u + bh(bb) * 0.12;
+    const X0 = bb.x0 - pad, X1 = bb.x1 + pad, Y0 = bb.y0 - pad, Y1 = bb.y1 + pad, per = 2 * (X1 - X0 + Y1 - Y0);
+    const fills = [[], []], lines = [];
+    for (let i = 0; i < K; i++) {
+      const r = k => J.r(P.seed, i, k);
+      let t = (i + r(1) * 0.6) / K * per, x, y;
+      if (t < X1 - X0) { x = X0 + t; y = Y0; } else if ((t -= X1 - X0) < Y1 - Y0) { x = X1; y = Y0 + t; } else if ((t -= Y1 - Y0) < X1 - X0) { x = X1 - t; y = Y1; } else { t -= X1 - X0; x = X0; y = Y1 - t; }
+      x += J.rs(P.seed, i, 2) * 14 * u; y += J.rs(P.seed, i, 3) * 14 * u;
+      x = J.clamp(x, 16 * u, W - 16 * u); y = J.clamp(y, 16 * u, H - 16 * u);
+      if (clearOf(bb, x, y, 4 * u, 1) < 1) continue;
+      const R = (i === 0 ? 30 : 13 + r(4) * 12) * u;
+      const cyc = 1.3 + r(5) * 0.8, ph = ((env.ltb - r(6) * 0.3) / cyc + r(7)) % 1;
+      const intro = E.outBack(J.clamp((env.lt - r(6) * 0.3) / 0.3), 2);
+      const s = Math.min(intro, env.lt > 0.6 ? 0.25 + 0.75 * Math.pow(Math.sin(Math.PI * ph), 2) : intro) * o;
+      if (s <= 0.02) continue;
+      fills[i % 3 === 0 ? 1 : 0].push(glint(x, y, R * s, R * s * 0.2, 0));
+      const L = R * 1.9 * s; lines.push([x - L, y, x + L, y], [x, y - L, x, y + L]);
+    }
+    segs(env, lines, sc.fg, Math.max(1, 0.9 * u), 0.5 * o);
+    polys(env, fills[0], sc.fg, o);
+    polys(env, fills[1], sc.accent, o);
+  },
+};
+
+/* ============================================================
+   hand-drawn
+   ============================================================ */
+
+/* 筆の払い — a dry-brush sweep with bristle streaks and a tapering flick (under the lyric) */
+DEF.brushStroke = {
+  name: '筆の払い', tags: ['emotional', 'editorial', 'pop'], w: 1, layer: 'back',
+  draw(env, bb, P) {
+    const { W, H, sc, ctx } = env, u = U(env);
+    if (env.pass !== 'main' || env.lt < 0) return;
+    const o = outE(env); if (o <= 0.003) return;
+    const v = (P.v | 0) % 3;
+    // colour + opacity chosen so the lyric (sc.fg) keeps >= 3:1 contrast on top of the stroke
+    const cands = v === 1 ? [sc.dim, sc.accent2, sc.sub] : [sc.accent, sc.accent2, sc.ghostA, sc.ghostB, sc.sub, sc.dim];
+    let col = null, al = 0;
+    for (const c of cands.filter(Boolean)) {
+      if (J.contrast(c, sc.bg) < 1.15) continue;
+      for (let a = v === 1 ? 0.9 : 0.55; a >= 0.2; a -= 0.07) if (J.contrast(J.mix(sc.bg, c, a), sc.fg) >= 3) { col = c; al = a; break; }
+      if (col) break;
+    }
+    if (!col) return;
+    al *= o;
+    const T = Math.min(W, H) * J.rr(0.11, 0.16, P.seed, 1);
+    const yc = H * 0.5 + (P.low ? 1 : -1) * H * J.rr(0.0, 0.05, P.seed, 2) + (W < H ? 0 : T * 0.1);
+    const ltr = !!P.right, xa = W * J.rr(0.06, 0.16, P.seed, 3), xb = W * J.rr(0.84, 0.95, P.seed, 4);
+    const tilt = J.rs(P.seed, 5) * T * 0.35, bow = J.rs(P.seed, 6) * T * 0.25;
+    const head = E.outCubic(J.clamp(env.lt / 0.5)), K = 22, S = 26;
+    ctx.save(); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    ctx.globalAlpha = al; ctx.strokeStyle = col;
+    // bristles: all in one path per width band, so overlaps never darken (no alpha build-up)
+    const bands = [[], []];
+    for (let j = 0; j < K; j++) {
+      const f = j / (K - 1) - 0.5, r = k => J.r(P.seed, j, k);
+      const edge = Math.abs(f) * 2;
+      const t0 = r(1) * 0.05 + edge * edge * 0.06, t1 = 1 - edge * J.rr(0.12, 0.4, P.seed, j, 2) - r(3) * 0.06;
+      const te = Math.min(t1, head);
+      if (te <= t0) continue;
+      const gapAt = r(4) < 0.45 ? J.rr(0.55, 0.9, P.seed, j, 5) : 2, gapL = 0.03 + r(6) * 0.05;
+      const pl = []; let cur = null;
+      for (let k = 0; k <= S; k++) {
+        const t = t0 + (te - t0) * k / S;
+        if (t > gapAt && t < gapAt + gapL) { cur = null; continue; }
+        const tt = ltr ? t : 1 - t, x = J.lerp(xa, xb, tt);
+        const taper = 1 - Math.pow(t, 3) * 0.55;
+        const y = yc + tilt * (tt - 0.5) + bow * Math.sin(tt * Math.PI) + f * T * taper + J.rs(P.seed, j, k, 8) * 0.8 * u;
+        if (!cur) { cur = []; pl.push(cur); }
+        cur.push([x, y]);
+      }
+      bands[edge > 0.6 || r(7) < 0.3 ? 1 : 0].push(...pl);
+    }
+    bands.forEach((list, bi) => {
+      ctx.lineWidth = T / K * (bi ? 1.3 : 2.2);
+      ctx.beginPath();
+      for (const pts of list) { if (pts.length < 2) continue; ctx.moveTo(pts[0][0], pts[0][1]); for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]); }
+      ctx.stroke();
+    });
+    ctx.restore();
+  },
+};
+
+/* マスキングテープ — translucent tape pieces pinning the lyric's corners */
+DEF.tapePieces = {
+  name: 'マスキングテープ', tags: ['pop', 'emotional', 'editorial'], w: 0.9, layer: 'front',
+  draw(env, bb0, P) {
+    const bb = getBB(env, bb0), { sc, ctx } = env, u = U(env);
+    if (env.pass !== 'main' || env.lt < 0) return;
+    const o = outE(env); if (o <= 0.003) return;
+    const Lt = J.clamp(Math.min(env.W, env.H) * 0.115, 90 * u, 150 * u) * (0.9 + P.r * 0.2), Ht = Lt * 0.4, v = (P.v | 0) % 3;
+    const cs = P.big ? [[-1, -1], [1, -1], [1, 1], [-1, 1]] : P.right ? [[1, -1], [-1, 1]] : [[-1, -1], [1, 1]];
+    const col = [sc.accent2 && J.contrast(sc.accent2, sc.bg) > 1.6 ? sc.accent2 : sc.sub, sc.accent, sc.sub][v];
+    cs.forEach(([sx, sy], k) => {
+      const q = J.clamp((env.lt - 0.08 - k * 0.1) / 0.25); if (q <= 0) return;
+      const eq = E.outCubic(q), X = sx < 0 ? bb.x0 : bb.x1, Y = sy < 0 ? bb.y0 : bb.y1;
+      const cx = X + sx * Ht * 0.55, cy = Y + sy * Ht * 0.55;
+      const ang = (-sx * sy * 40 + J.rs(P.seed, k, 1) * 10 + (1 - eq) * 10 * sx) * DEG, s = 1 + 0.2 * (1 - eq);
+      ctx.save(); ctx.translate(cx, cy); ctx.rotate(ang); ctx.scale(s, s);
+      const hl = Lt / 2, hh = Ht / 2, teeth = 5, pts = [];
+      for (let i = 0; i <= teeth; i++) pts.push([-hl + (i % 2 ? 3 : 0) * u + J.rs(P.seed, k, i, 2) * 2 * u, -hh + i / teeth * Ht]);
+      for (let i = teeth; i >= 0; i--) pts.push([hl - (i % 2 ? 3 : 0) * u + J.rs(P.seed, k, i, 3) * 2 * u, -hh + i / teeth * Ht]);
+      polys(env, [pts], col, 0.62 * eq * o);
+      if (v !== 1) {                                     // printed stripes on the tape
+        ctx.save(); ctx.beginPath(); ctx.rect(-hl + 3 * u, -hh, Lt - 6 * u, Ht); ctx.clip();
+        const list = []; for (let x = -hl - Ht; x < hl + Ht; x += 9 * u) list.push([x, hh, x + Ht, -hh]);
+        segs(env, list, dark(env) ? sc.bg : sc.fg, 2 * u, 0.14 * eq * o);
+        ctx.restore();
+      }
+      ctx.restore();
+    });
+  },
+};
+
+/* 手描きの囲み — a loose hand-drawn loop around the lyric */
+function handLoop(env, bb, P, turns) {
+  const u = U(env), { W, H } = env, pad = 14 * u + Math.min(bw(bb), bh(bb)) * 0.08;
+  const hw = bw(bb) / 2, hh = bh(bb) / 2, cx = (bb.x0 + bb.x1) / 2, cy = (bb.y0 + bb.y1) / 2;
+  const lx = Math.max(hw * 0.9, Math.min(cx, W - cx) - 10 * u), ly = Math.max(hh * 0.9, Math.min(cy, H - cy) - 10 * u);
+  let A = Math.min(hw * 1.22 + pad, lx), B = Math.min(hh * 1.22 + pad, ly);
+  // keep the lyric's corners inside the loop (a loose ring may graze them when the screen is tight)
+  if ((hw / A) ** 2 + (hh / B) ** 2 > 1) {
+    if (A < hw * 1.22 + pad) B = Math.min(ly, hh / Math.sqrt(Math.max(0.06, 1 - (hw / A) ** 2)) * 0.96 + pad * 0.3);
+    else A = Math.min(lx, hw / Math.sqrt(Math.max(0.06, 1 - (hh / B) ** 2)) * 0.96 + pad * 0.3);
+  }
+  const th0 = (P.right ? -0.3 : 0.3) * Math.PI - Math.PI / 2, dir = P.right ? 1 : -1, M = 140, pts = [], tilt = J.rs(P.seed, 1) * 2 * DEG;
+  for (let i = 0; i <= M; i++) {
+    const t = i / M, th = th0 + dir * t * turns * TAU;
+    const k = 1 + 0.03 * J.noise1(t * 6 + (P.seed % 97), P.seed) + 0.05 * Math.max(0, t * turns - 0.85);
+    const x = Math.cos(th) * A * k, y = Math.sin(th) * B * k;
+    pts.push([cx + x * Math.cos(tilt) - y * Math.sin(tilt), cy + x * Math.sin(tilt) + y * Math.cos(tilt)]);
+  }
+  return pts;
+}
+DEF.scribbleCircle = {
+  name: '手描きの囲み', tags: ['pop', 'emotional', 'editorial'], w: 1, layer: 'front',
+  draw(env, bb0, P) {
+    if (env.pass !== 'main') return;
+    const bb = getBB(env, bb0), { sc } = env, u = U(env);
+    const o = outE(env); if (o <= 0.003 || env.lt < 0) return;
+    const pts = handLoop(env, bb, P, (P.v | 0) % 2 ? 1.85 : 1.12);
+    const e = E.inOutCubic(J.clamp((env.lt - 0.05) / 0.6));
+    stroke(env, part(pts, 0, e), P.accent || !dark(env) ? sc.accent : sc.fg, 3 * u, 0.95 * o, false, { cap: 'round', join: 'round' });
+  },
+};
+
+/* 手描き下線 — a hand-drawn underline: a double swipe, a wavy line or a zig-zag scribble */
+DEF.scribbleUnder = {
+  name: '手描き下線', tags: ['pop', 'emotional', 'editorial'], w: 1.1, layer: 'front',
+  draw(env, bb0, P) {
+    if (env.pass !== 'main') return;
+    const bb = getBB(env, bb0), { sc } = env, u = U(env);
+    const o = outE(env); if (o <= 0.003 || env.lt < 0) return;
+    const vert = bh(bb) > bw(bb) * 1.3, v = (P.v | 0) % 3;
+    const L0 = vert ? bb.y0 : bb.x0, L1 = vert ? bb.y1 : bb.x1, len = L1 - L0;
+    const base = vert ? bb.x1 + 14 * u + bw(bb) * 0.1 : bb.y1 + 14 * u + bh(bb) * 0.14;
+    const map = ([a, c]) => (vert ? [base + c, a] : [a, base + c]);
+    const n = (t, k) => J.noise1(t * 3 + k * 7, P.seed) * 3 * u;
+    const strokes = [];
+    if (v === 0) {
+      const s1 = [], s2 = [];
+      for (let i = 0; i <= 24; i++) { const t = i / 24; s1.push([L0 - 8 * u + (len + 16 * u) * t, Math.sin(t * Math.PI) * 5 * u + n(t, 1) - t * 4 * u]); }
+      for (let i = 0; i <= 16; i++) { const t = i / 16; s2.push([L0 + len * 0.18 + len * 0.78 * t, 11 * u + Math.sin(t * Math.PI) * 4 * u + n(t, 2)]); }
+      strokes.push(s1, s2);
+    } else if (v === 1) {
+      const s = [], lam = J.clamp(len / 22, 30 * u, 64 * u);
+      for (let x = 0; x <= len + 0.1; x += 5 * u) s.push([L0 + x, Math.sin(x / lam * TAU) * 5 * u + n(x / len, 3)]);
+      strokes.push(s);
+    } else {
+      const s = [], passes = 5;
+      for (let i = 0; i <= passes; i++) { const t = i / passes; s.push([L0 + (i % 2 ? len * 0.96 : len * 0.04) + J.rs(P.seed, i, 4) * 8 * u, t * 14 * u + n(t, 5)]); }
+      strokes.push(s);
+    }
+    const col = P.accent || !dark(env) ? sc.accent : sc.fg;
+    strokes.forEach((s, k) => {
+      const e = E.inOutCubic(J.clamp((env.lt - 0.05 - k * 0.28) / (v === 2 ? 0.55 : 0.35)));
+      stroke(env, part(s.map(map), 0, e), col, (k ? 2.6 : 3.4) * u, 0.95 * o, false, { cap: 'round', join: 'round' });
+    });
+  },
+};
+
+/* 取り消し線 — a small "draft" word beside the lyric, struck out by hand */
+DEF.crossOut = {
+  name: '推敲の走り書き', tags: ['editorial', 'emotional'], w: 0.4, layer: 'front',
+  draw(env, bb0, P) {
+    if (env.pass !== 'main') return;
+    const bb = getBB(env, bb0), { sc } = env, u = U(env);
+    const o = outE(env); if (o <= 0.003 || env.lt < 0) return;
+    const txt = String(env.cut.text || '').replace(/\s+/g, '');
+    const arr = [...txt]; if (arr.length < 1) return;
+    const w0 = ((env.cut.words && env.cut.words[0]) || '').replace(/\s+/g, '');
+    const word = [...w0].length >= 2 && [...w0].length <= 4 ? w0 : arr.slice(0, Math.min(arr.length, 2 + (P.v | 0) % 3)).join('');
+    const font = serifF(env), fs = J.clamp(bh(bb) * 0.3, 22 * u, 46 * u);
+    const tw = textW(word, font, fs, 0.1);
+    const sp = nearBB(env, bb, tw + 24 * u, fs * 1.8, Object.assign({}, P, { low: false }), 16 * u);
+    const cx = sp.cx, cy = sp.cy, a = o * (sp.ok ? 1 : 0.4);
+    label(env, word, cx, cy, { font, size: fs, align: 'center', color: sc.sub, alpha: a * inE(env, 0.2), track: 0.1 });
+    const col = sc.accent, x0 = cx - tw / 2 - 6 * u, x1 = cx + tw / 2 + 6 * u;
+    const strikes = (P.v | 0) % 2 ? [[[x0, cy - fs * 0.05], [x1, cy - fs * 0.12]], [[x0 + 4 * u, cy + fs * 0.1], [x1 - 2 * u, cy + fs * 0.02]]]
+      : [(() => { const s = []; for (let i = 0; i <= 6; i++) s.push([J.lerp(x0, x1, i / 6), cy + (i % 2 ? -1 : 1) * fs * 0.28]); return s; })()];
+    strikes.forEach((s, k) => stroke(env, part(s, 0, E.inOutCubic(J.clamp((env.lt - 0.3 - k * 0.14) / 0.25))), col, 2.4 * u, 0.95 * a, false, { cap: 'round', join: 'round' }));
+    // a little hand-drawn arrow to the nearest edge of the lyric
+    const e3 = E.outCubic(J.clamp((env.lt - 0.6) / 0.3)); if (e3 <= 0) return;
+    let c1, c3;
+    if (cy + fs * 0.6 < bb.y0) { c1 = [cx + tw * 0.25, cy + fs * 0.75]; c3 = [J.clamp(cx + tw * 0.35, bb.x0 + 10 * u, bb.x1 - 10 * u), bb.y0 - 6 * u]; }
+    else if (cy - fs * 0.6 > bb.y1) { c1 = [cx + tw * 0.25, cy - fs * 0.75]; c3 = [J.clamp(cx + tw * 0.35, bb.x0 + 10 * u, bb.x1 - 10 * u), bb.y1 + 6 * u]; }
+    else if (cx < bb.x0) { c1 = [cx + tw / 2 + 8 * u, cy + fs * 0.3]; c3 = [bb.x0 - 6 * u, J.clamp(cy + fs, bb.y0 + 10 * u, bb.y1 - 10 * u)]; }
+    else { c1 = [cx - tw / 2 - 8 * u, cy + fs * 0.3]; c3 = [bb.x1 + 6 * u, J.clamp(cy + fs, bb.y0 + 10 * u, bb.y1 - 10 * u)]; }
+    const dd = Math.hypot(c3[0] - c1[0], c3[1] - c1[1]);
+    if (dd > 14 * u && dd < 260 * u) {
+      const nx = -(c3[1] - c1[1]) / dd, ny = (c3[0] - c1[0]) / dd, bend = dd * 0.25;
+      const c2 = [(c1[0] + c3[0]) / 2 + nx * bend, (c1[1] + c3[1]) / 2 + ny * bend];
+      const pts = []; for (let i = 0; i <= 12; i++) { const t = i / 12; pts.push([(1 - t) * (1 - t) * c1[0] + 2 * t * (1 - t) * c2[0] + t * t * c3[0], (1 - t) * (1 - t) * c1[1] + 2 * t * (1 - t) * c2[1] + t * t * c3[1]]); }
+      stroke(env, part(pts, 0, e3), col, 2 * u, 0.9 * a, false, { cap: 'round', join: 'round' });
+      if (e3 > 0.95) { const p = pts[pts.length - 1], q = pts[pts.length - 3], an = Math.atan2(p[1] - q[1], p[0] - q[0]), L = 9 * u; stroke(env, [[p[0] - Math.cos(an - 0.5) * L, p[1] - Math.sin(an - 0.5) * L], p, [p[0] - Math.cos(an + 0.5) * L, p[1] - Math.sin(an + 0.5) * L]], col, 2 * u, 0.9 * a, false, { cap: 'round', join: 'round' }); }
+    }
+  },
+};
+
+/* 蛍光マーカー — a highlighter swipe under the lower half of each lyric line (screen / multiply, so glyphs stay crisp) */
+DEF.highlightMark = {
+  name: '蛍光マーカー', tags: ['pop', 'editorial', 'emotional'], w: 1, layer: 'front',
+  draw(env, bb0, P) {
+    const bb = getBB(env, bb0), { sc, ctx } = env, u = U(env);
+    if (env.pass !== 'main' || env.lt < 0) return;
+    const o = outE(env); if (o <= 0.003) return;
+    const dk = dark(env);
+    // marker colour: visible on the background AND clearly different from the text colour
+    const cands = [sc.accent, sc.accent2, sc.ghostA, sc.ghostB, sc.sub].filter(Boolean);
+    // light text → screen a lighter colour; dark text → multiply a darker one (the glyphs themselves stay untouched)
+    const lighten = J.lum(sc.fg) > J.lum(sc.bg), lb = J.lum(sc.bg);
+    const side = c => (lighten ? J.lum(c) > lb + 0.06 : J.lum(c) < lb - 0.06);
+    const pool = cands.filter(side);
+    let col = pool.find(c => J.contrast(c, sc.fg) >= 1.6), weak = 1;
+    if (!col) { if (!pool.length) return; col = pool.sort((x, y) => J.contrast(y, sc.fg) - J.contrast(x, sc.fg))[0]; weak = 0.7; }
+    const vert = bh(bb) > bw(bb) * 1.25;
+    // group glyph boxes into lines (or columns)
+    let lines = [];
+    if (bb.boxes && bb.boxes.length && bb.cx != null) {
+      const bx = bb.boxes.map(b => ({ x0: bb.cx + b.x - b.w / 2, x1: bb.cx + b.x + b.w / 2, y0: bb.cy + b.y - b.h / 2, y1: bb.cy + b.y + b.h / 2 }));
+      for (const b of bx) {
+        const key = vert ? (b.x0 + b.x1) / 2 : (b.y0 + b.y1) / 2, sz = vert ? b.x1 - b.x0 : b.y1 - b.y0;
+        let L = lines.find(l => Math.abs(l.k - key) < sz * 0.4);
+        if (!L) { L = { k: key, x0: b.x0, x1: b.x1, y0: b.y0, y1: b.y1 }; lines.push(L); }
+        else { L.x0 = Math.min(L.x0, b.x0); L.x1 = Math.max(L.x1, b.x1); L.y0 = Math.min(L.y0, b.y0); L.y1 = Math.max(L.y1, b.y1); }
+      }
+      lines.sort((a, b) => (vert ? b.k - a.k : a.k - b.k));
+    }
+    if (!lines.length) lines = [{ x0: bb.x0, x1: bb.x1, y0: bb.y0, y1: bb.y1 }];
+    ctx.save();
+    ctx.globalCompositeOperation = lighten ? 'screen' : 'multiply';
+    lines.slice(0, 4).forEach((L, k) => {
+      const e = E.inOutCubic(J.clamp((env.lt - 0.1 - k * 0.22) / 0.4)); if (e <= 0) return;
+      const pts = [], s = vert ? L.x1 - L.x0 : L.y1 - L.y0, M = 14;
+      const a0 = (vert ? L.y0 : L.x0) - s * 0.12, a1 = (vert ? L.y1 : L.x1) + s * 0.12, aE = J.lerp(a0, a1, e);
+      const c0 = vert ? L.x0 + s * 0.52 : L.y0 + s * 0.46, c1 = vert ? L.x1 + s * 0.06 : L.y1 + s * 0.06;
+      const sl = s * 0.18;
+      for (let i = 0; i <= M; i++) { const t = i / M, a = J.lerp(a0 + sl, aE, t); pts.push(vert ? [c1 + J.noise1(t * 4, P.seed) * 1.5 * u, a] : [a, c0 + J.noise1(t * 4, P.seed) * 1.5 * u]); }
+      for (let i = M; i >= 0; i--) { const t = i / M, a = J.lerp(a0, aE - (e < 1 ? 0 : sl), t); pts.push(vert ? [c0 + J.noise1(t * 4 + 9, P.seed) * 1.5 * u, a] : [a, c1 + J.noise1(t * 4 + 9, P.seed) * 1.5 * u]); }
+      polys(env, [pts], col, (dk ? 0.6 : 0.62) * o * weak);
+    });
+    ctx.restore();
+  },
+};
+
+/* ハートと星 — little hearts / stars popping around the lyric */
+DEF.heartsStars = {
+  name: 'ハートと星', tags: ['pop', 'emotional'], w: 0.9, layer: 'front',
+  draw(env, bb0, P) {
+    const bb = getBB(env, bb0), { W, H, sc } = env, u = U(env);
+    const o = outE(env); if (o <= 0.003 || env.lt < 0) return;
+    const K = Math.min(7, 3 + (P.n | 0) + (P.big ? 1 : 0)), v = (P.v | 0) % 3, pad = 26 * u + bh(bb) * 0.15;
+    const X0 = bb.x0 - pad, X1 = bb.x1 + pad, Y0 = bb.y0 - pad, Y1 = bb.y1 + pad, per = 2 * (X1 - X0 + Y1 - Y0);
+    const cols = [sc.accent, sc.fg, sc.accent2 && J.contrast(sc.accent2, sc.bg) > 1.8 ? sc.accent2 : sc.accent];
+    for (let i = 0; i < K; i++) {
+      const r = k => J.r(P.seed, i, k);
+      let t = ((i + 0.3 + r(1) * 0.4) / K) * per, x, y;
+      if (t < X1 - X0) { x = X0 + t; y = Y0; } else if ((t -= X1 - X0) < Y1 - Y0) { x = X1; y = Y0 + t; } else if ((t -= Y1 - Y0) < X1 - X0) { x = X1 - t; y = Y1; } else { t -= X1 - X0; x = X0; y = Y1 - t; }
+      x = J.clamp(x, 24 * u, W - 24 * u); y = J.clamp(y, 24 * u, H - 24 * u);
+      if (clearOf(bb, x, y, 6 * u, 1) < 1) continue;
+      const q = E.outBack(J.clamp((env.lt - 0.05 - i * 0.07) / 0.3), 2.4) * (1 - E.inCubic(env.pOut));
+      if (q <= 0.01) continue;
+      const s = (i === 0 ? 36 : 18 + r(2) * 14) * u * q;
+      const yy = y + Math.sin(env.ltb * 3 + i * 1.7) * 3 * u, rot = Math.sin(env.ltb * 2 + i) * 10 + J.rs(P.seed, i, 3) * 15;
+      const isHeart = v === 0 || (v === 2 && i % 2 === 0);
+      let pts = isHeart ? heart(0, 0, s) : star5(0, 0, s, s * 0.45);
+      const c = Math.cos(rot * DEG), sn = Math.sin(rot * DEG);
+      pts = pts.map(([px, py]) => [x + px * c - py * sn, yy + px * sn + py * c]);
+      const col = cols[i % 3];
+      if (r(4) < 0.35) stroke(env, pts, col, 2.2 * u, o, false, { close: true, join: 'round' });
+      else polys(env, [pts], col, o, true);
+    }
+  },
+};
+
+/* ============================================================
+   type ornaments
+   ============================================================ */
+
+/* 透かし大漢字 — one character of the lyric, huge and dim, cropped by the screen edge */
+DEF.watermarkKanji = {
+  name: '透かし大漢字', tags: ['editorial', 'emotional', 'calm'], w: 1, layer: 'back',
+  draw(env, bb, P) {
+    if (env.pass !== 'main') return;
+    const { W, H, sc } = env, u = U(env);
+    const o = outE(env); if (o <= 0.003 || env.lt < 0) return;
+    const ch = lyricChar(env, P.v); if (!ch) return;
+    const e = E.outCubic(J.clamp(env.lt / 0.6));
+    const S = Math.min(H * 0.86, W * 0.92) * (1.06 - 0.06 * e);
+    const x = P.right ? W - S * 0.3 : S * 0.3, y = H * 0.5 + (P.low ? 1 : -1) * H * 0.06 - env.ltb * 5 * u;
+    const outline = (P.v | 0) % 2 === 1;
+    const font = (P.v | 0) % 3 === 0 ? env.st.fonts.display[0] : serifF(env);
+    if (outline) env.draw({ text: ch, font, size: S, x, y, color: sc.sub, fill: false, stroke: 1.6 * u, alpha: 0.32 * e * o, ghost: false });
+    else env.draw({ text: ch, font, size: S, x, y, color: sc.dim, alpha: e * o, ghost: false });
+  },
+};
+
+/* 縦書き帯 — the whole lyric line set small and vertical at a screen edge, with a hairline rule */
+DEF.verticalStrip = {
+  name: '縦書き帯', tags: ['editorial', 'calm', 'emotional'], w: 1, layer: 'front',
+  draw(env, bb0, P) {
+    if (env.pass !== 'main') return;
+    const bb = getBB(env, bb0), { W, H, sc } = env, u = U(env), m = MG(env);
+    const o = outE(env); if (o <= 0.003 || env.lt < 0) return;
+    const all = [...String(env.cut.lineText || env.cut.text || '').replace(/\s+/g, '　')].slice(0, 26);
+    if (!all.join('').trim()) return;
+    const fs = J.clamp(Math.min(W, H) * 0.022, 15 * u, 24 * u), track = 0.28, step = fs * (1 + track), clear = 44 * u;
+    const font = (P.v | 0) % 2 ? serifF(env) : bodyF(env);
+    // pick the edge / end with the most room (the strip never approaches the lyric)
+    let best = null;
+    for (const right of [!!P.right, !P.right]) for (const top of [!P.low, !!P.low]) {
+      const x = right ? W - m * 0.95 : m * 0.95, hClear = x + fs * 1.8 < bb.x0 - clear || x - fs * 1.8 > bb.x1 + clear;
+      const y0 = top ? m * 1.6 + fs : null, yEnd = top ? null : H - m * 1.3;
+      const avail = hClear ? H - m * 2.9 - fs : top ? bb.y0 - clear - y0 : yEnd - (bb.y1 + clear);
+      const n = Math.min(all.length, Math.floor(avail / step));
+      if (n >= 4 && (!best || n > best.n + 1)) best = { right, top, x, y0, yEnd, n };
+    }
+    if (!best) return;
+    const chars = all.slice(0, best.n), text = chars.join(''), th = best.n * step - fs * track;
+    const y0 = best.top ? best.y0 : best.yEnd - th, x = best.x;
+    const shown = Math.ceil(best.n * J.clamp((env.lt - 0.08) / 0.55));
+    if (shown > 0) env.draw({ text: chars.slice(0, shown).join(''), font, size: fs, x, y: y0, vertical: true, align: 'left', track, color: sc.fg, alpha: 0.9 * o, ghost: false });
+    const rx = x + (best.right ? -1 : 1) * fs * 1.1, e = E.outExpo(J.clamp(env.lt / 0.6));
+    stroke(env, [[rx, y0 - fs * 0.2], [rx, y0 - fs * 0.2 + (th + fs * 0.4) * e]], sc.sub, Math.max(1, u), 0.7 * o);
+    env.rect(rx - 2 * u, y0 - fs * 0.2 - 12 * u, 4 * u, 8 * u, sc.accent, o * e, false);
+    label(env, pad2((env.cut.line | 0) + 1), x, y0 - fs * 1.6, { size: FS(env) * 0.75, align: 'center', alpha: o * e });
+  },
+};
+
+/* ローマ字 — a thin, widely-tracked latin line under the lyric that decodes letter by letter */
+const AZ = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+DEF.romajiLine = {
+  name: 'ローマ字', tags: ['editorial', 'calm', 'graphic'], w: 1, layer: 'front',
+  draw(env, bb0, P) {
+    if (env.pass !== 'main') return;
+    const bb = getBB(env, bb0), { W, H, sc } = env, u = U(env), m = MG(env);
+    const o = outE(env); if (o <= 0.003 || env.lt < 0) return;
+    const raw = String(env.cut.text || '').replace(/\s+/g, ' ').trim(); if (!raw) return;
+    let str = env.cut.note ? String(env.cut.note) : null;
+    if (!str) { const rj = J.romaji(raw.replace(/[、。！？!?,.・「」]/g, ' ')); str = rj ? rj.toUpperCase().replace(/\s+/g, ' ').trim() : [...raw].filter(c => c.trim()).slice(0, 6).map(c => 'U+' + c.codePointAt(0).toString(16).toUpperCase()).join(' '); }
+    const font = (P.v | 0) % 2 ? bodyF(env) : monoF(env), track = 0.34;
+    let fs = J.clamp(Math.min(W, H) * 0.018, 12 * u, 20 * u);
+    const maxW = Math.min(W - m * 2.4, Math.max(bw(bb) * 1.15, W * 0.4));
+    let tw = textW(str, font, fs, track);
+    if (tw > maxW) { fs = Math.max(10 * u, fs * maxW / tw); tw = textW(str, font, fs, track); }
+    while (tw > maxW && str.length > 4) { str = str.slice(0, -2); tw = textW(str + '...', font, fs, track); if (tw <= maxW) { str += '...'; break; } }
+    const gap = 18 * u + bh(bb) * 0.1;
+    let below = !!P.low, y = below ? bb.y1 + gap + fs * 0.5 : bb.y0 - gap - fs * 0.5;
+    if (y < m * 0.6 || y > H - m * 0.6) { below = !below; y = below ? bb.y1 + gap + fs * 0.5 : bb.y0 - gap - fs * 0.5; }
+    const cx = J.clamp((bb.x0 + bb.x1) / 2, m + tw / 2, W - m - tw / 2);
+    const chars = [...str], n = chars.length;
+    const out = chars.map((c, i) => {
+      if (c === ' ') return ' ';
+      const ti = 0.06 + i / Math.max(1, n) * 0.5;
+      if (env.lt >= ti) return c;
+      if (env.lt < ti - 0.22) return ' ';
+      return AZ[J.h(P.seed, i, env.step) % 26];
+    }).join('');
+    // keep glyph positions stable: draw with left alignment from the final string's start
+    label(env, out, cx - tw / 2, y, { font, size: fs, color: sc.sub, alpha: o * E.outCubic(J.clamp(env.lt / 0.2)), track });
+    const e = E.outExpo(J.clamp((env.lt - 0.1) / 0.5)), hl = 36 * u * e, g = 14 * u;
+    segs(env, [[cx - tw / 2 - g - hl, y, cx - tw / 2 - g, y], [cx + tw / 2 + g, y, cx + tw / 2 + g + hl, y]], P.accent ? sc.accent : sc.sub, Math.max(1, u), 0.8 * o);
+  },
+};
+
+/* 隅付き括弧 — bold 【 】 lenticular brackets clasping the lyric (︻ ︼ for vertical text) */
+function lentil(xo, yT, yB, aw, tb, side) {           // xo = outer straight edge; side -1 = 【 (tips to the right), 1 = 】
+  const pts = [[xo, yT], [xo - side * aw, yT]], M = 16, h = yB - yT;
+  for (let i = 1; i < M; i++) { const t = i / M, b = Math.pow(Math.sin(t * Math.PI), 0.7); pts.push([xo - side * (aw - (aw - tb) * b), yT + h * t]); }
+  pts.push([xo - side * aw, yB], [xo, yB]);
+  return pts;
+}
+DEF.bracketsJP = {
+  name: '隅付き括弧', tags: ['pop', 'graphic', 'editorial'], w: 1, layer: 'front',
+  draw(env, bb0, P) {
+    const bb = getBB(env, bb0), { W, H, sc } = env, u = U(env);
+    const o = outE(env); if (o <= 0.003 || env.lt < 0) return;
+    const e = E.outExpo(J.clamp(env.lt / 0.45)), pOut = E.inCubic(env.pOut), sl = (1 - e + pOut * 0.6) * 60 * u;
+    const vert = bh(bb) > bw(bb) * 1.25, col = P.accent ? sc.accent : sc.fg, a = o * J.clamp(env.lt / 0.12);
+    if (!vert) {
+      const h = J.clamp(bh(bb) * 1.08 + 16 * u, 40 * u, H * 0.6) * (0.5 + 0.5 * e), aw = Math.min(h * 0.24, 26 * u + Math.min(W, H) * 0.028), tb = aw * 0.3, gap = 12 * u + bh(bb) * 0.05;
+      const yc = (bb.y0 + bb.y1) / 2;
+      const xl = Math.max(bb.x0 - gap, aw + 6 * u), xr = Math.min(bb.x1 + gap, W - aw - 6 * u);
+      polys(env, [lentil(xl - aw - sl, yc - h / 2, yc + h / 2, aw, tb, -1), lentil(xr + aw + sl, yc - h / 2, yc + h / 2, aw, tb, 1)], col, a, true);
+    } else {
+      const wv = J.clamp(bw(bb) * 1.05 + 16 * u, 40 * u, W * 0.6) * (0.5 + 0.5 * e), aw = Math.min(wv * 0.24, 26 * u + Math.min(W, H) * 0.028), tb = aw * 0.3, gap = 12 * u + bw(bb) * 0.05;
+      const xc = (bb.x0 + bb.x1) / 2, xL = xc - wv / 2, M = 16;
+      const yt = Math.max(bb.y0 - gap, aw + 6 * u) - sl, yb = Math.min(bb.y1 + gap, H - aw - 6 * u) + sl;
+      const mk = (yi, dir) => { const p = [[xL, yi + dir * aw], [xL, yi]]; for (let i = 1; i < M; i++) { const t = i / M, b = Math.pow(Math.sin(t * Math.PI), 0.7); p.push([xL + wv * t, yi + dir * (aw - tb) * b]); } p.push([xL + wv, yi], [xL + wv, yi + dir * aw]); return p; };
+      polys(env, [mk(yt, -1), mk(yb, 1)], col, a, true);
+    }
+  },
+};
+
+/* 落款 — a red seal stamp with one character of the lyric, pressed beside it */
+DEF.seal = {
+  name: '落款', tags: ['editorial', 'emotional', 'calm'], w: 0.9, layer: 'front',
+  draw(env, bb0, P) {
+    if (env.pass !== 'main') return;
+    const bb = getBB(env, bb0), { sc, ctx } = env, u = U(env);
+    const o = outE(env); if (o <= 0.003 || env.lt < 0.08) return;
+    const ch = lyricChar(env, 3 + (P.v | 0)); if (!ch) return;
+    const S = J.clamp(Math.min(env.W, env.H) * 0.074, 48 * u, 92 * u);
+    const sp = nearBB(env, bb, S * 1.3, S * 1.3, Object.assign({}, P, { right: P.v % 3 !== 2, low: true }), 14 * u);
+    const p = J.clamp((env.lt - 0.08) / 0.3), q = E.outCubic(p), a = J.clamp(p * 4) * o * (sp.ok ? 1 : 0.4);
+    const s = J.lerp(1.5, 1, q), rot = (J.rs(P.seed, 1) * 5 - (1 - q) * 12) * DEG, round = (P.v | 0) % 2 === 1;
+    ctx.save(); ctx.translate(sp.cx, sp.cy); ctx.rotate(rot); ctx.scale(s, s);
+    const h = S / 2, pts = [];
+    if (round) { for (let i = 0; i < 28; i++) { const an = i / 28 * TAU, r = h * (1 + J.rs(P.seed, i, 2) * 0.025); pts.push([Math.cos(an) * r, Math.sin(an) * r]); } }
+    else { const c = [[-h, -h], [h, -h], [h, h], [-h, h]]; for (let k = 0; k < 4; k++) { const p0 = c[k], p1 = c[(k + 1) % 4]; for (let i = 0; i < 4; i++) { const t = i / 4, j = J.rs(P.seed, k, i, 3) * 1.3 * u; pts.push([J.lerp(p0[0], p1[0], t) + (k % 2 ? j : 0), J.lerp(p0[1], p1[1], t) + (k % 2 ? 0 : j)]); } } }
+    polys(env, [pts], sc.accent, a * 0.95, false);
+    if (env.pass === 'main') {
+      const inner = (P.v | 0) % 3 === 2;
+      if (inner) { if (round) env.circle(0, 0, h * 0.84, null, sc.bg, 1.6 * u, a, false); else stroke(env, [[-h * 0.84, -h * 0.84], [h * 0.84, -h * 0.84], [h * 0.84, h * 0.84], [-h * 0.84, h * 0.84]], sc.bg, 1.6 * u, a, false, { close: true }); }
+      env.draw({ text: ch, font: serifF(env) === 'mincho_light' ? 'mincho_bold' : serifF(env), size: S * 0.62, x: 0, y: S * 0.02, color: sc.bg, alpha: a, ghost: false });
+      const sp2 = []; for (let i = 0; i < 9; i++) sp2.push([J.rs(P.seed, i, 5) * h * 0.9, J.rs(P.seed, i, 6) * h * 0.9, (0.6 + J.r(P.seed, i, 7) * 1.6) * u]);
+      dots(env, sp2, sc.bg, a * 0.7);
+    }
+    ctx.restore();
+  },
+};
+
+/* ============================================================ registration */
+for (const k of Object.keys(DEF)) J.register('decor', k, DEF[k], PK);
+})();
+
+// src/11p_enter.js
+/* JIZURA pack: enter — 40 extra entrances (glyph masks, flips, squash & stretch, graphic wipes, glitch, neon, stamps) */
+(() => {
+'use strict';
+const E = J.E;
+const P = 'enter';
+const DEG = J.DEG, TAU = J.TAU, PI = Math.PI;
+const clamp = J.clamp, lerp = J.lerp;
+const HIDE = Object.freeze({ hide: true });
+
+/* ---------------- easing ---------------- */
+const oQuart = x => 1 - Math.pow(1 - clamp(x), 4);
+const oQuint = x => 1 - Math.pow(1 - clamp(x), 5);
+const ioQuart = x => { x = clamp(x); return x < 0.5 ? 8 * x * x * x * x : 1 - Math.pow(-2 * x + 2, 4) / 2; };
+const oBack = (x, s) => E.outBack(clamp(x), s);
+
+/* ---------------- stagger ---------------- */
+// k = 0..1 order fraction of a glyph, spread = share of the entrance used for staggering
+const stg = (p, k, spread) => clamp((p - spread * k) / (1 - spread));
+const ordLR = (i, n) => (n > 1 ? i / (n - 1) : 0);
+const ordC = (i, n) => (n > 1 ? Math.abs(i - (n - 1) / 2) / ((n - 1) / 2) : 0);
+
+const isHex = c => typeof c === 'string' && c[0] === '#' && (c.length === 7 || c.length === 4);
+const colOf = it => (isHex(it.color) ? it.color : '#ffffff');
+const pick = (...cs) => cs.find(isHex) || '#ffffff';
+const dirOf = (env, salt) => (J.r(env.cut.seed | 0, salt, 5) < 0.5 ? -1 : 1);
+const glyphN = it => [...String(it.text || '').replace(/\s/g, '')].length;
+
+/* ---------------- per-glyph functions ----------------
+   J.combineChar only merges dx/dy/rot/s/a/sx/sy/ch/color. When a hold (jitter, wave…) or a treatment
+   adds its own charFn during the entrance, the extended fields (clipX/clipY/skew/blur/outline) would be
+   dropped, so every item we touch re-merges its glyph functions right before drawing. */
+function mergeChar(fns) {
+  if (fns.length === 1) return fns[0];
+  return (i, g, n) => {
+    let o = null;
+    for (let k = 0; k < fns.length; k++) {
+      const r = fns[k](i, g, n); if (!r) continue;
+      if (r.hide) return r;
+      if (!o) o = { dx: 0, dy: 0, rot: 0, s: 1, a: 1 };
+      o.dx += r.dx || 0; o.dy += r.dy || 0; o.rot += r.rot || 0;
+      if (r.s != null) o.s *= r.s;
+      if (r.a != null) o.a *= r.a;
+      if (r.sx) o.sx = (o.sx || 1) * r.sx;
+      if (r.sy) o.sy = (o.sy || 1) * r.sy;
+      if (r.ch) o.ch = r.ch;
+      if (r.color) o.color = r.color;
+      if (r.skew) o.skew = (o.skew || 0) + r.skew;
+      if (r.blur) o.blur = (o.blur || 0) + r.blur;
+      if (r.outline) o.outline = true;
+      if (r.clipX) o.clipX = o.clipX ? [Math.max(o.clipX[0], r.clipX[0]), Math.min(o.clipX[1], r.clipX[1])] : r.clipX;
+      if (r.clipY) o.clipY = o.clipY ? [Math.max(o.clipY[0], r.clipY[0]), Math.min(o.clipY[1], r.clipY[1])] : r.clipY;
+    }
+    return o;
+  };
+}
+function addPre(it, fn) {
+  const prev = it.pre;
+  it.pre = prev ? (env, x) => { prev(env, x); fn(env, x); } : fn;
+}
+function addPost(it, fn) {
+  const prev = it.post;
+  it.post = prev ? (env, x, bb) => { prev(env, x, bb); fn(env, x, bb); } : fn;
+}
+function glyphs(it, fn) {
+  if (!it.charFns) it.charFns = [];
+  it.charFns.push(fn);
+  if (!it._enterFix) {
+    it._enterFix = true;
+    addPre(it, (env, x) => { if (x.charFns && x.charFns.length > 1) x.charFn = mergeChar(x.charFns); });
+  }
+  return fn;
+}
+
+/* ---------------- geometry (item-local space: origin at it.x/it.y, before rotation) ---------------- */
+function box(it) {
+  const m = J.measure(it);
+  const x0 = it.vertical ? -m.w / 2 : it.align === 'left' ? 0 : it.align === 'right' ? -m.w : -m.w / 2;
+  const y0 = it.vertical && it.align === 'left' ? 0 : -m.h / 2;
+  return { x0, y0, x1: x0 + m.w, y1: y0 + m.h, w: m.w, h: m.h, cx: x0 + m.w / 2, cy: y0 + m.h / 2, lay: m.lay };
+}
+function toLocal(ctx, it) {
+  ctx.translate(it.x, it.y);
+  if (it.rot) ctx.rotate(it.rot * DEG);
+  if (it.skew) ctx.transform(1, 0, Math.tan(it.skew * DEG), 1, 0, 0);
+}
+/* clip path built in item-local coords: fn(ctx, box, item, env) */
+function clipLocal(it, fn) {
+  it.clipFn = (ctx, env, x) => { const b = box(x); ctx.save(); toLocal(ctx, x); fn(ctx, b, x, env); ctx.restore(); };
+}
+/* graphics drawn after the item, in item-local coords: fn(env, box, item, itemAlpha) */
+function postLocal(it, fn) {
+  addPost(it, (env, x) => {
+    const A = clamp(x.alpha ?? 1); if (A <= 0.01) return;
+    const b = box(x), ctx = env.ctx; ctx.save(); toLocal(ctx, x);
+    try { fn(env, b, x, A); } finally { ctx.restore(); ctx.globalAlpha = 1; }
+  });
+}
+/* design-space AABB of the local box (rotation aware) */
+function dRange(it, b) {
+  const r = (it.rot || 0) * DEG, c = Math.cos(r), s = Math.sin(r);
+  let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
+  for (const [u, v] of [[b.x0, b.y0], [b.x1, b.y0], [b.x0, b.y1], [b.x1, b.y1]]) {
+    const X = it.x + c * u - s * v, Y = it.y + s * u + c * v;
+    x0 = Math.min(x0, X); x1 = Math.max(x1, X); y0 = Math.min(y0, Y); y1 = Math.max(y1, Y);
+  }
+  return { x0, x1, y0, y1 };
+}
+/* scale the item about its own box centre (layouts anchor some items at the left / top) */
+function scaleAbout(it, k, b) {
+  if (k === 1) return;
+  b = b || box(it);
+  it.size *= k;
+  const cx = b.cx * (k - 1), cy = b.cy * (k - 1);
+  if (cx || cy) { const r = (it.rot || 0) * DEG, c = Math.cos(r), s = Math.sin(r); it.x -= c * cx - s * cy; it.y -= s * cx + c * cy; }
+}
+/* change tracking but keep the box centred where it rests */
+function setTrack(it, tr) {
+  const b0 = box(it);
+  it.track = tr;
+  const b1 = box(it);
+  const cx = b1.cx - b0.cx, cy = b1.cy - b0.cy;
+  if (cx || cy) { const r = (it.rot || 0) * DEG, c = Math.cos(r), s = Math.sin(r); it.x -= c * cx - s * cy; it.y -= s * cx + c * cy; }
+}
+/* horizontal glitch bands over the item (design space) */
+function hBands(it, n, dxFn) {
+  const R = dRange(it, box(it)), pad = it.size * 0.3, y0 = R.y0 - pad, h = R.y1 - R.y0 + pad * 2;
+  const cuts = [0];
+  for (let i = 1; i < n; i++) cuts.push(J.r(it.seed | 0, n, i, 3));
+  cuts.push(1); cuts.sort((a, b) => a - b);
+  const out = [];
+  for (let i = 0; i < cuts.length - 1; i++) out.push([y0 + cuts[i] * h, y0 + cuts[i + 1] * h, dxFn(i)]);
+  return out;
+}
+/* per-glyph mask that stays at the glyph's resting box while the glyph is moved by (fx, fy) glyph-boxes */
+function masked(g, fx, fy, isx, isy) {
+  const o = { dx: fx * g.w * isx, dy: fy * g.h * isy };
+  if (g.r90) { o.a = clamp(1 - Math.max(Math.abs(fx), Math.abs(fy)) * 1.4); return o; }
+  o.clipX = [-2 - fx, 2 - fx]; o.clipY = [-0.66 - fy, 0.66 - fy];
+  if (fx) o.clipX = [-0.62 - fx, 0.62 - fx];
+  if (!fy) o.clipY = [-2, 2];
+  return o;
+}
+const glyphPos = (g, isx, isy) => [(g.x + g.vx) * isx, (g.y + g.vy) * isy];
+
+
+/* ================================================================ */
+const DEFS = {
+
+  /* ---------- glyph masks ---------- */
+  riseMask: {
+    name: '下から出現', tags: ['editorial', 'graphic', 'calm', 'emotional'], w: 1.4,
+    apply(env, it, p) {
+      const isx = it.sx || 1, isy = it.sy || 1;
+      glyphs(it, (i, g, n) => {
+        const q = stg(p, ordLR(i, n), 0.45);
+        if (q <= 0) return HIDE; if (q >= 1) return null;
+        return masked(g, 0, 1.15 * (1 - oQuint(q)), isx, isy);
+      });
+    },
+  },
+
+  dropMask: {
+    name: '上から出現', tags: ['editorial', 'graphic', 'pop'], w: 1.2,
+    apply(env, it, p) {
+      const isx = it.sx || 1, isy = it.sy || 1;
+      glyphs(it, (i, g, n) => {
+        const q = stg(p, ordLR(i, n), 0.45);
+        if (q <= 0) return HIDE; if (q >= 1) return null;
+        return masked(g, 0, -1.15 * (1 - oBack(q, 1.35)), isx, isy);
+      });
+    },
+  },
+
+  /* ---------- slides ---------- */
+  slideL: {
+    name: '左からスライド', tags: ['editorial', 'calm', 'pop'], w: 1,
+    apply(env, it, p) {
+      const size = it.size;
+      glyphs(it, (i, g, n) => {
+        const q = stg(p, ordLR(i, n), 0.5);
+        if (q <= 0) return HIDE; if (q >= 1) return null;
+        const e = oQuint(q);
+        return { dx: -(1 - e) * size * 0.85, a: Math.pow(clamp(q * 1.6), 1.6) };
+      });
+    },
+  },
+
+  slideR: {
+    // each glyph slides in from the right inside its own box
+    name: '右からスライド', tags: ['editorial', 'graphic', 'pop'], w: 1,
+    apply(env, it, p) {
+      const isx = it.sx || 1, isy = it.sy || 1;
+      glyphs(it, (i, g, n) => {
+        const q = stg(p, ordLR(i, n), 0.45);
+        if (q <= 0) return HIDE; if (q >= 1) return null;
+        return masked(g, 1.2 * (1 - oQuint(q)), 0, isx, isy);
+      });
+    },
+  },
+
+  slideWhole: {
+    name: '全体スライド', tags: ['pop', 'graphic'], w: 0.9,
+    apply(env, it, p) {
+      const dir = dirOf(env, 11), e = oBack(p, 1.7);
+      const D = it.size * (glyphN(it) <= 1 ? 1.3 : 3.2) * (0.7 + 0.6 * env.fx.motion);
+      if (it.vertical) it.y += dir * D * (1 - e); else it.x += dir * D * (1 - e);
+      it.alpha = (it.alpha ?? 1) * clamp(p * 4);
+    },
+  },
+
+  /* ---------- flips & folds ---------- */
+  flipX: {
+    // card flip around the vertical axis: an accent tile turns over to reveal each glyph
+    name: '縦軸フリップ', tags: ['pop', 'graphic', 'editorial'], w: 1,
+    apply(env, it, p) {
+      const col = colOf(it), bg = pick(env.sc.bg), back = it.color === env.sc.accent ? pick(env.sc.accent2, env.sc.fg) : pick(env.sc.accent, env.sc.fg);
+      glyphs(it, (i, g, n) => {
+        const q = stg(p, ordLR(i, n), 0.45);
+        if (q <= 0) return HIDE; if (q >= 1) return null;
+        const pop = oBack(q / 0.22, 1.6), th = (1 - oBack((q - 0.22) / 0.78, 1.25)) * 180 * DEG, c = Math.cos(th), sh = Math.abs(Math.sin(th));
+        if (c < 0) return { ch: '■', sx: Math.max(0.04, -c), s: 1.02 * pop, color: J.mix(back, bg, sh * 0.35), a: clamp(q * 8) };
+        return { sx: Math.max(0.04, c), color: J.mix(col, bg, Math.min(0.5, sh * 0.5)) };
+      });
+    },
+  },
+
+  flipY: {
+    // three-quarter tumble around the horizontal axis (shows the mirrored back once)
+    name: '横軸フリップ', tags: ['pop', 'graphic'], w: 0.9,
+    apply(env, it, p) {
+      const col = colOf(it), bg = pick(env.sc.bg);
+      glyphs(it, (i, g, n) => {
+        const q = stg(p, ordC(i, n), 0.4);
+        if (q <= 0) return HIDE; if (q >= 1) return null;
+        const th = (1 - oQuart(q)) * 270 * DEG;
+        let c = Math.cos(th); if (Math.abs(c) < 0.04) c = c < 0 ? -0.04 : 0.04;
+        return { sy: c, a: clamp(q * 3), color: J.mix(col, bg, Math.min(0.75, Math.abs(Math.sin(th)) * 0.6 + (c < 0 ? 0.2 : 0))) };
+      });
+    },
+  },
+
+  domino: {
+    name: 'ドミノ', tags: ['pop'], w: 0.7, minDur: 0.5,
+    inDur: dur => clamp(dur * 0.42, 0.15, 0.75),
+    apply(env, it, p) {
+      const isx = it.sx || 1, isy = it.sy || 1;
+      glyphs(it, (i, g, n) => {
+        const q = stg(p, ordLR(i, n), 0.55);
+        if (q <= 0) return HIDE; if (q >= 1) return null;
+        const th = (1 - oBack(q, 1.5)) * 90 * DEG;           // lying on its right side → upright, pivot = bottom-right corner
+        const hw = g.w * isx / 2, hh = g.h * isy / 2, vx = -hw, vy = -hh;
+        const c = Math.cos(th), s = Math.sin(th);
+        return { dx: c * vx - s * vy - vx, dy: s * vx + c * vy - vy, rot: th / DEG, a: clamp(q * 4) };
+      });
+    },
+  },
+
+  fold: {
+    // accordion: glyphs unfold alternately from their top and bottom edge
+    name: '折り開き', tags: ['graphic', 'editorial'], w: 0.9,
+    apply(env, it, p) {
+      const isy = it.sy || 1, col = colOf(it), bg = pick(env.sc.bg);
+      glyphs(it, (i, g, n) => {
+        const q = stg(p, ordLR(i, n), 0.5);
+        if (q <= 0) return HIDE; if (q >= 1) return null;
+        const sy = Math.max(0.02, oBack(q, 1.6));
+        const dy = (i % 2 ? 1 : -1) * (1 - sy) * g.h * isy / 2;
+        return { sy, dy, a: clamp(q * 4), color: J.mix(col, bg, clamp(1 - sy) * 0.6) };
+      });
+    },
+  },
+
+  unroll: {
+    name: '巻き開き', tags: ['calm', 'editorial', 'emotional'], w: 0.9,
+    apply(env, it, p) {
+      const vert = !!it.vertical, isx = it.sx || 1, isy = it.sy || 1, size = it.size;
+      const q = (i, n) => stg(p, ordLR(i, n), 0.5);
+      glyphs(it, (i, g, n) => {
+        const u = q(i, n);
+        if (u <= 0) return HIDE; if (u >= 1) return null;
+        const e = E.outCubic(u), k = lerp(0.3, 1, e), r = lerp(-0.62, 0.62, e);
+        return vert ? { sy: k, dy: -(1 - k) * g.h * isy / 2, clipY: [-2, r], clipX: [-2, 2] }
+                    : { sx: k, dx: -(1 - k) * g.w * isx / 2, clipX: [-2, r], clipY: [-2, 2] };
+      });
+      postLocal(it, (env2, b, x, A) => {
+        const lay = J.layoutText(x), n = lay.N, t = Math.max(1.5, size * 0.028);
+        for (const g of lay) {
+          if (g.ch === ' ' || g.ch === '　') continue;
+          const u = q(g.i, n); if (u <= 0 || u >= 1) continue;
+          const e = E.outCubic(u), k = lerp(0.3, 1, e), r = lerp(-0.62, 0.62, e), a = Math.pow(1 - e, 0.6) * A;
+          const [gx, gy] = glyphPos(g, isx, isy);
+          if (vert) { const y = gy - (1 - k) * g.h * isy / 2 + r * g.h * isy * k; env2.rect(gx - g.w * isx * 0.56, y - t / 2, g.w * isx * 1.12, t, env2.sc.accent, a, false); }
+          else { const X = gx - (1 - k) * g.w * isx / 2 + r * g.w * isx * k; env2.rect(X - t / 2, gy - g.h * isy * 0.56, t, g.h * isy * 1.12, env2.sc.accent, a, false); }
+        }
+      });
+    },
+  },
+
+  /* ---------- line work ---------- */
+  strokeDraw: {
+    name: '線画から塗り', tags: ['calm', 'emotional', 'editorial'], w: 1, minDur: 0.8,
+    inDur: dur => clamp(dur * 0.5, 0.2, 0.95),
+    apply(env, it, p) {
+      it.dash = E.outQuad(clamp(p / 0.86));
+      it.fillAlpha = (it.fillAlpha ?? 1) * J.smooth(0.42, 0.9, p);
+      if (!(it.stroke > 0)) it.stroke = Math.max(0.6, it.size * 0.032 * (1 - J.smooth(0.55, 0.86, p)));
+    },
+  },
+
+  outlineFill: {
+    name: '輪郭→塗り', tags: ['graphic', 'pop', 'editorial'], w: 1, minDur: 0.7,
+    inDur: dur => clamp(dur * 0.5, 0.2, 0.9),
+    apply(env, it, p) {
+      const sw = it.stroke > 0 ? it.stroke : Math.max(1.2, it.size * 0.028);
+      const hasFill = it.fill !== false;
+      const q = (i, n) => stg(p, ordLR(i, n), 0.4);
+      const fnOut = (i, g, n) => {
+        const u = q(i, n);
+        if (u <= 0 || (hasFill && u >= 0.9)) return HIDE;
+        const e = oQuint(u / 0.35);
+        return { outline: true, s: lerp(1.3, 1, e), a: clamp(u * 5) * (1 - J.smooth(0.68, 0.9, u)) };
+      };
+      if (!hasFill) {
+        glyphs(it, (i, g, n) => { const u = q(i, n); if (u <= 0) return HIDE; if (u >= 1) return null; return { s: lerp(1.3, 1, oQuint(u / 0.35)), a: clamp(u * 5) }; });
+        return;
+      }
+      const main = glyphs(it, (i, g, n) => {
+        const u = q(i, n);
+        if (u <= 0.3) return HIDE; if (u >= 1) return null;
+        if (g.r90) return { a: clamp((u - 0.3) / 0.55) };
+        const f = ioQuart((u - 0.3) / 0.55);
+        if (f >= 1) return null;
+        return { clipY: [lerp(0.66, -0.68, f), 0.72], clipX: [-2, 2] };
+      });
+      addPre(it, (env2, x) => {
+        const others = (x.charFns || []).filter(f => f !== main);
+        const c = Object.assign({}, x, { charFn: others.length ? mergeChar(others.concat([fnOut])) : fnOut, stroke: sw, strokeColor: x.strokeColor || x.color,
+          shadow: null, extrude: null, dash: null, pattern: null, gradient: null, pieceFn: null, blur: 0 });
+        J.drawItem(env2, c);
+      });
+    },
+  },
+
+  splitJoin: {
+    // top and bottom halves of every glyph slide in from opposite sides, each inside the glyph's own box
+    name: '上下合体', tags: ['graphic', 'editorial'], w: 0.9,
+    apply(env, it, p) {
+      const vert = !!it.vertical, isx = it.sx || 1, isy = it.sy || 1, dir = dirOf(env, 13);
+      const q = (i, n) => stg(p, ordLR(i, n), 0.4);
+      const half = (g, u, sgn) => {
+        const f = sgn * dir * 1.1 * (1 - oQuint(u));
+        if (g.r90) return { a: clamp(u * 2) };
+        return vert ? { dy: f * g.h * isy, clipY: [-0.62 - f, 0.62 - f], clipX: sgn < 0 ? [0, 2] : [-2, 0.004] }
+                    : { dx: f * g.w * isx, clipX: [-0.62 - f, 0.62 - f], clipY: sgn < 0 ? [-2, 0.004] : [0, 2] };
+      };
+      glyphs(it, (i, g, n) => { const u = q(i, n); if (u <= 0) return HIDE; if (u >= 1) return null; return half(g, u, -1); });
+      const fnB = (i, g, n) => { const u = q(i, n); if (u <= 0 || u >= 1 || g.r90) return HIDE; return half(g, u, 1); };
+      addPre(it, (env2, x) => { J.drawItem(env2, Object.assign({}, x, { charFn: fnB, shadow: null, pieceFn: null })); });
+    },
+  },
+
+  /* ---------- graphic masks ---------- */
+  vSlice: {
+    name: '縦スライス', tags: ['graphic', 'glitch'], w: 1,
+    apply(env, it, p) {
+      const b = box(it), R = dRange(it, b), size = it.size;
+      const pad = size * 0.3, X0 = R.x0 - pad, X1 = R.x1 + pad;
+      const n = clamp(Math.round((X1 - X0) / (size * 0.55)), 4, 8);
+      const w = (X1 - X0) / n, dist = (R.y1 - R.y0) * 0.9 + size * 1.4;
+      it.vbands = [];
+      for (let k = 0; k < n; k++) {
+        const e = oQuint(stg(p, ordC(k, n), 0.5));
+        it.vbands.push([X0 + k * w, X0 + (k + 1) * w + 0.6, (k % 2 ? 1 : -1) * dist * (1 - e)]);
+      }
+      it.alpha = (it.alpha ?? 1) * clamp(p * 3);
+    },
+  },
+
+  shutter: {
+    name: 'シャッター', tags: ['graphic', 'editorial'], w: 1,
+    apply(env, it, p) {
+      const vert = !!it.vertical, size = it.size;
+      const grow = oQuint(p / 0.32), open = ioQuart((p - 0.18) / 0.82);
+      const m = size * 0.2;
+      clipLocal(it, (ctx, b) => {
+        if (open <= 0) { ctx.rect(0, 0, 0, 0); return; }
+        if (vert) { const hw = (b.w / 2 + m) * open; ctx.rect(b.cx - hw, b.y0 - m, hw * 2, b.h + m * 2); }
+        else { const hh = (b.h / 2 + m) * open; ctx.rect(b.x0 - m, b.cy - hh, b.w + m * 2, hh * 2); }
+      });
+      postLocal(it, (env2, b, x, A) => {
+        const a = (1 - J.smooth(0.6, 0.9, p)) * A; if (a <= 0) return;
+        const t = Math.max(2, size * 0.03), col = env2.sc.accent;
+        if (vert) {
+          const L = (b.h + m * 2) * grow, y = b.cy - L / 2, hw = (b.w / 2 + m) * open;
+          env2.rect(b.cx - hw - t / 2, y, t, L, col, a, false);
+          if (open > 0) env2.rect(b.cx + hw - t / 2, y, t, L, col, a, false);
+        } else {
+          const L = (b.w + m * 2) * grow, x = b.cx - L / 2, hh = (b.h / 2 + m) * open;
+          env2.rect(x, b.cy - hh - t / 2, L, t, col, a, false);
+          if (open > 0) env2.rect(x, b.cy + hh - t / 2, L, t, col, a, false);
+        }
+      });
+    },
+  },
+
+  iris: {
+    name: 'アイリス', tags: ['pop', 'emotional', 'graphic'], w: 0.8,
+    apply(env, it, p) {
+      const e = oQuart(p);
+      scaleAbout(it, lerp(1.14, 1, e));
+      const radius = b => (Math.hypot(b.w, b.h) / 2 + it.size * 0.25) * e;
+      clipLocal(it, (ctx, b) => { const r = Math.max(0.01, radius(b)); ctx.moveTo(b.cx + r, b.cy); ctx.arc(b.cx, b.cy, r, 0, TAU); });
+      postLocal(it, (env2, b, x, A) => {
+        const a = (1 - J.smooth(0.3, 0.8, p)) * A; if (a <= 0) return;
+        env2.circle(b.cx, b.cy, radius(b), null, env2.sc.accent, Math.max(2, it.size * 0.03), a, false);
+      });
+    },
+  },
+
+  diagWipe: {
+    // a slanted accent block sweeps in, covers the line, then retracts and leaves the text behind it
+    name: '斜めワイプ', tags: ['graphic', 'editorial', 'pop'], w: 1,
+    apply(env, it, p) {
+      const vert = !!it.vertical, size = it.size, dir = dirOf(env, 17), k = 0.5;
+      const eL = oQuart(p / 0.5), eT = E.inOutCubic((p - 0.18) / 0.74);
+      // (u, v): u along the reading direction, v across it
+      const geo = b => {
+        const U0 = vert ? b.y0 : b.x0, U1 = vert ? b.y1 : b.x1, V0 = vert ? b.x0 : b.y0, V1 = vert ? b.x1 : b.y1;
+        const m = size * 0.16, hv = (V1 - V0) / 2 + m, half = (U1 - U0) / 2 + m + k * hv;
+        return { uc: (U0 + U1) / 2, vc: (V0 + V1) / 2, hv, L: lerp(-half, half, eL), T: lerp(-half, half, eT), big: (U1 - U0) + size * 4 };
+      };
+      const pt = (G, du, dv) => { const u = G.uc + dir * du, v = G.vc + dv; return vert ? [v, u] : [u, v]; };
+      const para = (G, a0, a1) => [pt(G, a0 - k * G.hv, -G.hv), pt(G, a1 - k * G.hv, -G.hv), pt(G, a1 + k * G.hv, G.hv), pt(G, a0 + k * G.hv, G.hv)];
+      clipLocal(it, (ctx, b) => {
+        const G = geo(b);
+        para(G, -G.big, G.T).forEach((q, i) => (i ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1]))); ctx.closePath();
+      });
+      postLocal(it, (env2, b, x, A) => {
+        const G = geo(b); if (G.L - G.T < 0.5) return;
+        env2.poly(para(G, G.T, G.L), env2.sc.accent, A, false);
+      });
+    },
+  },
+
+  blinds: {
+    name: 'ブラインド', tags: ['graphic', 'editorial'], w: 0.8,
+    apply(env, it, p) {
+      const vert = !!it.vertical, size = it.size;
+      clipLocal(it, (ctx, b) => {
+        const m = size * 0.2;
+        const V0 = (vert ? b.x0 : b.y0) - m, V1 = (vert ? b.x1 : b.y1) + m, U0 = (vert ? b.y0 : b.x0) - m, U1 = (vert ? b.y1 : b.x1) + m;
+        const pitch = Math.max(size * 0.2, (V1 - V0) / 40), N = Math.max(1, Math.ceil((V1 - V0) / pitch));
+        let any = false;
+        for (let k = 0; k < N; k++) {
+          const e = oQuart(stg(p, ordLR(vert ? N - 1 - k : k, N), 0.55)); if (e <= 0) continue;
+          const c = V0 + (k + 0.5) * pitch, hw = pitch * 0.5 * e + 0.4;
+          if (vert) ctx.rect(c - hw, U0, hw * 2, U1 - U0); else ctx.rect(U0, c - hw, U1 - U0, hw * 2);
+          any = true;
+        }
+        if (!any) ctx.rect(0, 0, 0, 0);
+      });
+    },
+  },
+
+  checker: {
+    name: '市松', tags: ['graphic', 'glitch', 'pop'], w: 0.7,
+    apply(env, it, p) {
+      const size = it.size, seed = env.cut.seed | 0;
+      const tiles = (b, fn) => {
+        const m = size * 0.15, W = b.w + m * 2, H = b.h + m * 2;
+        let cell = size * 0.34;
+        while ((W / cell) * (H / cell) > 320) cell *= 1.25;
+        const nx = Math.ceil(W / cell), ny = Math.ceil(H / cell), ox = b.cx - nx * cell / 2, oy = b.cy - ny * cell / 2;
+        for (let iy = 0; iy < ny; iy++) for (let ix = 0; ix < nx; ix++) {
+          const d = ((ix + iy) & 1) * 0.25 + ordLR(ix, nx) * 0.3 + J.r(seed, ix, iy, 7) * 0.08;
+          const u = clamp((p - d) / 0.22);
+          if (u > 0) fn(ox + (ix + 0.5) * cell, oy + (iy + 0.5) * cell, cell, u);
+        }
+      };
+      clipLocal(it, (ctx, b) => {
+        let any = false;
+        tiles(b, (cx, cy, cell, u) => { const hs = cell * 0.5 * oQuart(u) + 0.5; ctx.rect(cx - hs, cy - hs, hs * 2, hs * 2); any = true; });
+        if (!any) ctx.rect(0, 0, 0, 0);
+      });
+      postLocal(it, (env2, b, x, A) => {
+        tiles(b, (cx, cy, cell, u) => {
+          if (u >= 0.75) return;
+          const hs = cell * 0.5 * (1 - E.inCubic(u / 0.75)) * Math.min(1, u * 6);
+          if (hs > 0.5) env2.rect(cx - hs, cy - hs, hs * 2, hs * 2, env2.sc.accent, 0.9 * A, false);
+        });
+      });
+    },
+  },
+
+  randomOrder: {
+    name: 'ランダム順', tags: ['pop', 'glitch'], w: 1,
+    apply(env, it, p) {
+      const seed = it.seed | 0, fl = it.color === env.sc.accent ? pick(env.sc.accent2, env.sc.fg) : pick(env.sc.accent, env.sc.fg);
+      glyphs(it, (i, g, n) => {
+        const d = J.r(seed, i, 61) * 0.62;
+        const u = clamp((p - d) / 0.38);
+        if (u <= 0) return HIDE; if (u >= 1) return null;
+        const o = { s: lerp(1.45, 1, oQuint(u)), a: clamp(u * 6) };
+        if (u < 0.42) o.color = fl;
+        return o;
+      });
+    },
+  },
+
+  /* ---------- squash & stretch ---------- */
+  bounceBig: {
+    name: '大ジャンプ', tags: ['pop'], w: 0.7, minDur: 0.7,
+    inDur: dur => clamp(dur * 0.5, 0.2, 0.95),
+    apply(env, it, p) {
+      const isy = it.sy || 1, seed = it.seed | 0;
+      glyphs(it, (i, g, n) => {
+        const q = stg(p, ordLR(i, n), 0.35);
+        if (q <= 0) return HIDE; if (q >= 1) return null;
+        let y, rot = 0;
+        if (q < 0.5) { const s = q / 0.5; y = 7.666 * s * s - 9.266 * s + 1.6; rot = J.rs(seed, i, 21) * 28 * Math.sin(PI * s); }
+        else if (q < 0.76) { const s = (q - 0.5) / 0.26; y = -0.24 * 4 * s * (1 - s); }
+        else if (q < 0.9) { const s = (q - 0.76) / 0.14; y = -0.06 * 4 * s * (1 - s); }
+        else y = 0;
+        const imp = Math.exp(-Math.pow((q - 0.5) / 0.035, 2)) + 0.6 * Math.exp(-Math.pow((q - 0.76) / 0.03, 2));
+        const sy = 1 - 0.3 * imp, sx = 1 + 0.24 * imp, h = g.h * isy;
+        return { dy: y * h + (1 - sy) * h / 2, sy, sx, rot, a: clamp(q * 7) };
+      });
+    },
+  },
+
+  squashDrop: {
+    name: '潰れて着地', tags: ['pop'], w: 0.8, minDur: 0.5,
+    inDur: dur => clamp(dur * 0.42, 0.15, 0.75),
+    apply(env, it, p) {
+      const isy = it.sy || 1;
+      glyphs(it, (i, g, n) => {
+        const q = stg(p, ordLR(i, n), 0.4);
+        if (q <= 0) return HIDE; if (q >= 1) return null;
+        const h = g.h * isy, tA = 0.22;
+        let dy = 0, sy;
+        if (q < tA) { const t = q / tA; dy = -(1 - t * t) * h * 1.7; sy = 1 + 0.4 * t; }
+        else { const t = (q - tA) / (1 - tA); sy = 1 - 0.58 * Math.exp(-3 * t) * Math.cos(t * 6.2) * (1 - t); }
+        const sx = 1 / Math.pow(sy, 0.8);
+        return { dy: dy + (1 - sy) * h / 2, sy, sx, a: clamp(q * 10) };
+      });
+    },
+  },
+
+  rubber: {
+    name: 'ゴム伸び', tags: ['pop'], w: 0.8, minDur: 0.45,
+    inDur: dur => clamp(dur * 0.42, 0.15, 0.75),
+    apply(env, it, p) {
+      glyphs(it, (i, g, n) => {
+        const q = stg(p, ordLR(i, n), 0.4);
+        if (q <= 0) return HIDE; if (q >= 1) return null;
+        const f = Math.pow(1 - q, 2) * Math.cos(q * 3.5 * PI);
+        const sx = Math.max(0.03, 1 - f);
+        return { sx, sy: clamp(1 + (1 - sx) * 0.45, 0.72, 1.45), a: clamp(q * 6) };
+      });
+    },
+  },
+
+  /* ---------- digital ---------- */
+  glitchIn: {
+    name: 'グリッチ出現', tags: ['glitch'], w: 1.2,
+    apply(env, it, p) {
+      const seed = it.seed | 0, step = env.step, size = it.size, sc = env.sc;
+      const cols = [sc.accent, sc.ghostA, sc.ghostB, sc.accent2].filter(isHex);
+      glyphs(it, (i, g, n) => {
+        const settle = 0.38 + 0.52 * J.r(seed, i, 71);
+        if (p >= settle) return null;
+        const u = p / settle;
+        if (J.r(seed, i, step, 72) > 0.25 * clamp(p * 12) + 0.75 * u) return HIDE;
+        const k = 1 - u;
+        const o = { dx: J.rs(seed, i, step, 73) * size * 0.5 * k, dy: J.rs(seed, i, step, 74) * size * 0.14 * k };
+        if (cols.length && J.r(seed, i, step, 75) < 0.55) o.color = cols[J.h(seed, i, step, 76) % cols.length];
+        if (J.r(seed, i, step, 77) < 0.35) o.sx = lerp(0.55, 1.9, J.r(seed, i, step, 78));
+        return o;
+      });
+      const k = Math.pow(1 - p, 1.2);
+      if (p < 0.85 && J.r(seed, step, 79) < 0.6) it.bands = hBands(it, 5, b => (J.r(seed, step, b, 80) < 0.7 ? J.rs(seed, step, b, 81) * size * 0.6 * k : 0));
+    },
+  },
+
+  echoIn: {
+    // concentric accent outlines of every glyph collapse onto it while the glyph fades in
+    name: '残像集束', tags: ['graphic', 'emotional', 'pop'], w: 1,
+    apply(env, it, p) {
+      const col = pick(env.sc.accent, env.sc.fg);
+      const qf = (i, n) => stg(p, ordLR(i, n), 0.35);
+      glyphs(it, (i, g, n) => {
+        const q = qf(i, n);
+        if (q <= 0) return HIDE; if (q >= 1) return null;
+        return { a: clamp(q * 2.2), s: lerp(0.88, 1, oQuart(q)) };
+      });
+      addPre(it, (env2, x) => {
+        for (let m = 3; m >= 1; m--) {
+          const fn = (i, g, n) => {
+            const q = qf(i, n); if (q <= 0 || q >= 1) return HIDE;
+            const k = 1 - oQuart(q);
+            return { outline: true, s: 1 + m * 0.3 * k, a: (0.95 - m * 0.2) * Math.min(1, k * 1.8) * clamp(q * 6) };
+          };
+          J.drawItem(env2, Object.assign({}, x, { charFn: fn, fill: false, stroke: Math.max(1.4, x.size * 0.02), strokeColor: col, color: col,
+            shadow: null, extrude: null, pattern: null, gradient: null, dash: null, pieceFn: null, blur: 0 }));
+        }
+      });
+    },
+  },
+
+  /* ---------- motion ---------- */
+  whip: {
+    name: 'ホイップ', tags: ['pop', 'graphic'], w: 1,
+    inDur: dur => clamp(dur * 0.3, 0.12, 0.45),
+    apply(env, it, p) {
+      const dir = dirOf(env, 19), b = box(it);
+      const D = Math.max(it.size * 4.5, b.w * 0.9);
+      const e = E.outExpo(p);
+      it.x += dir * D * (1 - e);
+      const lean = dir * 34 * Math.pow(1 - e, 0.7), follow = -dir * 14 * Math.sin(PI * clamp((p - 0.3) / 0.7)) * (1 - J.smooth(0.6, 1, p));
+      it.skew = (it.skew || 0) + lean + follow;
+      it.streak = { n: 6, dx: dir * it.size * 0.42 * (1 - e), dy: 0, a: 0.5 * (1 - e) };
+      it.alpha = (it.alpha ?? 1) * clamp(p * 8);
+    },
+  },
+
+  skewIn: {
+    name: 'スキュー', tags: ['editorial', 'graphic'], w: 0.9,
+    apply(env, it, p) {
+      const dir = dirOf(env, 23), isy = it.sy || 1, size = it.size;
+      glyphs(it, (i, g, n) => {
+        const q = stg(p, ordLR(i, n), 0.45);
+        if (q <= 0) return HIDE; if (q >= 1) return null;
+        const sk = clamp(dir * 60 * (1 - oBack(q, 1.6)), -66, 66);
+        return { skew: sk, dx: -Math.tan(sk * DEG) * g.h * isy / 2 + dir * (1 - oQuint(q)) * size * 0.7, a: clamp(q * 3) };
+      });
+    },
+  },
+
+  trackIn: {
+    name: '字間収束', tags: ['calm', 'editorial', 'emotional'], w: 1.2,
+    apply(env, it, p) {
+      const e = oQuint(p);
+      if (glyphN(it) <= 1) it.x = env.W / 2 + (it.x - env.W / 2) * (1 + 0.9 * (1 - e));
+      else setTrack(it, (it.track || 0) + 1.6 * (1 - e));
+      it.alpha = (it.alpha ?? 1) * E.outCubic(clamp(p * 1.7));
+    },
+  },
+
+  trackOut: {
+    name: '字間拡張', tags: ['calm', 'editorial', 'pop'], w: 1,
+    apply(env, it, p) {
+      const e = oQuint(p);
+      if (glyphN(it) <= 1) { it.x = lerp(env.W / 2, it.x, e); it.y = lerp(env.H / 2, it.y, e); }
+      else setTrack(it, (it.track || 0) - 0.72 * (1 - e));
+      it.alpha = (it.alpha ?? 1) * clamp(p * 2.5);
+      glyphs(it, () => ({ a: lerp(0.55, 1, e) }));
+    },
+  },
+
+  /* ---------- soft ---------- */
+  blurStagger: {
+    name: 'ブラー段差', tags: ['calm', 'emotional'], w: 1.2,
+    apply(env, it, p) {
+      const size = it.size, bl = Math.min(42, size * 0.14);
+      glyphs(it, (i, g, n) => {
+        const q = stg(p, ordLR(i, n), 0.55);
+        if (q <= 0) return HIDE; if (q >= 1) return null;
+        const e = E.outCubic(q);
+        return { blur: bl * (1 - e), a: Math.pow(e, 0.6), s: lerp(1.35, 1, e), dy: -(1 - e) * size * 0.16 };
+      });
+    },
+  },
+
+  fadeStagger: {
+    name: '字ごとフェード', tags: ['calm', 'emotional'], w: 1.2,
+    inDur: dur => clamp(dur * 0.45, 0.15, 0.85),
+    apply(env, it, p) {
+      const size = it.size;
+      glyphs(it, (i, g, n) => {
+        const q = stg(p, ordLR(i, n), 0.62);
+        if (q <= 0) return HIDE; if (q >= 1) return null;
+        return { a: E.inOutSine(q), dy: (1 - E.outCubic(q)) * size * 0.07 };
+      });
+    },
+  },
+
+  waveIn: {
+    name: '波立ち', tags: ['pop', 'emotional'], w: 0.9, minDur: 0.5,
+    inDur: dur => clamp(dur * 0.45, 0.15, 0.85),
+    apply(env, it, p) {
+      const size = it.size, damp = Math.pow(1 - p, 1.6);
+      glyphs(it, (i, g, n) => {
+        const a = clamp(p * 2.4 - ordLR(i, n) * 1.3);
+        if (a <= 0) return HIDE;
+        const ph = p * 3.6 * PI - i * 0.8;
+        return { dy: -Math.sin(ph) * size * 0.66 * damp, rot: Math.cos(ph) * 13 * damp, a };
+      });
+    },
+  },
+
+  spiralIn: {
+    name: '螺旋集合', tags: ['pop', 'emotional'], w: 0.7, minDur: 0.5,
+    inDur: dur => clamp(dur * 0.42, 0.15, 0.75),
+    apply(env, it, p) {
+      const b = box(it), isx = it.sx || 1, isy = it.sy || 1, size = it.size, dir = dirOf(env, 29), seed = env.cut.seed | 0;
+      glyphs(it, (i, g, n) => {
+        const q = stg(p, ordLR(i, n), 0.15);
+        if (q <= 0) return HIDE; if (q >= 1) return null;
+        const e = E.outCubic(q), k = 1 - e;
+        const [gx, gy] = glyphPos(g, isx, isy), px = gx - b.cx, py = gy - b.cy;
+        const ang = dir * k * 200 * DEG, c = Math.cos(ang), s = Math.sin(ang), r = 1 + 0.7 * k;
+        const th = J.r(seed, i, 31) * TAU + ang, orb = size * 1.0 * k;
+        const nx = (c * px - s * py) * r + Math.cos(th) * orb, ny = (s * px + c * py) * r + Math.sin(th) * orb;
+        return { dx: nx - px, dy: ny - py, rot: dir * k * 320, s: lerp(0.45, 1, e), a: clamp(q * 5) };
+      });
+    },
+  },
+
+  zoomOut: {
+    name: '巨大→等倍', tags: ['pop', 'graphic', 'glitch'], w: 1,
+    apply(env, it, p) {
+      const e = E.outExpo(p);
+      const dip = 0.035 * Math.sin(PI * clamp((p - 0.22) / 0.58));
+      scaleAbout(it, 1 + 3.4 * (1 - e) - dip);
+      it.alpha = (it.alpha ?? 1) * clamp(p * 6);
+    },
+  },
+
+  /* ---------- reveal devices ---------- */
+  resolve: {
+    name: '解読', tags: ['glitch', 'editorial'], w: 0.9, minDur: 0.6,
+    inDur: (dur, n) => clamp(0.2 + n * 0.045, 0.3, Math.max(0.3, Math.min(0.95, dur * 0.55))),
+    apply(env, it, p) {
+      const seed = it.seed | 0, step = env.step, sc = env.sc, isx = it.sx || 1, isy = it.sy || 1;
+      const lay = J.layoutText(it), N = lay.N;
+      const f = p * (N + 1.8), front = Math.floor(f);
+      const hi = pick(sc.accent, sc.fg), dim = pick(sc.sub, sc.fg);
+      if (p < 0.03) { glyphs(it, () => HIDE); return; }
+      glyphs(it, (i) => {
+        if (i < front) return f - i - 1 < 0.6 ? { color: hi } : null;
+        if (i === front) return HIDE;
+        if (i <= front + 4) return { ch: J.pool('signs')[J.h(seed, i, step, 51) % J.pool('signs').length], a: 0.5, color: dim };
+        return HIDE;
+      });
+      if (front < N) {
+        const g = lay[front];
+        postLocal(it, (env2, b, x, A) => {
+          const [gx, gy] = glyphPos(g, isx, isy), w = g.w * isx * 0.9, h = g.h * isy * 0.98;
+          env2.rect(gx - w / 2, gy - h / 2, w, h, sc.accent, A, false);
+        });
+      }
+    },
+  },
+
+  magnet: {
+    name: '磁石', tags: ['pop', 'graphic'], w: 0.8, minDur: 0.6,
+    inDur: dur => clamp(dur * 0.48, 0.2, 0.85),
+    apply(env, it, p) {
+      const seed = it.seed | 0, size = it.size;
+      glyphs(it, (i, g, n) => {
+        const d = n > 1 ? J.r(seed, i, 81) * 0.3 : 0;
+        const u = clamp((p - d) / 0.7);
+        if (u <= 0) return HIDE; if (u >= 1) return null;
+        const ang = J.r(seed, i, 82) * TAU, dist = size * (1.3 + 1.5 * J.r(seed, i, 83)), rot0 = J.rs(seed, i, 84) * 55;
+        let f, a;
+        if (u < 0.36) { f = 1 - 0.16 * E.outCubic(u / 0.36); a = 0.5 * clamp(u * 8); }
+        else if (u < 0.6) { const t = (u - 0.36) / 0.24; f = 0.84 * (1 - E.inCubic(t)); a = lerp(0.5, 1, clamp(t * 3)); }
+        else { const t = (u - 0.6) / 0.4; f = -0.1 * Math.sin(t * TAU) * (1 - t); a = 1; }
+        const s = 1 + 0.14 * Math.exp(-Math.pow((u - 0.6) / 0.05, 2));
+        return { dx: Math.cos(ang) * dist * f, dy: Math.sin(ang) * dist * f, rot: rot0 * f, s, a };
+      });
+    },
+  },
+
+  inkBleed: {
+    name: 'にじみ', tags: ['calm', 'emotional'], w: 1,
+    inDur: dur => clamp(dur * 0.45, 0.15, 0.8),
+    apply(env, it, p) {
+      const seed = it.seed | 0, size = it.size, bl = Math.min(36, size * 0.16);
+      glyphs(it, (i, g, n) => {
+        const d = n > 1 ? J.r(seed, i, 91) * 0.45 : 0;
+        const u = clamp((p - d) / 0.55);
+        if (u <= 0) return HIDE; if (u >= 1) return null;
+        const e = E.outCubic(u);
+        return { s: lerp(0.5, 1, oBack(u, 1.1)), blur: bl * Math.pow(1 - e, 1.3), a: clamp(u * 3.2) };
+      });
+      const h = 1 - J.smooth(0.2, 0.88, p);
+      if (!it.shadow && h > 0.02) it.shadow = { color: J.rgba(colOf(it), 0.55 * h), blur: size * 0.3 * h, dx: 0, dy: 0 };
+    },
+  },
+
+  neonOn: {
+    name: 'ネオン点灯', tags: ['glitch', 'emotional', 'pop'], w: 0.8, minDur: 0.6,
+    inDur: dur => clamp(dur * 0.5, 0.2, 0.9),
+    apply(env, it, p) {
+      const seed = it.seed | 0, step = env.step;
+      glyphs(it, (i) => {
+        const ig = 0.3 + 0.45 * J.r(seed, i, 101);
+        if (p >= ig + 0.12) return null;
+        if (p < ig - 0.22) return { a: 0.1 * clamp(p * 8) };
+        const on = J.r(seed, i, step, 102) < 0.25 + 0.75 * clamp((p - ig + 0.22) / 0.34);
+        return on ? null : { a: 0.1 };
+      });
+      const glow = J.smooth(0.1, 0.4, p) * (1 - J.smooth(0.62, 0.92, p));
+      const gc = J.lum(colOf(it)) > 0.35 ? colOf(it) : pick(env.sc.accent, colOf(it));
+      if (glow > 0.01 && !it.shadow) it.shadow = { color: J.rgba(gc, 0.95), blur: Math.min(80, it.size * 0.32) * glow, dx: 0, dy: 0 };
+    },
+  },
+
+  cursorSweep: {
+    name: 'カーソル掃引', tags: ['editorial', 'graphic'], w: 1,
+    inDur: dur => clamp(dur * 0.4, 0.14, 0.7),
+    apply(env, it, p) {
+      const vert = !!it.vertical, size = it.size, isx = it.sx || 1, isy = it.sy || 1;
+      const b0 = box(it), bw = size * 0.28 * (vert ? isy : isx);
+      const U0 = (vert ? b0.y0 : b0.x0) - bw, U1 = (vert ? b0.y1 : b0.x1) + bw * 1.5;
+      const pos = lerp(U0, U1, E.outQuad(clamp(p / 0.85)));
+      glyphs(it, (i, g) => {
+        const [gx, gy] = glyphPos(g, isx, isy);
+        const gu = vert ? gy : gx, hs = (vert ? g.h * isy : g.w * isx) / 2;
+        const u = clamp((pos - bw / 2 - (gu - hs)) / (hs * 2 + size * 0.2));
+        if (u <= 0) return HIDE; if (u >= 1) return null;
+        const e = oQuint(u), o = { a: clamp(u * 3), s: lerp(0.7, 1, e) };
+        if (vert) o.dy = (1 - e) * size * 0.3; else o.dx = (1 - e) * size * 0.3;
+        return o;
+      });
+      postLocal(it, (env2, b, x, A) => {
+        const t = bw * (1 - J.smooth(0.78, 0.94, p)); if (t < 0.5) return;
+        const m = size * 0.15;
+        if (vert) env2.rect(b.x0 - m, pos - t / 2, b.w + m * 2, t, env2.sc.accent, A, false);
+        else env2.rect(pos - t / 2, b.y0 - m, t, b.h + m * 2, env2.sc.accent, A, false);
+      });
+    },
+  },
+
+  stamp: {
+    name: 'スタンプ', tags: ['pop', 'graphic'], w: 0.9,
+    inDur: dur => clamp(dur * 0.4, 0.14, 0.7),
+    apply(env, it, p) {
+      const tI = 0.42, dir = dirOf(env, 37), b = box(it), size = it.size;
+      if (p < tI) {
+        const t = E.inQuad(p / tI);
+        scaleAbout(it, lerp(2.3, 1, t), b);
+        it.rot = (it.rot || 0) + dir * -22 * (1 - t);
+        it.alpha = (it.alpha ?? 1) * clamp(p / tI * 3);
+      } else {
+        const t = (p - tI) / (1 - tI), dec = Math.pow(1 - t, 2);
+        it.x += J.rs(env.cut.seed | 0, env.step, 1) * size * 0.05 * dec;
+        it.y += J.rs(env.cut.seed | 0, env.step, 2) * size * 0.03 * dec;
+        scaleAbout(it, 1 - 0.05 * Math.exp(-t * 9) * (1 - t), b);
+        const lt = clamp(t / 0.7);
+        if (lt < 1) postLocal(it, (env2, bb, x, A) => {
+          const m = size * 0.28, rx = bb.w / 2 + m, ry = bb.h / 2 + m, e = oQuart(lt), a = (1 - lt) * A;
+          const L = size * 0.42, lw = Math.max(2, size * 0.05);
+          const N = glyphN(x) <= 1 ? 6 : 12;
+          for (let k = 0; k < N; k++) {
+            const an = (k / N) * TAU + 0.26, c = Math.cos(an), s = Math.sin(an), r0 = 1 + 0.08 * e;
+            const x0 = bb.cx + c * rx * r0 + c * L * 0.6 * e, y0 = bb.cy + s * ry * r0 + s * L * 0.6 * e;
+            env2.line([[x0, y0], [x0 + c * L * (1 - e * 0.6), y0 + s * L * (1 - e * 0.6)]], env2.sc.accent, lw, a, false);
+          }
+        });
+      }
+    },
+  },
+};
+
+for (const k of Object.keys(DEFS)) J.register('enter', k, DEFS[k], P);
+})();
+
+// src/11p_exit.js
+/* JIZURA pack: exitHold — 36 exits (退場) + 20 holds (待機中の動き)
+   Exits:  p 0 (rest) → 1 (fully gone).   Holds: amt 0..1 × fx.motion, subtle idle motion.
+   Everything is relative to it.size / the item box and deterministic (it.seed, glyph index, env.step). */
+(() => {
+'use strict';
+const E = J.E;
+const P = 'exitHold';
+const DEG = J.DEG, TAU = J.TAU;
+const HIDE = Object.freeze({ hide: true });
+
+/* ============================== helpers ============================== */
+const isHex = c => typeof c === 'string' && /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(c);
+const mixC = (a, b, t) => { t = J.clamp(t); if (t <= 0.002) return a; if (t >= 0.998) return b; return isHex(a) && isHex(b) ? J.mix(a, b, t) : (t < 0.5 ? a : b); };
+const colOf = it => it.color || '#ffffff';
+const inBack = (x, s = 1.7) => { x = J.clamp(x); return x * x * ((s + 1) * x - s); };
+const motionK = env => J.clamp((env.fx && env.fx.motion != null ? env.fx.motion : 0.7) / 0.7, 0, 1.6);
+const isSp = ch => ch === ' ' || ch === '　';
+const layOf = it => (it._m || (it._m = J.measure(it))).lay;
+const box = it => { it._m = J.measure(it); return J.itemBox(it); };       // fresh (sx/sy/size may have changed)
+const cutN = env => Math.max(1, J.glyphCount(String(env.cut && env.cut.text || '')));
+const cutBit = (env, k) => (J.h(env.cut && env.cut.seed | 0, k, 991) & 1) === 1;   // same choice for every item of a cut
+const win = (p, o, spread) => J.clamp((p - o * spread) / (1 - spread));
+const rot2 = (x, y, r) => { const c = Math.cos(r), s = Math.sin(r); return [x * c - y * s, x * s + y * c]; };
+const toD = (it, lx, ly) => { const [x, y] = rot2(lx, ly, (it.rot || 0) * DEG); return [it.x + x, it.y + y]; };
+/* design-space direction vectors expressed in item space (so charFn offsets move along screen axes) */
+const downI = it => { const r = (it.rot || 0) * DEG; return [Math.sin(r), Math.cos(r)]; };
+
+/* sequential order 0..1 of glyph i; single-glyph items (mixed / scatter layouts) use their mi within the cut */
+function orderOf(env, it) {
+  const N = cutN(env), mi = +it.mi || 0;
+  return (i, n) => (n > 1 ? i / (n - 1) : N > 1 ? J.clamp(mi / (N - 1)) : 0);
+}
+
+/* merge per-glyph functions keeping every field drawItem understands (core combineChar drops clip/skew/blur/outline) */
+function merged(fns) {
+  return (i, g, n) => {
+    let o = null;
+    for (let k = 0; k < fns.length; k++) {
+      const r = fns[k](i, g, n);
+      if (!r) continue;
+      if (r.hide) return HIDE;
+      if (!o) o = { dx: 0, dy: 0, rot: 0, s: 1, a: 1 };
+      if (r.dx) o.dx += r.dx; if (r.dy) o.dy += r.dy; if (r.rot) o.rot += r.rot;
+      if (r.s != null) o.s *= r.s; if (r.a != null) o.a *= r.a;
+      if (r.sx != null) o.sx = (o.sx == null ? 1 : o.sx) * r.sx;
+      if (r.sy != null) o.sy = (o.sy == null ? 1 : o.sy) * r.sy;
+      if (r.skew) o.skew = (o.skew || 0) + r.skew;
+      if (r.blur) o.blur = (o.blur || 0) + r.blur;
+      if (r.outline) o.outline = true;
+      if (r.ch) o.ch = r.ch;
+      if (r.color) o.color = r.color;
+      if (r.clipX) o.clipX = o.clipX ? [Math.max(o.clipX[0], r.clipX[0]), Math.min(o.clipX[1], r.clipX[1])] : r.clipX;
+      if (r.clipY) o.clipY = o.clipY ? [Math.max(o.clipY[0], r.clipY[0]), Math.min(o.clipY[1], r.clipY[1])] : r.clipY;
+    }
+    if (!o) return null;
+    if (o.a <= 0.003 || Math.abs(o.s) < 0.004) return HIDE;
+    if (o.sx != null && Math.abs(o.sx) < 0.004) return HIDE;
+    if (o.sy != null && Math.abs(o.sy) < 0.004) return HIDE;
+    if ((o.clipX && o.clipX[1] <= o.clipX[0]) || (o.clipY && o.clipY[1] <= o.clipY[0])) return HIDE;
+    return o;
+  };
+}
+/* push a glyph fn, folding the item's earlier fns into one full-field function */
+function addC(it, fn) {
+  if (!it.charFns) it.charFns = [];
+  const prev = it.charFns.splice(0); prev.push(fn);
+  it.charFns.push(merged(prev));
+}
+function chainPost(it, fn) { const p0 = it.post; it.post = (env, it2, bb) => { if (p0) p0(env, it2, bb); fn(env, it2, bb); }; }
+function chainPre(it, fn) { const p0 = it.pre; it.pre = (env, it2) => { if (p0) p0(env, it2); fn(env, it2); }; }
+/* main draw uses mainFn; each copyFn draws an extra copy of the item (after the main one) */
+function withCopies(it, mainFn, copyFns, extra) {
+  if (!it.charFns) it.charFns = [];
+  const prev = it.charFns.slice();
+  const cfs = copyFns.map(f => merged(prev.concat([f])));
+  addC(it, mainFn);
+  chainPost(it, (env, it2) => {
+    for (const cf of cfs) {
+      const c = Object.assign({}, it2, { charFn: cf, pieceFn: null, pre: null, post: null, streak: null, echo: null }, extra || null);
+      J.drawItem(env, c);
+    }
+  });
+}
+/* draw in the item's own (rotated) space */
+function inItem(env, it, fn) {
+  const ctx = env.ctx; ctx.save(); ctx.translate(it.x, it.y); if (it.rot) ctx.rotate(it.rot * DEG);
+  try { fn(ctx); } finally { ctx.restore(); }
+}
+/* per-line (per-column when vertical) extents in item space */
+function lineExt(it) {
+  const lay = J.layoutText(it), sx = it.sx || 1, sy = it.sy || 1, out = [];
+  for (const g of lay) {
+    if (isSp(g.ch)) continue;
+    const L = out[g.li] || (out[g.li] = { li: g.li, x0: 1e9, x1: -1e9, y0: 1e9, y1: -1e9 });
+    const hw = (it.vertical ? it.size : g.w) / 2, hh = (it.vertical ? g.h : it.size) / 2;
+    L.x0 = Math.min(L.x0, (g.x - hw) * sx); L.x1 = Math.max(L.x1, (g.x + hw) * sx);
+    L.y0 = Math.min(L.y0, (g.y - hh) * sy); L.y1 = Math.max(L.y1, (g.y + hh) * sy);
+  }
+  return out.filter(Boolean);
+}
+/* rotated item box → design-space AABB (+pad) */
+function dBox(it, pad = 0) {
+  const b = box(it);
+  let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+  for (const [px, py] of [[b.x0, b.y0], [b.x1, b.y0], [b.x0, b.y1], [b.x1, b.y1]]) {
+    const [X, Y] = toD(it, px - it.x, py - it.y);
+    x0 = Math.min(x0, X); x1 = Math.max(x1, X); y0 = Math.min(y0, Y); y1 = Math.max(y1, Y);
+  }
+  const sk = Math.abs(Math.tan((it.skew || 0) * DEG)) * b.h * 0.5;
+  return { x0: x0 - pad - sk, y0: y0 - pad, x1: x1 + pad + sk, y1: y1 + pad, cx: (x0 + x1) / 2, cy: (y0 + y1) / 2 };
+}
+/* scale sx/sy about an anchor given in item space (default: box centre) */
+function scaleAbout(it, kx, ky, ax, ay) {
+  if (ax == null) { const b = box(it); ax = b.cx - it.x; ay = b.cy - it.y; }
+  const [dx, dy] = rot2(ax * (1 - kx), ay * (1 - ky), (it.rot || 0) * DEG);
+  it.x += dx; it.y += dy; it.sx = (it.sx || 1) * kx; it.sy = (it.sy || 1) * ky; it._m = null;
+}
+/* scale font size about the box centre (positions, tracking and glyphs all follow) */
+function sizeAbout(it, k) {
+  const b = box(it), ax = b.cx - it.x, ay = b.cy - it.y;
+  const [dx, dy] = rot2(ax * (1 - k), ay * (1 - k), (it.rot || 0) * DEG);
+  it.x += dx; it.y += dy; it.size *= k; it._m = null;
+}
+function rotateAbout(it, deg, ax, ay) {
+  const r0 = (it.rot || 0) * DEG, r1 = r0 + deg * DEG;
+  const [x0, y0] = rot2(ax, ay, r0), [x1, y1] = rot2(ax, ay, r1);
+  it.x += x0 - x1; it.y += y0 - y1; it.rot = (it.rot || 0) + deg;
+}
+/* per-glyph clip window that stays fixed in item space while the glyph is offset by (dx, dy) item px
+   (kx, ky: extra glyph scale applied by the same charFn) */
+function winShift(g, it, dx, dy, kx = 1, ky = 1) {
+  const sx = it.sx || 1, sy = it.sy || 1, mx = dx ? 0.66 : 1.6, my = dy ? 0.66 : 1.6;
+  if (!g.r90) {
+    const fx = dx / (g.w * sx), fy = dy / (g.h * sy);
+    return { clipX: [(-mx - fx) / kx, (mx - fx) / kx], clipY: [(-my - fy) / ky, (my - fy) / ky] };
+  }
+  // glyph rotated 90° (vertical text): local x runs along item +y (scaled by sx), local y along item −x (scaled by sy)
+  const My = my * g.h * sx, Mx = mx * g.w * sy;
+  return { clipX: [(-My - dy) / (sx * kx * g.w), (My - dy) / (sx * kx * g.w)], clipY: [(-Mx + dx) / (sy * ky * g.h), (Mx + dx) / (sy * ky * g.h)] };
+}
+const beatLen = (env, fb) => (env.beat && env.beat.len ? env.beat.len : fb);
+const beatSince = (env, fb) => (env.beat ? env.beat.since : ((env.ltb % fb) + fb) % fb);
+const beatIdx = (env, fb) => (env.beat ? env.beat.index : Math.floor(env.ltb / fb));
+
+const POOL = '※◆◇■□▲△▼●○◎＃＊＋×÷＝≠∞§†01／＼＜＞';
+
+/* ============================== EXITS ============================== */
+const X = {};
+
+/* ---- masks ---- */
+X.sinkMask = {
+  name: '沈む', tags: ['calm', 'editorial', 'graphic'], w: 1,
+  apply(env, it, p) {
+    const ord = orderOf(env, it), sy = it.sy || 1;
+    addC(it, (i, g, n) => {
+      const q = win(p, ord(i, n), 0.5);
+      if (q <= 0) return null;
+      if (q >= 1) return HIDE;
+      const d = (E.inOutCubic(q) - 0.06 * Math.sin(Math.PI * J.clamp(q / 0.3))) * g.h * sy * 1.4;   // tiny lift, then sinks below its own baseline
+      return Object.assign({ dy: d }, winShift(g, it, 0, d));
+    });
+  },
+};
+
+X.riseOut = {
+  name: '上へ抜ける', tags: ['calm', 'emotional', 'editorial'], w: 1,
+  apply(env, it, p) {
+    const seed = it.seed | 0, sy = it.sy || 1;
+    addC(it, (i, g) => {
+      const q = win(p, J.r(seed, i, 201), 0.5);
+      if (q <= 0) return null;
+      if (q >= 1) return HIDE;
+      const d = -Math.pow(q, 2.2) * g.h * sy * 1.5;
+      const st = 1 + 0.5 * Math.sin(Math.PI * q) * q;       // speed stretch while leaving
+      return Object.assign({ dy: d, sy: st, sx: 1 - 0.1 * (st - 1) }, winShift(g, it, 0, d, 1, st));
+    });
+  },
+};
+
+/* ---- slides ---- */
+function slideOut(dir, name) {
+  return {
+    name, tags: ['pop', 'graphic'], w: 0.8,
+    apply(env, it, p) {
+      const ord = orderOf(env, it), b = box(it), dist = env.W + b.w + it.size * 1.5, sz = it.size;
+      addC(it, (i, g, n) => {
+        const o = dir < 0 ? ord(i, n) : 1 - ord(i, n);     // the leading edge leaves first
+        const q = win(p, o, 0.5);
+        if (q <= 0) return null;
+        const wind = q < 0.24 ? Math.sin(q / 0.24 * Math.PI) * sz * 0.07 : 0;
+        const u = J.clamp((q - 0.1) / 0.9), v = 3 * u * u;
+        return { dx: dir * (dist * u * u * u - wind), sx: 1 + Math.min(1.3, v * 0.45), sy: 1 - Math.min(0.28, v * 0.09), skew: -dir * Math.min(22, v * 8), a: 1 - J.smooth(0.82, 1, q) };
+      });
+    },
+  };
+}
+X.slideOutL = slideOut(-1, '左へ流れる');
+X.slideOutR = slideOut(1, '右へ流れる');
+
+/* ---- flips / folds ---- */
+X.flipOutX = {
+  name: '扉が閉まる', tags: ['graphic', 'pop', 'editorial'], w: 1,
+  apply(env, it, p) {
+    const ord = orderOf(env, it), sx0 = it.sx || 1, c0 = colOf(it), bg = env.sc.bg;
+    const dir = cutBit(env, 1) ? 1 : -1;                      // hinge side
+    addC(it, (i, g, n) => {
+      const q = win(p, ord(i, n), 0.5);
+      if (q <= 0) return null;
+      if (q >= 1) return HIDE;
+      const th = E.inQuad(q) * Math.PI / 2, c = Math.cos(th), s = Math.sin(th);
+      return { sx: c, sy: 1 + 0.14 * s, dx: dir * (1 - c) * g.w * sx0 * 0.5, color: mixC(c0, bg, s * 0.55), a: 1 - J.smooth(0.8, 1, q) };
+    });
+  },
+};
+
+X.flipOutY = {
+  name: 'パタン倒れ', tags: ['pop', 'graphic'], w: 0.9,
+  apply(env, it, p) {
+    const seed = it.seed | 0, sy0 = it.sy || 1, c0 = colOf(it), bg = env.sc.bg;
+    addC(it, (i, g) => {
+      const q = win(p, J.r(seed, i, 211), 0.5);
+      if (q <= 0) return null;
+      if (q >= 1) return HIDE;
+      const th = E.inQuad(q) * Math.PI / 2, c = Math.cos(th), s = Math.sin(th);
+      // hinge on the bottom edge: falls backwards flat onto its baseline
+      return { sy: c, sx: 1 - 0.12 * s, dy: (1 - c) * g.h * sy0 * 0.5, color: mixC(c0, bg, s * 0.6) };
+    });
+  },
+};
+
+X.foldOut = {
+  name: '折り畳み', tags: ['graphic', 'editorial'], w: 0.9,
+  outDur: dur => J.clamp(dur * 0.34, 0.28, 0.65),
+  apply(env, it, p) {
+    const ord = orderOf(env, it), back = mixC(colOf(it), env.sc.accent, 0.75);
+    const Q = (i, n) => win(p, ord(i, n), 0.3);
+    const bottom = (i, g, n) => {
+      const q = Q(i, n);
+      if (q >= 1) return HIDE;
+      const b = J.clamp((q - 0.5) / 0.5);
+      return { clipY: [0, 1.2], sy: Math.cos(E.inQuad(b) * Math.PI / 2), a: 1 - J.smooth(0.85, 1, q) };
+    };
+    const top = (i, g, n) => {
+      const q = Q(i, n);
+      if (q >= 1) return HIDE;
+      const a = E.inOutSine(J.clamp(q / 0.5)), b = J.clamp((q - 0.5) / 0.5);
+      const sy = Math.cos(a * Math.PI) * Math.cos(E.inQuad(b) * Math.PI / 2);   // 1 → −1 (folded down) → 0
+      return { clipY: [-1.2, 0.012], sy, color: sy < 0 ? back : undefined, a: 1 - J.smooth(0.85, 1, q) };
+    };
+    withCopies(it, bottom, [top]);
+  },
+};
+
+X.squash = {
+  name: '潰れる', tags: ['glitch', 'pop', 'graphic'], w: 0.9,
+  apply(env, it, p) {
+    const b0 = box(it), sz = it.size, col = colOf(it);
+    const N = cutN(env), single = layOf(it).N === 1 && N > 1;
+    const a1 = J.clamp(p / 0.42), a2 = J.clamp((p - 0.4) / 0.45);
+    const ky = 1 - 0.97 * E.inCubic(a1);
+    const kx = (1 + 0.08 * E.outCubic(a1)) * (1 - E.inOutCubic(a2));
+    if (single) {                                             // one glyph per item: the whole line collapses to the centre
+      it.x = J.lerp(it.x, env.W / 2, E.inOutCubic(a2));
+      scaleAbout(it, 1 + 0.08 * E.outCubic(a1), ky);
+      it.alpha = (it.alpha ?? 1) * (1 - J.smooth(0.7, 0.9, p));
+    } else if (kx > 0.01) scaleAbout(it, kx, ky);
+    else it.alpha = 0;
+    // CRT-off: the collapsed line leaves a bright dot that fades
+    const c = single ? [env.W / 2, it.y] : toD(it, b0.cx - it.x, b0.cy - it.y);
+    const dotA = J.smooth(0.6, 0.8, p) * (1 - J.smooth(0.88, 1, p));
+    if (dotA > 0.01 && (!single || Math.round(+it.mi || 0) === Math.floor((N - 1) / 2))) {
+      const r = sz * 0.08;
+      chainPost(it, (env2) => {
+        env2.circle(c[0], c[1], r, col, null, 0, dotA, true);
+        env2.rect(c[0] - r * 5 * (1 - a2 * 0.5), c[1] - r * 0.12, r * 10 * (1 - a2 * 0.5), r * 0.24, col, dotA * 0.8, false);
+      });
+    }
+  },
+};
+
+X.trackOutWide = {
+  name: '字間が開く', tags: ['calm', 'emotional', 'editorial'], w: 1,
+  apply(env, it, p) {
+    const b = box(it), ox = b.cx - it.x, oy = b.cy - it.y, sx = it.sx || 1, sy = it.sy || 1, vert = !!it.vertical;
+    const k = E.inQuad(p) * 1.6 + p * 0.3, thin = 1 - 0.6 * E.inQuad(p);
+    addC(it, (i, g) => (vert ? { dy: (g.y * sy - oy) * k, sy: thin } : { dx: (g.x * sx - ox) * k, sx: thin }));
+    if (layOf(it).N === 1 && cutN(env) > 1) {                // single-glyph items drift apart from the screen centre
+      it.x += (it.x - env.W / 2) * k * 0.7; it.y += (it.y - env.H / 2) * k * 0.4;
+    }
+    it.alpha = (it.alpha ?? 1) * (1 - J.smooth(0.2, 1, p));
+    if (env.pass === 'main') it.blur = (it.blur || 0) + Math.min(E.inQuad(p) * it.size * 0.035, Math.min(env.W, env.H) * 0.012);
+  },
+};
+
+X.collapse = {
+  name: '吸い込み', tags: ['pop', 'graphic'], w: 0.9,
+  apply(env, it, p) {
+    const dir = cutBit(env, 2) ? 1 : -1;
+    const r = 1 - E.inQuad(p), turn = dir * E.inQuad(p) * DEG, sc = Math.max(0.02, 1 - E.inQuad(p) * 0.94);
+    // differential rotation (inner parts turn faster) draws a spiral into the centre
+    const spiral = (px, py, R) => { const phi = turn * (140 + 220 * (1 - J.clamp(Math.hypot(px, py) / R))), c = Math.cos(phi), s = Math.sin(phi); return [(px * c - py * s) * r, (px * s + py * c) * r, phi]; };
+    if (layOf(it).N === 1 && cutN(env) > 1) {                // spiral whole single-glyph items into the screen centre
+      const px = it.x - env.W / 2, py = it.y - env.H / 2, [nx, ny, phi] = spiral(px, py, Math.max(env.W, env.H) * 0.5);
+      it.x = env.W / 2 + nx; it.y = env.H / 2 + ny; it.rot = (it.rot || 0) + phi / DEG;
+      it.size *= sc; it._m = null;
+    } else {
+      const b = box(it), ox = b.cx - it.x, oy = b.cy - it.y, sx = it.sx || 1, sy = it.sy || 1, R = Math.max(1, Math.hypot(b.w, b.h) * 0.5);
+      addC(it, (i, g) => {
+        const px = g.x * sx - ox, py = g.y * sy - oy, [nx, ny, phi] = spiral(px, py, R);
+        return { dx: nx - px, dy: ny - py, rot: phi / DEG, s: sc };
+      });
+    }
+    it.alpha = (it.alpha ?? 1) * (1 - J.smooth(0.8, 1, p));
+  },
+};
+
+X.zoomThrough = {
+  name: '手前へ抜ける', tags: ['emotional', 'pop'], w: 1,
+  apply(env, it, p) {
+    const sz0 = it.size, single = layOf(it).N === 1 && cutN(env) > 1;
+    const maxK = Math.max(1.3, Math.max(env.W, env.H) * (single ? 0.8 : 1.6) / Math.max(1, sz0));
+    const k = Math.min(maxK, 1 + 4.5 * E.inCubic(p) + 0.25 * p);
+    if (single) { const kk = 1 + 4.5 * E.inCubic(p) + 0.25 * p; it.x = env.W / 2 + (it.x - env.W / 2) * kk; it.y = env.H / 2 + (it.y - env.H / 2) * kk; }
+    sizeAbout(it, k);
+    const a = 1 - J.smooth(0.3, 0.88, p);
+    it.alpha = (it.alpha ?? 1) * a;
+    if (a > 0.01) it.echo = { n: 3, dx: 0, dy: 0, scale: 0.84, a: 0.45 * J.smooth(0, 0.25, p), decay: 0.62 };
+  },
+};
+
+X.zoomFar = {
+  name: '奥へ遠ざかる', tags: ['emotional', 'calm'], w: 1,
+  apply(env, it, p) {
+    const sz0 = it.size, e = 1 - Math.pow(1 - p, 2.6);      // fast recede, slow settle
+    sizeAbout(it, 1 - 0.9 * e);
+    if (layOf(it).N === 1 && cutN(env) > 1) { it.x = J.lerp(it.x, env.W / 2, e * 0.85); it.y = J.lerp(it.y, env.H / 2, e * 0.85); }
+    it.y -= sz0 * 0.35 * e;                                   // towards a vanishing point above
+    it.alpha = (it.alpha ?? 1) * (1 - J.smooth(0.5, 1, p));
+    it.echo = { n: 3, dx: 0, dy: sz0 * 0.06 * e, scale: 1.2, a: 0.6 * J.smooth(0, 0.2, p), decay: 0.62, outline: true };
+  },
+};
+
+X.spinOut = {
+  name: '回って消える', tags: ['pop'], w: 0.9,
+  apply(env, it, p) {
+    const ord = orderOf(env, it), dir = cutBit(env, 3) ? 1 : -1, sy = it.sy || 1;
+    addC(it, (i, g, n) => {
+      const q = win(p, ord(i, n), 0.45);
+      if (q <= 0) return null;
+      if (q >= 1) return HIDE;
+      const e = E.inCubic(q);
+      return { rot: dir * (i % 2 ? 1 : 0.8) * 250 * E.inQuad(q), s: Math.max(0.01, 1 - e), dy: -Math.sin(Math.PI * q) * g.h * sy * 0.18, a: 1 - J.smooth(0.8, 1, q) };
+    });
+  },
+};
+
+X.twist = {
+  name: 'ねじれ', tags: ['pop', 'graphic'], w: 0.8,
+  apply(env, it, p) {
+    const ord = orderOf(env, it), vert = !!it.vertical, back = mixC(colOf(it), env.sc.bg, 0.5);
+    const flat = 1 - E.inQuad(J.clamp((p - 0.55) / 0.45));  // the ribbon finally goes edge-on
+    const e = Math.pow(p, 1.3);
+    addC(it, (i, g, n) => {
+      const th = e * (0.5 + 2 * ord(i, n)) * Math.PI;       // phase gradient along the reading axis = ribbon twist
+      const c = Math.cos(th) * flat, r = { color: c < 0 ? back : undefined, skew: vert ? 0 : Math.sin(th) * 12 * flat };
+      if (vert) r.sx = c; else r.sy = c;
+      return r;
+    });
+    it.alpha = (it.alpha ?? 1) * (1 - J.smooth(0.9, 1, p));
+  },
+};
+
+X.waveOut = {
+  name: '波で崩れる', tags: ['pop', 'emotional'], w: 0.9,
+  apply(env, it, p) {
+    const ord = orderOf(env, it), sz = it.size;
+    addC(it, (i, g, n) => {
+      const q = win(p, ord(i, n), 0.55);
+      if (q <= 0) return null;
+      if (q >= 1) return HIDE;
+      const A = sz * 0.42;
+      return { dy: -Math.sin(q * Math.PI) * A + q * q * A * 2.6, dx: q * A * 0.6, rot: Math.sin(q * Math.PI * 1.5) * 28 + q * 30, a: 1 - J.smooth(0.45, 1, q) };
+    });
+  },
+};
+
+X.blurOutStagger = {
+  name: '字ごとボケ', tags: ['calm', 'emotional'], w: 1,
+  apply(env, it, p) {
+    const ord = orderOf(env, it), sz = it.size, bmax = env.pass === 'main' ? Math.min(sz * 0.09, Math.min(env.W, env.H) * 0.02) : 0;   // blur only on the main pass (ghosts just fade)
+    addC(it, (i, g, n) => {
+      const q = win(p, ord(i, n), 0.55);
+      if (q <= 0) return null;
+      if (q >= 1) return HIDE;
+      const e = E.inOutSine(q);
+      return { blur: e * bmax, a: 1 - q, dy: -e * sz * 0.12, s: 1 + e * 0.22 };
+    });
+  },
+};
+
+/* ---- line work ---- */
+X.undraw = {
+  name: '線に戻る', tags: ['editorial', 'calm', 'graphic'], w: 1,
+  outDur: dur => J.clamp(dur * 0.36, 0.25, 0.7),
+  apply(env, it, p) {
+    const a = J.clamp(p / 0.3), b = J.clamp((p - 0.24) / 0.76);
+    it.stroke = Math.max(it.stroke || 0, it.size * 0.022);
+    if (!it.strokeColor) it.strokeColor = colOf(it);
+    it.fillAlpha = (it.fillAlpha ?? 1) * (1 - E.inOutSine(a));
+    if (b > 0) it.dash = Math.max(0.002, 1 - E.inOutSine(b));
+    it.alpha = (it.alpha ?? 1) * (1 - J.smooth(0.9, 1, p));
+  },
+};
+
+X.outlineOut = {
+  name: '塗りが抜ける', tags: ['graphic', 'emotional'], w: 0.9,
+  apply(env, it, p) {
+    const ord = orderOf(env, it), lw = Math.max(1, it.size * 0.024), acc = env.sc.accent;
+    const Q = (i, n) => win(p, ord(i, n), 0.35);
+    const fill = (i, g, n) => {
+      const q = Q(i, n);
+      if (q <= 0) return null;
+      const k = E.inOutSine(J.clamp(q / 0.7));
+      if (k >= 0.999) return HIDE;
+      return { clipY: [-0.72 + 1.44 * k, 1.2] };             // the fill drains away, level falling from the top
+    };
+    const line = (i, g, n) => {
+      const q = Q(i, n);
+      if (q <= 0 || q >= 1) return HIDE;
+      const u = J.clamp((q - 0.68) / 0.32);
+      return { outline: true, s: 1 + 0.3 * E.outCubic(u), a: Math.min(1, q * 8) * (1 - u) };
+    };
+    withCopies(it, fill, [line], { stroke: lw, strokeColor: acc, fill: true });
+  },
+};
+
+/* ---- clip shapes ---- */
+X.irisClose = {
+  name: 'アイリス', tags: ['graphic', 'pop', 'editorial'], w: 1,
+  apply(env, it, p) {
+    const b = box(it), c = toD(it, b.cx - it.x, b.cy - it.y);
+    const R0 = Math.hypot(b.w, b.h) * 0.5 + it.size * 0.12;
+    const r = R0 * (1 - E.inOutCubic(p));
+    if (r < 0.5) { it.alpha = 0; return; }
+    it.clipFn = (ctx) => { ctx.moveTo(c[0] + r, c[1]); ctx.arc(c[0], c[1], r, 0, TAU); };
+    const lw = Math.max(1.5, it.size * 0.035), acc = env.sc.accent, a = Math.min(1, p * 6) * (1 - J.smooth(0.9, 1, p));
+    chainPost(it, (env2) => env2.circle(c[0], c[1], r + lw * 0.5, null, acc, lw, a, false));
+  },
+};
+
+X.diagWipeOut = {
+  name: '斜めワイプ', tags: ['graphic', 'editorial'], w: 1,
+  apply(env, it, p) {
+    // one screen-wide diagonal edge per cut (direction from the cut seed), so every item of the cut is wiped by the same line
+    const bb = dBox(it, it.size * 0.15), v = (J.h(env.cut.seed | 0, 77) >>> 3) & 3, W = env.W, H = env.H;
+    const ang = [22, -22, 158, 202][v] * DEG, d = [Math.cos(ang), Math.sin(ang)], t = [-d[1], d[0]];
+    const cs = [[bb.x0, bb.y0], [bb.x1, bb.y0], [bb.x0, bb.y1], [bb.x1, bb.y1], [0, 0], [W, 0], [0, H], [W, H]];
+    const us = cs.map(q => q[0] * d[0] + q[1] * d[1]), ws = cs.slice(4).map(q => q[0] * t[0] + q[1] * t[1]);
+    const u0 = Math.min(...us), u1 = Math.max(...us), w0 = Math.min(...ws), w1 = Math.max(...ws);
+    const th = Math.max(2, Math.min(W, H) * 0.011);
+    const s = J.lerp(u0 - th, u1 + th, E.inOutCubic(p));
+    if (p >= 0.999) { it.alpha = 0; return; }
+    const L = (W + H) * 3;
+    const pt = (u, w) => [d[0] * u + t[0] * w, d[1] * u + t[1] * w];
+    it.clipFn = (ctx) => { const a = pt(s, w0 - L), b2 = pt(s, w1 + L), c = pt(s + L, w1 + L), e = pt(s + L, w0 - L); ctx.moveTo(a[0], a[1]); ctx.lineTo(b2[0], b2[1]); ctx.lineTo(c[0], c[1]); ctx.lineTo(e[0], e[1]); ctx.closePath(); };
+    if (Math.abs(+it.mi || 0) < 1e-6) {                        // the bar is drawn once (by the first item)
+      const acc = env.sc.accent, pad = Math.max(W, H) * 0.1;
+      chainPost(it, (env2) => env2.poly([pt(s - th, w0 - pad), pt(s, w0 - pad), pt(s, w1 + pad), pt(s - th, w1 + pad)], acc, 1, false));
+    }
+  },
+};
+
+X.blindsClose = {
+  name: 'ブラインド', tags: ['graphic', 'editorial'], w: 0.9,
+  apply(env, it, p) {
+    const bb = dBox(it, it.size * 0.2), vert = !!it.vertical;
+    const span = vert ? bb.x1 - bb.x0 : bb.y1 - bb.y0;
+    const cnt = J.clamp(Math.ceil(span / Math.max(4, it.size * 0.26)), 2, 90), pitch = span / cnt;
+    const hs = [];
+    let any = false;
+    for (let j = 0; j < cnt; j++) { const h = pitch * (1 - Math.pow(win(p, cnt > 1 ? j / (cnt - 1) : 0, 0.4), 0.85)); hs.push(h); if (h > 0.05) any = true; }
+    if (!any) { it.alpha = 0; return; }
+    it.clipFn = (ctx) => {
+      for (let j = 0; j < cnt; j++) {
+        const h = hs[j]; if (h <= 0.05) continue;
+        if (vert) ctx.rect(bb.x0 + j * pitch + (pitch - h) / 2, bb.y0, h, bb.y1 - bb.y0);
+        else ctx.rect(bb.x0, bb.y0 + j * pitch + (pitch - h) / 2, bb.x1 - bb.x0, h);
+      }
+    };
+  },
+};
+
+X.checkerOut = {
+  name: '市松', tags: ['graphic', 'glitch'], w: 0.8,
+  apply(env, it, p) {
+    const bb = dBox(it, it.size * 0.15), w = bb.x1 - bb.x0, h = bb.y1 - bb.y0;
+    let cell = Math.max(4, it.size * 0.26);
+    while ((w / cell) * (h / cell) > 420) cell *= 1.25;
+    const nx = Math.ceil(w / cell), ny = Math.ceil(h / cell), dg = Math.max(1, nx + ny - 2);
+    const rs = [];
+    let any = false;
+    for (let y = 0; y < ny; y++) for (let x = 0; x < nx; x++) {
+      const st = ((x + y) & 1) * 0.42 + (x + y) / dg * 0.3;
+      const k = 1 - E.inQuad(J.clamp((p - st) / 0.28));
+      if (k > 0.02) { any = true; rs.push([bb.x0 + (x + 0.5) * cell, bb.y0 + (y + 0.5) * cell, cell * k + (k > 0.98 ? 0.8 : 0)]); }
+    }
+    if (!any) { it.alpha = 0; return; }
+    it.clipFn = (ctx) => { for (const [cx, cy, s] of rs) ctx.rect(cx - s / 2, cy - s / 2, s, s); };
+  },
+};
+
+/* ---- splits / slices ---- */
+X.splitApart = {
+  name: '上下に割れる', tags: ['graphic', 'pop'], w: 1,
+  apply(env, it, p) {
+    const vert = !!it.vertical, sz = it.size;
+    const crack = J.clamp(p / 0.2), u = J.clamp((p - 0.16) / 0.84), e = E.outCubic(u);
+    const off = crack * sz * 0.03 + sz * 0.75 * e;          // hairline crack, then the halves spring apart
+    const a = 1 - J.smooth(0.35, 1, u), sq = 1 - 0.35 * e;
+    const half = sgn => () => (vert
+      ? { clipX: sgn < 0 ? [-1.6, 0.012] : [0, 1.6], dx: sgn * off, dy: sgn * off * 0.3, sx: sq, a }
+      : { clipY: sgn < 0 ? [-1.6, 0.012] : [0, 1.6], dy: sgn * off, dx: sgn * off * 0.3, sy: sq, a });
+    withCopies(it, half(-1), [half(1)]);
+    const fl = J.clamp(p / 0.2) * (1 - J.smooth(0.55, 1, p));
+    if (fl > 0.02) {
+      const lines = lineExt(it), acc = env.sc.accent, lw = Math.max(1.5, sz * (0.02 + 0.05 * e)), pad = sz * (0.15 + 0.5 * e);
+      chainPost(it, (env2, it2) => inItem(env2, it2, () => {
+        for (const L of lines) {
+          if (vert) { const x = (L.x0 + L.x1) / 2; env2.rect(x - lw / 2, L.y0 - pad, lw, L.y1 - L.y0 + pad * 2, acc, fl, false); }
+          else { const y = (L.y0 + L.y1) / 2; env2.rect(L.x0 - pad, y - lw / 2, L.x1 - L.x0 + pad * 2, lw, acc, fl, false); }
+        }
+      }));
+    }
+  },
+};
+
+X.vSliceDrop = {
+  name: '縦スライス落下', tags: ['graphic', 'glitch'], w: 0.9,
+  outDur: dur => J.clamp(dur * 0.34, 0.25, 0.62),
+  apply(env, it, p) {
+    const bb = dBox(it, it.size * 0.35), seed = it.seed | 0, w = bb.x1 - bb.x0;
+    const n = J.clamp(Math.round(w / (it.size * 0.24)), 4, 14);
+    const D = env.H - bb.y0 + it.size;
+    const out = [];
+    for (let k = 0; k < n; k++) {
+      const d0 = J.r(seed, k, 301) * 0.45, q = J.clamp((p - d0) / 0.55);
+      const dy = (q * q * 1.05 - Math.sin(Math.PI * J.clamp(q / 0.25)) * 0.012) * D;
+      out.push([bb.x0 + k * w / n, bb.x0 + (k + 1) * w / n + 0.6, dy]);
+    }
+    it.vbands = out;
+    it.alpha = (it.alpha ?? 1) * (1 - J.smooth(0.95, 1, p));
+  },
+};
+
+X.melt = {
+  name: '溶ける', tags: ['emotional', 'glitch'], w: 0.8,
+  outDur: dur => J.clamp(dur * 0.4, 0.3, 0.8), minDur: 0.9,
+  apply(env, it, p) {
+    const b0 = box(it), seed = it.seed | 0, sz = it.size;
+    scaleAbout(it, 1 - 0.05 * p, 1 + 0.8 * E.inQuad(p), b0.cx - it.x, b0.y0 - it.y);   // stretch down, anchored at the top
+    const bb = dBox(it, sz * 0.35), w = bb.x1 - bb.x0;
+    const n = J.clamp(Math.round(w / (sz * (layOf(it).N === 1 ? 0.3 : 0.15))), 4, 16), e = E.inQuad(p);
+    const out = [];
+    for (let k = 0; k < n; k++) {
+      const drip = 0.5 + 0.5 * J.noise1(k * 0.6, seed), spike = J.r(seed, k, 311) < 0.3 ? J.r(seed, k, 312) : 0;
+      out.push([bb.x0 + k * w / n, bb.x0 + (k + 1) * w / n + 0.6, e * sz * (0.1 + 1.3 * drip + 1.1 * spike)]);
+    }
+    it.vbands = out;
+    it.color = mixC(colOf(it), env.sc.accent, J.smooth(0.3, 0.9, p) * 0.45);
+    it.alpha = (it.alpha ?? 1) * (1 - J.smooth(0.55, 1, p));
+  },
+};
+
+/* ---- dissolves ---- */
+X.dissolve = {
+  name: 'ほろほろ', tags: ['calm', 'emotional'], w: 0.9, pieces: true,
+  apply(env, it, p) {
+    const seed = it.seed | 0, sz = it.size, b = dBox(it, 0), bw = Math.max(1, b.x1 - b.x0);
+    it.shatter = true;
+    it.pieceFns.push((ci, pj, pc, ox) => {
+      const t0 = J.r(seed, ci, pj, 71) * 0.5 + J.clamp((ox + it.x - b.x0) / bw) * 0.25;   // random + a soft left→right sweep
+      const x = (p - t0) / 0.25;
+      if (x <= 0) return J.PID;
+      if (x >= 1) return null;
+      return J.PT(0, -x * sz * 0.05, 0, 1 + 0.3 * x, 1, 0, 1 - x);
+    });
+    if (it.gradient || it.fill === false || it.dash != null || it.pattern) {   // no pieces possible: glyph-level fallback
+      const step = env.step;
+      addC(it, (i) => { const t0 = J.r(seed, i, 72) * 0.7; return p > t0 + 0.3 ? HIDE : p > t0 && J.r(seed, step, i, 73) < (p - t0) / 0.3 ? HIDE : null; });
+    }
+  },
+};
+
+X.backspace = {
+  name: 'バックスペース', tags: ['editorial', 'glitch'], w: 0.8, cursor: true, minDur: 0.9,
+  outDur: (dur, n) => J.clamp(0.2 + n * 0.035, 0.3, Math.max(0.3, Math.min(0.9, dur * 0.45))),
+  apply(env, it, p) {
+    const lay = layOf(it), n = lay.N; if (!n) return;
+    const N = cutN(env), single = n === 1 && N > 1;
+    const sel = !single && (J.h(env.cut.seed | 0, 601) & 1) === 1;
+    const acc = env.sc.accent, bg = env.sc.bg, sz = it.size, sx = it.sx || 1, sy = it.sy || 1, vert = !!it.vertical;
+    const blink = Math.floor(env.ltb * 5) % 2 === 0;
+    const cw = Math.max(2, sz * 0.07);
+    const cursorAfter = (g) => (vert ? [g.x * sx - sz * sx * 0.48, (g.y + g.h / 2) * sy + sz * 0.05, sz * sx * 0.96, cw]
+      : [(g.x + g.w / 2) * sx + sz * 0.05, g.y * sy - sz * sy * 0.5, cw, sz * sy]);
+    const cursorBefore = (g) => (vert ? [g.x * sx - sz * sx * 0.48, (g.y - g.h / 2) * sy - sz * 0.05 - cw, sz * sx * 0.96, cw]
+      : [(g.x - g.w / 2) * sx - sz * 0.05 - cw, g.y * sy - sz * sy * 0.5, cw, sz * sy]);
+    const drawCur = r => chainPost(it, (env2, it2) => inItem(env2, it2, () => env2.rect(r[0], r[1], r[2], r[3], acc, 1, false)));
+    if (single) {
+      const j = J.clamp(Math.round(+it.mi || 0), 0, N - 1), del = Math.pow(J.clamp((p - 0.1) / 0.8), 1.3);
+      const tj = (N - 1 - j) / N, g = lay[0];
+      if (del > tj) addC(it, () => HIDE);
+      let cur = null;
+      if (p < 0.94) {
+        if (j === N - 1 && del <= 0) cur = blink ? cursorAfter(g) : null;
+        else if (del > tj && (j === 0 || del <= tj + 1 / N)) cur = (j === 0 && del >= 1 && !blink) ? null : cursorBefore(g);
+      }
+      if (cur) drawCur(cur);
+      return;
+    }
+    const vis = lay.filter(g => !isSp(g.ch));
+    if (!vis.length) return;
+    if (sel) {
+      // select-all from the end (shift+←), then delete in one stroke
+      const s = Math.ceil(vis.length * E.outQuad(J.clamp(p / 0.42)));
+      const from = vis.length - s;
+      if (p >= 0.55) addC(it, () => HIDE);
+      else if (s > 0) {
+        const selIdx = new Set(vis.slice(from).map(g => g.i));
+        chainPre(it, (env2, it2) => inItem(env2, it2, () => {
+          for (const g of vis.slice(from)) {
+            if (vert) env2.rect(g.x * sx - sz * sx * 0.6, (g.y - g.h / 2) * sy - 0.5, sz * sx * 1.2, g.h * sy + sz * (it.track || 0) * sy + 1, acc, 1, true);
+            else env2.rect((g.x - g.w / 2) * sx - 0.5, g.y * sy - sz * sy * 0.6, g.w * sx + sz * (it.track || 0) * sx + 1, sz * sy * 1.2, acc, 1, true);
+          }
+        }));
+        addC(it, (i) => (selIdx.has(i) ? { color: bg } : null));
+      }
+      if (p < 0.94) {
+        const g0 = vis[Math.min(vis.length - 1, from)];
+        if (p >= 0.55) { if (blink) drawCur(cursorBefore(vis[0])); }
+        else if (s === 0) { if (blink) drawCur(cursorAfter(vis[vis.length - 1])); }
+        else drawCur(cursorBefore(g0));
+      }
+      return;
+    }
+    // character-by-character, accelerating like key repeat
+    const del = Math.pow(J.clamp((p - 0.1) / 0.8), 1.3);
+    const k = vis.length - Math.min(vis.length, Math.floor(del * (vis.length + 0.999)));
+    const keep = k > 0 ? vis[k - 1].i : -1;
+    if (k < vis.length) addC(it, (i) => (i > keep ? HIDE : null));
+    if (p < 0.94) {
+      const idle = p < 0.1 || k === 0;
+      if (!idle || blink) drawCur(k > 0 ? cursorAfter(vis[k - 1]) : cursorBefore(vis[0]));
+    }
+  },
+};
+
+X.scrambleOut = {
+  name: '記号化', tags: ['glitch'], w: 0.9,
+  apply(env, it, p) {
+    const ord = orderOf(env, it), seed = it.seed | 0, step = env.step, acc = env.sc.accent;
+    addC(it, (i, g, n) => {
+      const q = win(p, 0.65 * ord(i, n) + 0.35 * J.r(seed, i, 701), 0.55);
+      if (q <= 0) return null;
+      if (q >= 1) return HIDE;
+      if (q > 0.55 && J.r(seed, i, step, 703) < (q - 0.55) * 2.4) return HIDE;
+      return { ch: POOL[J.h(seed, i, step, 702) % POOL.length], color: J.r(seed, i, step, 704) < 0.3 ? acc : undefined, s: 1 - 0.35 * J.smooth(0.4, 1, q) };
+    });
+  },
+};
+
+X.glitchDissolve = {
+  name: 'ブロック化', tags: ['glitch'], w: 0.8,
+  apply(env, it, p) {
+    const seed = it.seed | 0, step = env.step, sz = it.size, lay = layOf(it), sx = it.sx || 1, sy = it.sy || 1;
+    const acc = env.sc.accent, c0 = colOf(it), cols = [c0, acc, env.sc.ghostA || acc, env.sc.ghostB || c0];
+    const T = i => J.r(seed, i, 801) * 0.55;
+    addC(it, (i) => {
+      const q = (p - T(i)) / 0.45;
+      if (q <= 0) return null;
+      if (q >= 0.3) return HIDE;
+      const r = J.r(seed, i, step, 802), cut = J.rs(seed, i, step, 804) * 0.35;
+      return { dx: J.rs(seed, i, step, 803) * sz * 0.12, clipY: r < 0.5 ? [-1.2, cut] : [cut, 1.2], color: r < 0.25 ? acc : undefined };
+    });
+    chainPost(it, (env2, it2) => inItem(env2, it2, () => {
+      for (const g of lay) {
+        if (isSp(g.ch)) continue;
+        const q = (p - T(g.i)) / 0.45;
+        if (q <= 0 || q >= 1) continue;
+        const cnt = Math.ceil(5 * (1 - q * 0.8));
+        for (let b = 0; b < cnt; b++) {
+          const hk = g.i * 8 + b;
+          if (J.r(seed, hk, step, 805) < q * 0.55) continue;
+          const w = sz * J.rr(0.12, 0.6, seed, hk, step, 806) * (1 - q * 0.5), h = sz * J.rr(0.06, 0.3, seed, hk, step, 807);
+          const x = g.x * sx + J.rs(seed, hk, step, 808) * sz * 0.34 - w / 2, y = g.y * sy + J.rs(seed, hk, step, 809) * sz * 0.34 - h / 2;
+          env2.rect(x, y, w, h, cols[J.h(seed, hk, step, 810) % cols.length], 1, false);
+        }
+      }
+    }));
+  },
+};
+
+X.echoOut = {
+  name: '残響', tags: ['emotional', 'calm'], w: 0.9,
+  apply(env, it, p) {
+    const b = box(it), ax = b.cx - it.x, ay = b.cy - it.y, a0 = it.alpha ?? 1, sz = it.size;
+    const lw = Math.max(1, sz * 0.016), col = colOf(it), acc = env.sc.accent;
+    it.alpha = a0 * (1 - E.inOutSine(J.clamp(p / 0.45)));
+    chainPost(it, (env2, it2) => {
+      for (let k = 0; k < 3; k++) {
+        const q = J.clamp((p - k * 0.15) / 0.55);
+        if (q <= 0 || q >= 1) continue;
+        const s = 1 + 0.5 * E.outCubic(q) * (1 + k * 0.2);
+        const [dx, dy] = rot2(ax * (1 - s), ay * (1 - s), (it2.rot || 0) * DEG);
+        J.drawItem(env2, Object.assign({}, it2, {
+          x: it2.x + dx, y: it2.y + dy, size: it2.size * s, alpha: a0 * 0.8 * (1 - q), fill: false, stroke: lw / s, strokeColor: k === 1 ? acc : col,
+          pieceFn: null, pre: null, post: null, echo: null, streak: null, extrude: null, shadow: null, gradient: null, pattern: null, dash: null, fillAlpha: 1, _lay: null, _m: null,
+        }));
+      }
+    });
+  },
+};
+
+X.whipOut = {
+  name: 'ホイップ', tags: ['pop', 'graphic'], w: 1,
+  apply(env, it, p) {
+    const b = box(it), vert = !!it.vertical, sz = it.size;
+    const dir = cutBit(env, 4) ? 1 : -1;
+    const dist = (vert ? env.H + b.h : env.W + b.w) + sz * 2;
+    const pb = sz * 0.14 * E.outCubic(J.clamp(p / 0.28));
+    const u = J.clamp((p - 0.26) / 0.74), e = Math.pow(u, 2), v = Math.min(1.6, 2 * u);
+    const off = dir * (dist * e - pb * (1 - u));
+    const r = (it.rot || 0) * DEG;
+    if (vert) { it.x += -off * Math.sin(r); it.y += off * Math.cos(r); scaleAbout(it, 1, 1 + v * 0.45); }
+    else { it.x += off * Math.cos(r); it.y += off * Math.sin(r); scaleAbout(it, 1 + v * 0.55, 1 - v * 0.08); it.skew = (it.skew || 0) - dir * Math.min(28, v * 16); }
+    if (v > 0.05) {
+      const m = Math.min(1, v);
+      it.streak = vert ? { n: 4, dx: 0, dy: -dir * sz * 0.45 * m, a: 0.4 * m } : { n: 4, dx: -dir * sz * 0.45 * m, dy: 0, a: 0.4 * m };
+    }
+    it.alpha = (it.alpha ?? 1) * (1 - J.smooth(0.9, 1, p));
+  },
+};
+
+X.gravity = {
+  name: '重力落下', tags: ['pop', 'emotional'], w: 1,
+  outDur: dur => J.clamp(dur * 0.38, 0.3, 0.75),
+  apply(env, it, p) {
+    const seed = it.seed | 0, sz = it.size, bb = dBox(it, 0), [dsx, dsy] = downI(it);
+    const D = Math.max(sz * 2, env.H - bb.y0 + sz * 1.2);
+    addC(it, (i) => {
+      const d0 = J.r(seed, i, 901) * 0.4, q = J.clamp((p - d0) / 0.6);
+      if (q <= 0) return null;
+      if (q >= 1) return HIDE;
+      const h = sz * (0.12 + 0.22 * J.r(seed, i, 902));
+      const v0 = 2 * h + Math.sqrt(4 * h * h + 4 * h * D), G = D + v0;
+      const down = -v0 * q + G * q * q, side = J.rs(seed, i, 903) * sz * 0.9 * q;
+      return { dx: down * dsx + side * dsy, dy: down * dsy - side * dsx, rot: J.rs(seed, i, 904) * 240 * q * q, a: 1 - J.smooth(0.92, 1, q) };
+    });
+  },
+};
+
+X.popOut = {
+  name: '弾ける', tags: ['pop'], w: 1,
+  apply(env, it, p) {
+    const ord = orderOf(env, it), seed = it.seed | 0, acc = env.sc.accent, c0 = colOf(it);
+    const lay = layOf(it), sz = it.size, sx = it.sx || 1, sy = it.sy || 1;
+    const Q = (i, n) => win(p, 0.6 * ord(i, n) + 0.4 * J.r(seed, i, 1001), 0.5);
+    addC(it, (i, g, n) => {
+      const q = Q(i, n);
+      if (q <= 0) return null;
+      if (q >= 0.55) return HIDE;
+      const u = q / 0.55;
+      return { s: 1 + 0.5 * u * u, sx: 1 + 0.07 * Math.sin(u * 26) * u, sy: 1 - 0.07 * Math.sin(u * 26) * u, color: mixC(c0, acc, u * 0.7) };
+    });
+    chainPost(it, (env2, it2) => inItem(env2, it2, () => {
+      for (const g of lay) {
+        if (isSp(g.ch)) continue;
+        const q = Q(g.i, lay.N);
+        if (q < 0.55 || q >= 1) continue;
+        const u = (q - 0.55) / 0.45, e = E.outCubic(u), cx = g.x * sx, cy = g.y * sy, lw = Math.max(1, sz * 0.08 * (1 - u));
+        env2.circle(cx, cy, sz * (0.35 + 0.45 * e), null, acc, lw, 1 - u, false);
+        const a0 = J.r(seed, g.i, 1002) * TAU;
+        for (let k = 0; k < 8; k++) {
+          const a = a0 + k / 8 * TAU, r0 = sz * (0.5 + 0.55 * e), r1 = r0 + sz * 0.16 * (1 - u);
+          env2.line([[cx + Math.cos(a) * r0, cy + Math.sin(a) * r0], [cx + Math.cos(a) * r1, cy + Math.sin(a) * r1]], acc, lw, 1 - u, false);
+        }
+      }
+    }));
+  },
+};
+
+X.burn = {
+  name: '焼失', tags: ['emotional', 'glitch'], w: 0.8,
+  outDur: dur => J.clamp(dur * 0.36, 0.28, 0.7),
+  apply(env, it, p) {
+    const ord0 = orderOf(env, it), seed = it.seed | 0, rev = cutBit(env, 5);
+    const ord = (i, n) => (rev ? 1 - ord0(i, n) : ord0(i, n));
+    const c0 = colOf(it), acc = env.sc.accent, bg = env.sc.bg, sz = it.size, lay = layOf(it), sx = it.sx || 1, sy = it.sy || 1, step = env.step;
+    const Q = (i, n) => win(p, 0.6 * ord(i, n) + 0.4 * J.r(seed, i, 1101), 0.45);
+    const K = q => Math.pow(J.clamp((q - 0.12) / 0.88), 1.15);   // burnt-away fraction, from the bottom up
+    addC(it, (i, g, n) => {
+      const q = Q(i, n);
+      if (q <= 0) return null;
+      if (q >= 1) return HIDE;
+      const heat = J.smooth(0, 0.2, q), char = J.smooth(0.35, 0.95, q), k = K(q);
+      return { color: char > 0 ? mixC(acc, bg, char * 0.75) : mixC(c0, acc, heat), clipY: [-1.2, 0.72 - 1.44 * k], dy: -k * sz * 0.1, dx: J.rs(seed, i, step, 1102) * sz * 0.012 * heat };
+    });
+    chainPost(it, (env2, it2) => inItem(env2, it2, () => {
+      for (const g of lay) {
+        if (isSp(g.ch)) continue;
+        const q = Q(g.i, lay.N);
+        if (q <= 0.15 || q >= 1) continue;
+        for (let j = 0; j < 5; j++) {
+          const b0 = 0.15 + J.r(seed, g.i, j, 1103) * 0.6, age = (q - b0) / 0.35;
+          if (age <= 0 || age >= 1) continue;
+          const ey = g.y * sy + (0.72 - 1.44 * K(b0)) * g.h * sy - K(b0) * sz * 0.1 - age * sz * 0.55;
+          const ex = g.x * sx + J.rs(seed, g.i, j, 1104) * g.w * sx * 0.4 + Math.sin(age * 6 + j) * sz * 0.05;
+          env2.circle(ex, ey, Math.max(1, sz * 0.04 * (1 - age)), acc, null, 0, 1 - age, false);
+        }
+      }
+    }));
+  },
+};
+
+X.sweepCover = {
+  name: 'バーで隠す', tags: ['graphic', 'editorial', 'pop'], w: 1,
+  outDur: dur => J.clamp(dur * 0.34, 0.26, 0.6),
+  apply(env, it, p) {
+    const lines = lineExt(it), vert = !!it.vertical, sz = it.size, acc = env.sc.accent;
+    const L = lines.length; if (!L) return;
+    const st = L > 1 ? Math.min(0.12, 0.3 / (L - 1)) : 0, span = 1 - (L - 1) * st;
+    const N = cutN(env), single = layOf(it).N === 1 && N > 1;
+    const U = single ? [win(p, orderOf(env, it)(0, 1), 0.45)] : lines.map((ln, k) => J.clamp((p - k * st) / span));
+    const hidden = new Set(lines.filter((ln, k) => U[k] >= 0.5).map(ln => ln.li));
+    if (hidden.size) addC(it, (i, g) => (hidden.has(g.li) ? HIDE : null));
+    const pa = sz * 0.14, pc = sz * 0.1;
+    chainPost(it, (env2, it2) => inItem(env2, it2, () => {
+      lines.forEach((ln, k) => {
+        const u = U[k]; if (u <= 0 || u >= 1) return;
+        const c1 = E.inOutCubic(J.clamp(u / 0.5)), c2 = E.inOutCubic(J.clamp((u - 0.5) / 0.5));
+        if (vert) {
+          const a0 = ln.y0 - pa, a1 = ln.y1 + pa, y0 = J.lerp(a0, a1, c2), y1 = J.lerp(a0, a1, c1);
+          if (y1 - y0 > 0.3) env2.rect(ln.x0 - pc, y0, ln.x1 - ln.x0 + pc * 2, y1 - y0, acc, 1, false);
+        } else {
+          const a0 = ln.x0 - pa, a1 = ln.x1 + pa, x0 = J.lerp(a0, a1, c2), x1 = J.lerp(a0, a1, c1);
+          if (x1 - x0 > 0.3) env2.rect(x0, ln.y0 - pc, x1 - x0, ln.y1 - ln.y0 + pc * 2, acc, 1, false);
+        }
+      });
+    }));
+  },
+};
+
+X.shatterLite = {
+  name: '四分割飛散', tags: ['pop', 'glitch'], w: 0.8,
+  apply(env, it, p) {
+    const seed = it.seed | 0, sz = it.size, dist = sz * 1.7;
+    const quad = (qx, qy, id) => (i) => {
+      const clipX = qx < 0 ? [-1.6, 0.012] : [0, 1.6], clipY = qy < 0 ? [-1.6, 0.012] : [0, 1.6];
+      const d0 = J.r(seed, i, 1201) * 0.35, q = J.clamp((p - d0) / 0.65);
+      if (q <= 0) return { clipX, clipY };
+      if (q >= 1) return HIDE;
+      const e = E.outCubic(q), dd = dist * (0.7 + 0.6 * J.r(seed, i, id, 1203));
+      return { clipX, clipY, dx: (qx + J.rs(seed, i, id, 1202) * 0.5) * dd * e, dy: (qy + J.rs(seed, i, id, 1205) * 0.5) * dd * e + sz * 0.9 * q * q,
+        rot: J.rs(seed, i, id, 1204) * 110 * e, s: 1 - 0.45 * q, a: 1 - J.smooth(0.45, 1, q) };
+    };
+    withCopies(it, quad(-1, -1, 0), [quad(1, -1, 1), quad(-1, 1, 2), quad(1, 1, 3)]);
+  },
+};
+
+/* safety net: whatever a recipe leaves at the very end (thin strokes, compensated outlines…), p≈1 is always fully gone */
+for (const k of Object.keys(X)) {
+  const f = X[k].apply;
+  X[k].apply = (env, it, p, ctx) => { if (p >= 0.998) { it.alpha = 0; return; } f(env, it, p, ctx); };
+  J.register('exit', k, X[k], P);
+}
+
+/* ============================== HOLDS ============================== */
+const H = {};
+
+H.float = {
+  name: 'ふわふわ', tags: ['calm', 'emotional'], w: 0.8,
+  apply(env, it, amt) {
+    const k = amt * motionK(env); if (k < 0.01) return;
+    const t = env.ltb, seed = it.seed | 0, A = it.size * 0.075 * k, ph = (seed % 97) * 0.13;
+    addC(it, (i) => ({ dy: (0.55 * Math.sin(t * 2.1 + i * 1.3 + ph) + 0.6 * J.noise1(t * 0.9 + i * 0.43, seed)) * A, dx: J.noise1(t * 0.6 + i * 0.31, seed + 7) * A * 0.35 }));
+  },
+};
+
+H.sway = {
+  name: 'ゆらぎ', tags: ['calm', 'emotional'], w: 0.6,
+  apply(env, it, amt) {
+    const k = amt * motionK(env); if (k < 0.01) return;
+    const b = box(it), ang = Math.sin(env.ltb * TAU / 3.2 + ((it.seed | 0) % 7)) * 2.6 * k;
+    rotateAbout(it, ang, b.cx - it.x, b.y0 - it.y - it.size * 0.6);   // pendulum hanging just above the text
+  },
+};
+
+H.pulse = {
+  name: '脈動', tags: ['pop', 'graphic'], w: 0.6,
+  apply(env, it, amt) {
+    const k = amt * motionK(env); if (k < 0.01) return;
+    const f = 1 + 0.055 * Math.exp(-beatSince(env, 0.5) * 9) * k;
+    scaleAbout(it, f, f);
+  },
+};
+
+H.shimmer = {
+  name: 'きらめき', tags: ['emotional', 'calm'], w: 0.5,
+  apply(env, it, amt) {
+    const k = amt * motionK(env); if (k < 0.01) return;
+    const t = env.ltb, seed = it.seed | 0, step = env.step, acc = env.sc.accent, c0 = colOf(it);
+    addC(it, (i) => {
+      const tw = 0.5 + 0.5 * J.noise1(t * 3.2 + i * 1.7, seed);
+      const sp = J.r(seed, step, i, 401) < 0.03 * k;
+      return { a: 1 - 0.42 * Math.min(1, k) * tw * tw, color: sp ? mixC(c0, acc, 0.85) : undefined, s: sp ? 1.05 : 1 };
+    });
+  },
+};
+
+H.colorRun = {
+  name: '色が走る', tags: ['pop', 'graphic'], w: 0.5,
+  apply(env, it, amt) {
+    const k = amt * Math.min(1, motionK(env)); if (k < 0.01) return;
+    const c0 = colOf(it), acc = env.sc.accent; if (!isHex(c0) || !isHex(acc)) return;
+    const N = cutN(env), mi = +it.mi || 0, sz = it.size, per = N + 5;
+    const pos = ((env.ltb * 7) % per + per) % per - 2.5;
+    addC(it, (i, g, n) => {
+      const d = (n > 1 ? i : mi) - pos, w = Math.exp(-d * d / 1.6);
+      if (w < 0.02) return null;
+      return { color: mixC(c0, acc, w * 0.9 * k), dy: -w * sz * 0.035 * k };
+    });
+  },
+};
+
+H.rotateSlow = {
+  name: 'ゆっくり回転', tags: ['calm', 'editorial'], w: 0.4,
+  apply(env, it, amt) {
+    const k = amt * motionK(env); if (k < 0.01) return;
+    const dir = ((it.seed | 0) >>> 1) & 1 ? 1 : -1, b = box(it);
+    rotateAbout(it, dir * Math.min(10, env.ltb * 2.6) * k, b.cx - it.x, b.cy - it.y);
+  },
+};
+
+H.trackBreathe = {
+  name: '字間の呼吸', tags: ['calm', 'editorial'], w: 0.5,
+  apply(env, it, amt) {
+    const k = amt * motionK(env); if (k < 0.01) return;
+    const b = box(it), ox = b.cx - it.x, oy = b.cy - it.y, sx = it.sx || 1, sy = it.sy || 1, vert = !!it.vertical;
+    const f = Math.sin(env.ltb * TAU / 2.8) * 0.075 * k;
+    addC(it, (i, g) => (vert ? { dy: (g.y * sy - oy) * f } : { dx: (g.x * sx - ox) * f }));
+  },
+};
+
+H.skewWobble = {
+  name: '斜め揺れ', tags: ['pop', 'glitch'], w: 0.4,
+  apply(env, it, amt) {
+    const k = amt * motionK(env); if (k < 0.01) return;
+    const b = box(it), oy = b.cy - it.y, s0 = it.skew || 0, s1 = s0 + Math.sin(env.ltb * TAU / 1.9) * 12 * k;
+    const [dx, dy] = rot2(-(Math.tan(s1 * DEG) - Math.tan(s0 * DEG)) * oy, 0, (it.rot || 0) * DEG);   // keep the box centre put
+    it.skew = s1; it.x += dx; it.y += dy;
+  },
+};
+
+H.beatHop = {
+  name: '拍で跳ねる', tags: ['pop'], w: 0.5,
+  apply(env, it, amt) {
+    const k = amt * motionK(env); if (k < 0.01) return;
+    const len = beatLen(env, 0.45), u = beatSince(env, 0.45) / (len * 0.85); if (u >= 1) return;
+    const N = cutN(env), idx = beatIdx(env, 0.45), cur = ((idx % N) + N) % N, mi = +it.mi || 0, sz = it.size;
+    const h = Math.pow(Math.sin(Math.PI * u), 0.7);
+    addC(it, (i, g, n) => {
+      const d = Math.abs((n > 1 ? i : mi) - cur), w = d === 0 ? 1 : d === 1 ? 0.3 : 0;   // the neighbours ripple a little
+      return w ? { dy: -h * w * sz * 0.2 * k, sy: 1 + 0.08 * h * w * k, sx: 1 - 0.05 * h * w * k } : null;
+    });
+  },
+};
+
+H.hWave = {
+  name: '横波', tags: ['pop', 'emotional'], w: 0.4,
+  apply(env, it, amt) {
+    const k = amt * motionK(env); if (k < 0.01) return;
+    const t = env.ltb, sz = it.size;
+    addC(it, (i) => { const a = t * TAU * 0.55 - i * 0.9; return { dx: Math.sin(a) * sz * 0.085 * k, skew: -Math.cos(a) * 9 * k }; });
+  },
+};
+
+H.heartbeat = {
+  name: '鼓動', tags: ['emotional', 'pop'], w: 0.4,
+  apply(env, it, amt) {
+    const k = amt * motionK(env); if (k < 0.01) return;
+    const u = env.beat ? (env.beat.index % 2) * env.beat.len + env.beat.since : ((env.ltb % 1.05) + 1.05) % 1.05;
+    const v = Math.exp(-u * 9) + (u > 0.2 ? 0.75 * Math.exp(-(u - 0.2) * 9) : 0);
+    const f = 1 + 0.055 * v * k;
+    scaleAbout(it, f, f);
+    it.color = mixC(colOf(it), env.sc.accent, Math.min(0.85, 0.6 * v * Math.min(1, k)));
+  },
+};
+
+H.orbitSmall = {
+  name: '小さな円運動', tags: ['calm', 'pop'], w: 0.5,
+  apply(env, it, amt) {
+    const k = amt * motionK(env); if (k < 0.01) return;
+    const t = env.ltb * TAU / 1.7, r = it.size * 0.05 * k, dir = ((it.seed | 0) >>> 2) & 1 ? 1 : -1;
+    addC(it, (i) => ({ dx: Math.cos(t * dir + i * 0.9) * r, dy: Math.sin(t * dir + i * 0.9) * r }));
+  },
+};
+
+H.jelly = {
+  name: 'ゼリー', tags: ['pop'], w: 0.4,
+  apply(env, it, amt) {
+    const k = amt * motionK(env); if (k < 0.01) return;
+    const sy0 = it.sy || 1, t = env.ltb, bs = env.beat ? env.beat.since : null;
+    addC(it, (i, g) => {
+      const w = bs != null ? Math.exp(-(bs - i * 0.03) * 4.5) * Math.sin(Math.max(0, bs - i * 0.03) * 21) : Math.sin(t * TAU * 1.1 - i * 0.55);
+      const a = 0.1 * w * k, syk = 1 - a;
+      return { sx: 1 + a, sy: syk, dy: (1 - syk) * g.h * sy0 * 0.5 };   // bottom-anchored squash & stretch
+    });
+  },
+};
+
+H.scanBand = {
+  name: '走査帯', tags: ['glitch', 'graphic'], w: 0.4,
+  apply(env, it, amt) {
+    const k = amt * motionK(env); if (k < 0.01) return;
+    if (it.bands || it.vbands) return;                        // an entrance is already slicing this item
+    const per = 2.2, cyc = Math.floor(env.ltb / per), v = ((env.ltb % per) + per) % per / (per * 0.7);
+    if (v >= 1) return;
+    const bb = dBox(it, it.size * 0.1), h = bb.y1 - bb.y0, bh = Math.max(it.size * 0.24, h * 0.12);
+    const y = bb.y0 - bh + (h + bh) * v, dx = it.size * 0.075 * k * (J.r(it.seed | 0, cyc, 451) < 0.5 ? 1 : -1);
+    it.bands = [[y, y + bh, dx]];
+    const acc = env.sc.accent, lw = Math.max(1, it.size * 0.012);
+    chainPost(it, (env2) => env2.rect(bb.x0, y + bh - lw, bb.x1 - bb.x0, lw, acc, 0.55 * Math.min(1, k), false));
+  },
+};
+
+H.noiseDrift = {
+  name: 'ノイズ漂流', tags: ['calm', 'emotional'], w: 0.6,
+  apply(env, it, amt) {
+    const k = amt * motionK(env); if (k < 0.01) return;
+    const t = env.ltb * 0.35, seed = it.seed | 0, A = it.size * 0.075 * k;
+    addC(it, (i) => ({ dx: J.noise1(t + i * 1.7, seed + 11) * A, dy: J.noise1(t + i * 2.3, seed + 23) * A, rot: J.noise1(t * 1.3 + i * 0.9, seed + 37) * 7 * k }));
+  },
+};
+
+H.tilt = {
+  name: 'シーソー', tags: ['calm', 'editorial'], w: 0.4,
+  apply(env, it, amt) {
+    const k = amt * motionK(env); if (k < 0.01) return;
+    const b = box(it), ox = b.cx - it.x, oy = b.cy - it.y, sx = it.sx || 1, sy = it.sy || 1, vert = !!it.vertical;
+    const tn = Math.tan(Math.sin(env.ltb * TAU / 4.2 + ((it.seed | 0) % 5)) * 4 * k * DEG);   // baseline tilts, glyphs stay upright
+    addC(it, (i, g) => (vert ? { dx: -(g.y * sy - oy) * tn } : { dy: (g.x * sx - ox) * tn }));
+  },
+};
+
+H.zoomSlow = {
+  name: 'じわ寄り', tags: ['calm', 'emotional', 'editorial'], w: 0.8,
+  apply(env, it, amt, ctx) {
+    const k = amt * motionK(env); if (k < 0.01) return;
+    const u = J.clamp(env.ltb / Math.max(0.3, (ctx && ctx.dur) || env.cut.dur || 1));
+    const f = 1 + 0.07 * E.outQuad(u) * k;
+    scaleAbout(it, f, f);
+  },
+};
+
+H.stretchPulse = {
+  name: '横伸び拍', tags: ['pop', 'graphic'], w: 0.4,
+  apply(env, it, amt) {
+    const k = amt * motionK(env); if (k < 0.01) return;
+    const kick = Math.exp(-beatSince(env, 0.5) * 8) * k;
+    scaleAbout(it, 1 + 0.12 * kick, 1 - 0.045 * kick);
+  },
+};
+
+H.glitchJump = {
+  name: '時々ずれる', tags: ['glitch'], w: 0.4,
+  apply(env, it, amt) {
+    const k = amt * motionK(env); if (k < 0.01) return;
+    const seed = it.seed | 0, step = env.step, slot = Math.floor(step / 8), ph = step - slot * 8;
+    const gl = env.fx.glitch != null ? env.fx.glitch : 0.5;
+    if (ph > 2 || J.r(seed, slot, 501) > 0.4 + 0.3 * gl) return;
+    const sz = it.size;
+    it.x += J.rs(seed, slot, 502) * sz * 0.2 * k; it.y += J.rs(seed, slot, 503) * sz * 0.04 * k;
+    if (ph === 0 && !it.bands && !it.vbands) {
+      it.bands = J.itemBands(env, it, 5, (b) => (J.r(seed, slot, b, 504) < 0.6 ? J.rs(seed, slot, b, 505) * sz * 0.12 * k : 0));
+      if (J.r(seed, slot, 506) < 0.5) it.color = env.sc.ghostA || env.sc.accent;
+    }
+  },
+};
+
+H.echoTrail = {
+  name: '残像を引く', tags: ['emotional', 'glitch'], w: 0.4,
+  apply(env, it, amt) {
+    const k = amt * motionK(env); if (k < 0.01) return;
+    const t = env.ltb, sz = it.size, w = TAU / 3.4, ph = ((it.seed | 0) % 100) * 0.1;
+    const Ax = sz * 0.09 * k, Ay = sz * 0.05 * k;
+    it.x += Math.sin(w * t + ph) * Ax; it.y += Math.sin(w * 1.37 * t + ph * 1.3) * Ay;
+    const vx = Math.cos(w * t + ph) * w * Ax, vy = Math.cos(w * 1.37 * t + ph * 1.3) * w * 1.37 * Ay;
+    if (!it.echo) it.echo = { n: 3, dx: -vx * 0.3, dy: -vy * 0.3, a: 0.34 * Math.min(1, k), decay: 0.62, color: env.sc.sub || it.color };
+  },
+};
+
+for (const k of Object.keys(H)) J.register('hold', k, H[k], P);
+})();
+
+// src/11p_layoutsA.js
+/* JIZURA pack: layoutsA — 28 compositional layouts: telops, editorial typesetting, graphic devices and UI mock-ups */
+(() => {
+'use strict';
+const E = J.E;
+const P = 'layoutsA';
+const reg = (key, def) => J.register('layout', key, def, P);
+
+/* ---------------------------------------------------------------- helpers */
+const U = env => Math.min(env.W, env.H);
+const isPort = env => env.H > env.W * 1.08;
+const strip = t => String(t || '').replace(/\s+/g, '');
+const pad2 = n => String(n).padStart(2, '0');
+const lineNo = env => pad2(Math.max(0, env.cut.line | 0) + 1);
+const bodyF = env => (env.st.fonts.body && env.st.fonts.body[0]) || 'gothic_med';
+const monoF = env => (env.st.fonts.mono && env.st.fonts.mono[0]) || 'mono';
+const fontsOf = (st, roles) => J.fontsOf(st, roles);
+const tin = (env, d = 0, len = 0.4, ease = E.outExpo) => ease(J.clamp((env.lt - d) / Math.max(0.01, len)));
+const tout = env => 1 - E.inCubic(env.pOut);
+const meas = (text, font, size, o) => J.measure(Object.assign({ text, font, size }, o || {}));
+const box = (x0, y0, x1, y1) => ({ x0, y0, x1, y1, cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, boxes: [] });
+const smallSize = env => J.clamp(U(env) * 0.024, 14, 34);
+const romajiOf = env => { if (/[A-Za-z]/.test(env.cut.text)) return null; const r = J.romaji(strip(env.cut.text)); return r ? r.toUpperCase() : null; };
+const hasLatin = t => /[A-Za-z]/.test(t);
+/* text as one run: latin keeps single word spaces, Japanese drops them */
+const flat = t => (hasLatin(t) ? String(t || '').trim().replace(/\s+/g, ' ') : strip(t));
+/* readable text colour on a plate, preferring the scheme's bg / fg */
+const onCol = (sc, plate) => {
+  const a = J.contrast(sc.bg, plate), b = J.contrast(sc.fg, plate);
+  if (Math.max(a, b) >= 2.4) return a >= b ? sc.bg : sc.fg;
+  return J.lum(plate) > 0.5 ? '#111111' : '#FFFFFF';
+};
+/* secondary line of copy: lineText when it differs, otherwise romaji / note */
+const altCopy = env => {
+  const c = env.cut;
+  if (c.lineText && strip(c.lineText) !== strip(c.text)) return c.lineText;
+  return c.note || romajiOf(env) || 'No.' + lineNo(env);
+};
+const isBad = c => J.isSmallKana(c) || J.isPunct(c) || c === 'ー' || c === ' ';
+
+/* split text into k balanced chunks: word chunks first; long chunks are cut at the most natural boundary */
+function segBounds(t) {
+  const out = new Set(); let i = 0;
+  try { for (const sg of (J.segments ? J.segments(t) : [t])) { i += [...sg].length; out.add(i); } } catch (e) {}
+  return out;
+}
+function split2(word, force) {
+  const chars = [...word], n = chars.length, sb = segBounds(word);
+  let best = Math.max(1, Math.floor(n / 2)), bs = -1e9;
+  for (let c = 1; c < n; c++) {
+    const a = chars[c - 1], b = chars[c];
+    if (!force && ((c === 1 && !J.isKanji(a)) || (c === n - 1 && !J.isKanji(b)))) continue;   // never leave a lone kana
+    let s = -Math.abs(c - n / 2) * 0.9;
+    if (a === ' ' || a === '\u3000' || (J.isPunct(a) && a !== '\u30fc' && !(J.isOpenPunct && J.isOpenPunct(a)))) s += 5;
+    if (J.isHira(a) && !J.isHira(b) && !isBad(b)) s += 3;
+    if (sb.has(c)) s += 2;
+    if (isBad(b)) s -= 6;
+    if (J.isKanji(a) && J.isKanji(b)) s -= 2;
+    if (J.isKanji(a) && J.isHira(b)) s -= sb.has(c) ? 0.5 : 2.5;
+    if (J.isHira(a) && J.isHira(b) && !sb.has(c)) s -= 2.5;
+    if (s > bs) { bs = s; best = c; }
+  }
+  if (!force && bs < -1.5 && !hasLatin(word)) return [word];
+  return [chars.slice(0, best).join('').trim(), chars.slice(best).join('').trim()].filter(Boolean);
+}
+function splitK(text, k, force) {
+  const t = String(text || '').trim();
+  if (!t) return [''];
+  const latin = hasLatin(t);
+  let words = latin ? t.split(/\s+/).filter(Boolean) : (J.chunkText ? J.chunkText(t) : [t]).map(w => w.trim()).filter(Boolean);
+  if (!words.length) words = [t];
+  k = Math.max(1, Math.min(k, J.glyphCount(t)));
+  const hard = new Set();
+  for (let guard = 0; words.length < k && guard < 16; guard++) {
+    let bi = -1, bl = 1;
+    words.forEach((w, i) => { const l = J.glyphCount(w); if (l > bl && !hard.has(w)) { bl = l; bi = i; } });
+    if (bi < 0) break;
+    let parts = latin ? [words[bi]] : split2(words[bi]);
+    if (parts.length < 2 && force && words.length < force && !latin) parts = split2(words[bi], true);   // never cut inside a Latin word
+    if (parts.length < 2) { hard.add(words[bi]); continue; }
+    words.splice(bi, 1, ...parts);
+  }
+  if (k <= 1) return [words.join(latin ? ' ' : '')];
+  if (words.length <= k) return words;
+  const part = ws => {
+    const lens = ws.map(w => J.glyphCount(w) + 0.5);
+    const pre = [0]; lens.forEach(l => pre.push(pre[pre.length - 1] + l));
+    const n = ws.length, tgt = pre[n] / k;
+    let best = null, bestS = Infinity, guard = 0;
+    const rec = (start, g, cuts) => {
+      if (++guard > 5000) return;
+      if (g === k - 1) {
+        let s = 0, prev = 0;
+        for (const c of [...cuts, n]) { const d = pre[c] - pre[prev] - tgt; s += d * d; prev = c; }
+        if (s < bestS) { bestS = s; best = [...cuts, n]; }
+        return;
+      }
+      for (let c = start + 1; c <= n - (k - 1 - g); c++) rec(c, g + 1, [...cuts, c]);
+    };
+    rec(0, 0, []);
+    if (!best) return ws.map(w => [w]);
+    const out = []; let prev = 0;
+    for (const c of best) { out.push(ws.slice(prev, c)); prev = c; }
+    return out;
+  };
+  let groups = part(words);
+  // rebalance: split the longest word of an oversized group and re-partition
+  for (let it = 0; it < 3; it++) {
+    const gl = groups.map(g => g.reduce((a, w) => a + J.glyphCount(w), 0));
+    const mx = Math.max(...gl), mn = Math.min(...gl);
+    if (mx <= mn * 1.7 + 1) break;
+    const g = groups[gl.indexOf(mx)];
+    let bw = null; g.forEach(w => { if (!hard.has(w) && J.glyphCount(w) >= 3 && (!bw || J.glyphCount(w) > J.glyphCount(bw))) bw = w; });
+    if (!bw) break;
+    const parts = latin ? [bw] : split2(bw);
+    if (parts.length < 2) { hard.add(bw); continue; }
+    const wi = words.indexOf(bw); words.splice(wi, 1, ...parts);
+    groups = part(words);
+  }
+  return groups.map(g => g.join(latin ? ' ' : ''));
+}
+
+/* single glyphs, with small kana / punctuation / ー kept on the preceding glyph */
+const charUnits = text => {
+  const out = [];
+  let pending = '';
+  for (const ch of strip(text)) {
+    if (J.isOpenPunct && J.isOpenPunct(ch)) { pending += ch; continue; }
+    if (out.length && isBad(ch)) out[out.length - 1] += ch;
+    else { out.push(pending + ch); pending = ''; }
+  }
+  if (pending) { if (out.length) out[out.length - 1] += pending; else out.push(pending); }
+  return out;
+};
+
+/* line breaking for display: balanced, at chunk boundaries */
+const brk = (text, maxPer) => {
+  const t = String(text || '').trim(), n = J.glyphCount(t);
+  if (n <= maxPer) return t;
+  return splitK(t, Math.ceil(n / maxPer)).join('\n');
+};
+
+/* draw several polylines progressively (e 0..1 over their total length) */
+function segsPartial(env, segs, e, col, lw, a = 1, ghost = false) {
+  if (e <= 0) return;
+  const lens = segs.map(s => { let L = 0; for (let i = 1; i < s.length; i++) L += Math.hypot(s[i][0] - s[i - 1][0], s[i][1] - s[i - 1][1]); return L; });
+  const tot = lens.reduce((x, y) => x + y, 0) || 1;
+  let rem = tot * J.clamp(e);
+  for (let i = 0; i < segs.length && rem > 0; i++) {
+    const k = Math.min(1, rem / Math.max(1e-6, lens[i]));
+    env.polyPartial(segs[i], k, col, lw, a, ghost);
+    rem -= lens[i];
+  }
+}
+/* dashed straight line (main pass only) */
+function dash(env, x0, y0, x1, y1, d, g, col, lw, a = 1) {
+  const L = Math.hypot(x1 - x0, y1 - y0); if (L < 1) return;
+  const n = Math.min(400, Math.ceil(L / (d + g)));
+  const ux = (x1 - x0) / L, uy = (y1 - y0) / L;
+  for (let i = 0; i < n; i++) {
+    const s = i * (d + g), t = Math.min(L, s + d);
+    env.line([[x0 + ux * s, y0 + uy * s], [x0 + ux * t, y0 + uy * t]], col, lw, a, false);
+  }
+}
+const closeLoop = pts => pts.concat([pts[0], pts[1]]);
+/* one-call text row for dense secondary copy (main pass only); sp = extra px after each glyph */
+function fastRow(env, text, font, size, x, y, sp, color, alpha, align = 'left') {
+  if (env.pass !== 'main' || alpha <= 0.01 || !text || J.hideDecoText(env, text)) return;
+  const ctx = env.ctx;
+  if (!('letterSpacing' in ctx)) { env.draw({ text, font, size, x, y, align, track: sp / size, color, alpha, ghost: false }); return; }
+  ctx.save();
+  ctx.font = J.fontCSS(font, size); ctx.letterSpacing = sp.toFixed(2) + 'px';
+  ctx.textAlign = align; ctx.textBaseline = 'middle'; ctx.fillStyle = color; ctx.globalAlpha = alpha;
+  ctx.fillText(text, x, y);
+  ctx.restore();
+}
+/* per-layout memo for expensive fitting searches (dropped when font metrics are reset after font loading) */
+const MEMO = new Map(), SENT = '\u0001layoutsA';
+function memo(key, fn) {
+  const mm = J.metrics && J.metrics.m;
+  if (mm && !mm.has(SENT)) { MEMO.clear(); mm.set(SENT, 1); }
+  let v = MEMO.get(key);
+  if (v === undefined) { v = fn(); if (MEMO.size > 400) MEMO.clear(); MEMO.set(key, v); }
+  return v;
+}
+let _ic = null;
+/* glyph ink bounds in em, relative to the centred / middle anchor drawItem uses */
+const inkBox = (font, ch) => memo('ink|' + font + '|' + ch, () => {
+  try { if (!_ic) _ic = document.createElement('canvas').getContext('2d'); } catch (e) { _ic = null; }
+  if (!_ic || !_ic.measureText) return { l: -0.4, r: 0.4, t: -0.45, b: 0.45 };
+  _ic.font = J.fontCSS(font, 100); _ic.textAlign = 'center'; _ic.textBaseline = 'middle';
+  const mm = _ic.measureText(ch);
+  if (!(mm.actualBoundingBoxRight > -1e6) || !(mm.actualBoundingBoxAscent > -1e6)) return { l: -0.4, r: 0.4, t: -0.45, b: 0.45 };
+  return { l: -mm.actualBoundingBoxLeft / 100, r: mm.actualBoundingBoxRight / 100, t: -mm.actualBoundingBoxAscent / 100, b: mm.actualBoundingBoxDescent / 100 };
+});
+const rowW = (text, font, size) => { let w = 0; for (const ch of text) w += J.metrics.adv(font, ch) * size; return w; };
+
+/* ======================================================================
+   1  lowerThird — 下部テロップ
+   ====================================================================== */
+reg('lowerThird', {
+  name: '下部テロップ', tags: ['editorial', 'calm', 'emotional'], w: 1.1, fits: n => n <= 20, portrait: 0.9,
+  plan: (rng, cut, st) => ({ font: rng.pick(fontsOf(st, ['display', 'display', 'serif'])), side: rng.pick(['left', 'left', 'right']), bar: rng.pick(['line', 'tab', 'line']), label: rng.pick(['romaji', 'no', 'copy']), lift: rng.range(0, 0.04) }),
+  render(env) {
+    const { W, H, sc } = env, p = env.cut.params, u = U(env), port = isPort(env);
+    const t0 = env.cut.text.trim(), n = J.glyphCount(t0);
+    const text = port ? brk(t0, 6) : n > 13 ? brk(t0, Math.ceil(n / 2)) : t0;
+    const o = { track: 0.03, lead: 1.14 };
+    const size = Math.min(J.fitSize(text, p.font, W * 0.84, H * (port ? 0.24 : 0.3), o), u * (port ? 0.17 : 0.14));
+    const m = meas(text, p.font, size, o);
+    const left = p.side !== 'right';
+    const mx = W * 0.07;
+    const barY = H * ((port ? 0.8 : 0.83) - p.lift);
+    const th = Math.max(3, size * 0.055);
+    const cy = barY - size * 0.24 - m.h / 2;
+    const x = left ? mx : W - mx;
+    // accent bar from the screen edge to just past the text; retracts to the edge on exit
+    const reach = mx + m.w + size * 0.45;
+    const L = reach * tin(env, 0, 0.55) * (1 - E.inCubic(env.pOut));
+    if (L > 1) {
+      env.rect(left ? 0 : W - L, barY, L, th, sc.accent, 1, true);
+      const sq = th * 2.6, ex = left ? L : W - L;
+      env.rect(ex - sq / 2, barY + th / 2 - sq / 2, sq, sq, sc.accent, 1, true);
+    }
+    // label above the lyric
+    const ls = smallSize(env);
+    const la = tin(env, 0.12, 0.4, E.outCubic) * tout(env);
+    if (la > 0.01) {
+      const ly = cy - m.h / 2 - size * 0.22 - ls * 0.7;
+      const sl = (1 - la) * ls * 2 * (left ? -1 : 1);
+      const tag = pad2(Math.max(0, env.cut.line | 0) + 1);
+      let copy = p.label === 'romaji' ? (romajiOf(env) || altCopy(env)) : p.label === 'no' ? 'LINE ' + tag : altCopy(env);
+      if (/^No\./.test(copy)) copy = J.fmtTime(env.cut.start);
+      const tm = meas(tag, monoF(env), ls, { track: 0.1 });
+      let cx = x + sl;
+      if (p.bar === 'tab') {
+        const tw = tm.w + ls * 1.1, th2 = ls * 1.6;
+        env.rect(left ? cx : cx - tw, ly - th2 / 2, tw, th2, sc.ink, la, false);
+        env.draw({ text: tag, font: monoF(env), size: ls, track: 0.1, x: left ? cx + tw / 2 : cx - tw / 2, y: ly, color: onCol(sc, sc.ink), alpha: la, ghost: false });
+        cx += (tw + ls * 0.7) * (left ? 1 : -1);
+      } else {
+        const q = ls * 0.55;
+        env.rect(left ? cx : cx - q, ly - q / 2, q, q, sc.accent, la, false);
+        cx += (q + ls * 0.6) * (left ? 1 : -1);
+        env.draw({ text: tag, font: monoF(env), size: ls, track: 0.1, align: left ? 'left' : 'right', x: cx, y: ly, color: sc.fg, alpha: la, ghost: false });
+        cx += (tm.w + ls * 0.8) * (left ? 1 : -1);
+      }
+      env.draw({ text: copy, font: p.label === 'copy' ? bodyF(env) : monoF(env), size: ls, track: 0.12, align: left ? 'left' : 'right', x: cx, y: ly, color: sc.sub, alpha: la, ghost: false });
+    }
+    const bb = J.mainDraw(env, { text, font: p.font, size, x, y: cy, align: left ? 'left' : 'right', track: 0.03, lead: 1.14, color: sc.fg });
+    return bb || box(left ? x : x - m.w, cy - m.h / 2, left ? x + m.w : x, cy + m.h / 2);
+  },
+});
+
+/* ======================================================================
+   2  corners — 対角配置
+   ====================================================================== */
+reg('corners', {
+  name: '対角配置', tags: ['graphic', 'editorial', 'calm'], w: 1, fits: n => n >= 2 && n <= 18,
+  plan: (rng, cut, st) => ({ chunks: splitK(cut.text, 2, 2), font: rng.pick(fontsOf(st, ['display', 'serif'])), diag: rng.pick(['main', 'main', 'anti']), link: rng.pick(['elbow', 'straight', 'elbow']), ratio: rng.pick([1, 1, 0.76]) }),
+  render(env) {
+    const { W, H, sc } = env, p = env.cut.params, u = U(env), port = isPort(env);
+    let ch = p.chunks && p.chunks.length ? p.chunks : splitK(env.cut.text, 2, 2);
+    if (ch.length < 2) ch = splitK(env.cut.text, 2, 2);
+    const A0 = ch[0], B0 = ch.length > 1 ? ch.slice(1).join(hasLatin(ch[0]) ? ' ' : '') : '';
+    const maxPer = port ? 5 : 9;
+    const A = brk(A0, maxPer), B = B0 ? brk(B0, maxPer) : '';
+    const o = { track: 0.02, lead: 1.1 };
+    const bw = W * (port ? 0.84 : 0.58), bh = H * (port ? 0.24 : 0.3);
+    const ratio = p.ratio || 1;
+    const s = Math.min(J.fitSize(A, p.font, bw, bh, o), B ? J.fitSize(B, p.font, bw, bh, o) / ratio : 1e9, u * 0.22);
+    const sA = s, sB = s * ratio;
+    const mA = meas(A, p.font, sA, o), mB = B ? meas(B, p.font, sB, o) : { w: 0, h: 0 };
+    const mx = W * 0.075, my = H * (port ? 0.15 : 0.13);
+    const aL = p.diag !== 'anti';
+    const ax = aL ? mx : W - mx, ay = my + mA.h / 2;
+    const bx = aL ? W - mx : mx, by = H - my - mB.h / 2;
+    const Ab = box(aL ? ax : ax - mA.w, ay - mA.h / 2, aL ? ax + mA.w : ax, ay + mA.h / 2);
+    const Bb = box(aL ? bx - mB.w : bx, by - mB.h / 2, aL ? bx : bx + mB.w, by + mB.h / 2);
+    // connector
+    const g = u * 0.028;
+    let pts;
+    if (p.link === 'elbow') {
+      const xb = aL ? Bb.x0 + sB * 0.5 : Bb.x1 - sB * 0.5;
+      const clear = aL ? xb > Ab.x1 + g * 2 : xb < Ab.x0 - g * 2;
+      if (clear) pts = [[aL ? Ab.x1 + g : Ab.x0 - g, Ab.cy], [xb, Ab.cy], [xb, Bb.y0 - g]];
+      else { const xm = aL ? Math.max(Ab.x0, Bb.x0) + sB * 0.5 : Math.min(Ab.x1, Bb.x1) - sB * 0.5; pts = [[xm, Ab.y1 + g], [xm, Bb.y0 - g]]; }
+    } else pts = [[aL ? Ab.x1 : Ab.x0, Ab.y1 + g], [aL ? Bb.x0 : Bb.x1, Bb.y0 - g]];
+    const e = tin(env, env.cut.inDur * 0.5, 0.55, E.inOutCubic) * (1 - E.inCubic(env.pOut));
+    const lw = Math.max(1.5, u * 0.0022);
+    if (e > 0) {
+      env.polyPartial(pts, e, sc.sub, lw, 1, false);
+      const a0 = pts[0];
+      env.circle(a0[0], a0[1], u * 0.007, sc.bg, sc.sub, lw, Math.min(1, e * 4), false);
+      if (e > 0.97) { const z = pts[pts.length - 1]; env.circle(z[0], z[1], u * 0.007, sc.accent, null, 0, 1, false); }
+      // small caption on the longest segment
+      let bi = 0, bl = 0;
+      for (let i = 1; i < pts.length; i++) { const l = Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]); if (l > bl) { bl = l; bi = i; } }
+      const q0 = pts[bi - 1], q1 = pts[bi];
+      const ls = smallSize(env) * 0.9;
+      const horiz = Math.abs(q1[1] - q0[1]) < Math.abs(q1[0] - q0[0]) * 0.3;
+      const mxp = (q0[0] + q1[0]) / 2, myp = (q0[1] + q1[1]) / 2;
+      const ca = J.clamp((e - 0.5) * 3);
+      const cap = 'No.' + lineNo(env) + '  ' + (romajiOf(env) || '');
+      if (ca > 0 && bl > ls * 8) {
+        if (horiz) env.draw({ text: cap.trim(), font: monoF(env), size: ls, track: 0.1, x: mxp, y: myp - ls * 1.1, color: sc.sub, alpha: ca, ghost: false });
+        else env.draw({ text: cap.trim(), font: monoF(env), size: ls, track: 0.1, align: aL ? 'left' : 'right', x: mxp + (aL ? ls * 0.8 : -ls * 0.8) * (p.link === 'straight' ? -1 : 1), y: myp, color: sc.sub, alpha: ca, ghost: false });
+      }
+    }
+    const nA = J.glyphCount(A0);
+    let bb = J.mainDraw(env, { text: A, font: p.font, size: sA, x: ax, y: ay, align: aL ? 'left' : 'right', track: 0.02, lead: 1.1, color: sc.fg, mi: 0 });
+    if (B) bb = J.unionBB(bb, J.mainDraw(env, { text: B, font: p.font, size: sB, x: bx, y: by, align: aL ? 'right' : 'left', track: 0.02, lead: 1.1, color: sc.fg, mi: Math.min(8, nA + 2) }));
+    return bb || box(Math.min(Ab.x0, Bb.x0), Ab.y0, Math.max(Ab.x1, Bb.x1), Bb.y1);
+  },
+});
+
+/* ======================================================================
+   3  staircase — 階段
+   ====================================================================== */
+reg('staircase', {
+  name: '階段', tags: ['graphic', 'pop', 'editorial'], w: 1, fits: n => n >= 2 && n <= 18,
+  plan: (rng, cut, st) => {
+    const port = cut.H > cut.W * 1.08, n = cut.n;
+    const latin = /[A-Za-z]/.test(cut.text);
+    const units = latin ? splitK(cut.text, port ? 6 : 4)
+      : port ? (n <= 9 ? charUnits(cut.text) : splitK(cut.text, Math.min(6, Math.ceil(n / 2.6))))
+      : (n <= 6 ? charUnits(cut.text) : splitK(cut.text, n <= 10 ? 3 : 4));
+    return { units, dir: port ? 'down' : rng.pick(['down', 'down', 'up']), flip: !port && rng.chance(0.22), shrink: rng.range(0.82, 0.9), font: rng.pick(fontsOf(st, ['display', 'display', 'serif'])), tread: rng.pick(['line', 'line', 'none']), nums: rng.chance(0.55) };
+  },
+  render(env) {
+    const { W, H, sc } = env, p = env.cut.params, u = U(env), port = isPort(env);
+    const units = p.units && p.units.length ? p.units : [strip(env.cut.text)];
+    const k = units.length;
+    const r = k > 1 ? Math.max(p.shrink || 0.86, Math.pow(0.5, 1 / (k - 1))) : 1;
+    const up = p.dir === 'up' && !port;
+    const fx = up ? 1 : port ? 0.5 : 0.92;
+    const L = [];
+    units.forEach((t, i) => {
+      const s = 100 * Math.pow(r, i), w = meas(t, p.font, s, { track: 0.02 }).w;
+      let x = 0, y = 0;
+      if (i > 0) { const q = L[i - 1]; x = q.x + q.w * fx + q.s * 0.14; y = q.y + (q.s + s) / 2 * 1.05 * (up ? -1 : 1); }
+      L.push({ t, s, w, x, y });
+    });
+    let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
+    for (const q of L) { x0 = Math.min(x0, q.x); x1 = Math.max(x1, q.x + q.w); y0 = Math.min(y0, q.y - q.s / 2); y1 = Math.max(y1, q.y + q.s * 0.62); }
+    const k2 = Math.min(W * 0.86 / (x1 - x0), H * 0.78 / (y1 - y0), u * 0.3 / 100);
+    const ox = W / 2 - (x0 + x1) / 2 * k2, oy = H / 2 - (y0 + y1) / 2 * k2;
+    const X = q => ox + q.x * k2, Y = q => oy + q.y * k2;
+    const mirror = xx => (p.flip ? W - xx : xx);
+    // tread / riser guide
+    if (p.tread !== 'none' || p.nums) {
+      const e = tin(env, 0, Math.max(0.5, env.cut.inDur * 1.6), E.inOutCubic) * (1 - E.inCubic(env.pOut));
+      const lw = Math.max(2, 100 * k2 * 0.022);
+      const pts = [];
+      L.forEach((q, i) => {
+        const yb = Y(q) + q.s * k2 * 0.58, gap = q.s * k2 * 0.14;
+        if (i === 0) pts.push([X(q) - gap, yb]);
+        if (i < k - 1) { const nx = L[i + 1], xr = X(nx) - gap / 2; pts.push([xr, yb], [xr, Y(nx) + nx.s * k2 * 0.58]); }
+        else pts.push([X(q) + q.w * k2 + gap, yb]);
+      });
+      if (p.tread !== 'none' && e > 0) env.polyPartial(pts.map(q => [mirror(q[0]), q[1]]), e, sc.accent, lw, 1, false);
+      if (p.nums && e > 0) {
+        const ls = smallSize(env) * 0.85;
+        L.forEach((q, i) => {
+          const a = J.clamp((e * k - i) * 1.5);
+          if (a <= 0) return;
+          const yb = Y(q) + q.s * k2 * 0.58;
+          env.draw({ text: pad2(i + 1), font: monoF(env), size: ls, align: p.flip ? 'right' : 'left', x: mirror(X(q)), y: yb + ls * 1.1, color: sc.sub, alpha: a, ghost: false });
+        });
+      }
+    }
+    let bb = null;
+    L.forEach((q, i) => {
+      const s = q.s * k2, xl = X(q);
+      const it = { text: q.t, font: p.font, size: s, x: p.flip ? W - xl - q.w * k2 : xl, y: Y(q), align: 'left', track: 0.02, color: i === 0 ? sc.fg : sc.fg, mi: i * 2 };
+      bb = J.unionBB(bb, J.mainDraw(env, it));
+    });
+    return bb || box(W / 2 - (x1 - x0) * k2 / 2, H / 2 - (y1 - y0) * k2 / 2, W / 2 + (x1 - x0) * k2 / 2, H / 2 + (y1 - y0) * k2 / 2);
+  },
+});
+
+/* ======================================================================
+   4  zigzag — ジグザグ
+   ====================================================================== */
+reg('zigzag', {
+  name: 'ジグザグ', tags: ['pop', 'graphic'], w: 0.9, fits: n => n >= 3 && n <= 16,
+  plan: (rng, cut, st) => {
+    const port = cut.H > cut.W * 1.08;
+    return { font: rng.pick(fontsOf(st, ['display'])), orient: port && cut.n > 5 ? 'v' : 'h', amp: rng.range(0.24, 0.34), phase: rng.pick([1, -1]), rails: rng.pick(['under', 'both', 'under', 'over']), tilt: rng.chance(0.35) };
+  },
+  render(env) {
+    const { W, H, sc } = env, p = env.cut.params, u = U(env);
+    const chars = hasLatin(env.cut.text) ? [...env.cut.text.trim().replace(/\s+/g, ' ')] : [...strip(env.cut.text)], n = chars.length;
+    const v = p.orient === 'v';
+    const size = Math.min((v ? H * 0.78 : W * 0.8) / n / 1.08, u * 0.2);
+    const step = size * 1.08;
+    const A = size * p.amp;
+    const pos = i => { const s = (i % 2 ? 1 : -1) * p.phase, k = i - (n - 1) / 2; return v ? [W / 2 + s * A, H / 2 + k * step] : [W / 2 + k * step, H / 2 + s * A]; };
+    // zigzag rails riding just outside the glyphs, extended to the frame margins
+    const off = size * (0.52 + p.amp * 0.9);
+    const e = tin(env, 0, Math.max(0.45, env.cut.inDur * 1.5), E.inOutCubic) * (1 - E.inCubic(env.pOut));
+    if (e > 0) {
+      const lw = Math.max(2, size * 0.03);
+      const lim = v ? H * 0.04 : W * 0.04;
+      const ext = Math.ceil(((v ? H : W) / 2 - n * step / 2 - lim) / step);
+      const rail = sgn => {
+        const pts = [];
+        for (let i = -ext; i <= n - 1 + ext; i++) {
+          const q = pos(i), pt = v ? [q[0] + sgn * off, q[1]] : [q[0], q[1] + sgn * off];
+          const c = v ? pt[1] : pt[0];
+          if (c < lim || c > (v ? H : W) - lim) continue;
+          pts.push(pt);
+        }
+        return pts;
+      };
+      const sides = p.rails === 'both' ? [1, -1] : p.rails === 'over' ? [-1] : [1];
+      sides.forEach((sg, k) => {
+        const pts = rail(sg);
+        if (pts.length < 2) return;
+        env.polyPartial(pts, e, k === 0 ? sc.accent : sc.sub, lw, 1, false);
+        const tip = Math.min(pts.length - 1, Math.floor(e * (pts.length - 1)));
+        env.circle(pts[0][0], pts[0][1], lw * 2.2, k === 0 ? sc.accent : sc.sub, null, 0, 1, false);
+        if (e > 0.98) env.circle(pts[tip][0], pts[tip][1], lw * 2.2, k === 0 ? sc.accent : sc.sub, null, 0, 1, false);
+      });
+    }
+    let bb = null;
+    chars.forEach((ch, i) => {
+      const [x, y] = pos(i);
+      if (ch === ' ') return;
+      const rot = (p.tilt ? (i % 2 ? 1 : -1) * p.phase * 6 * (v ? -1 : 1) : 0) + (v && (J.VERT_ROTATE.includes(ch) || J.isLatin(ch)) ? 90 : 0);
+      bb = J.unionBB(bb, J.mainDraw(env, { text: ch, font: p.font, size, x, y, rot, color: sc.fg, mi: i }));
+    });
+    return bb || (v ? box(W / 2 - A - size / 2, H / 2 - step * n / 2, W / 2 + A + size / 2, H / 2 + step * n / 2) : box(W / 2 - step * n / 2, H / 2 - A - size / 2, W / 2 + step * n / 2, H / 2 + A + size / 2));
+  },
+});
+
+/* ======================================================================
+   5  arcTop — 虹の弧
+   ====================================================================== */
+reg('arcTop', {
+  name: '虹の弧', tags: ['pop', 'emotional', 'graphic'], w: 0.9, fits: n => n >= 3 && n <= 16,
+  plan: (rng, cut, st) => { const port = cut.H > cut.W * 1.08; return { font: rng.pick(fontsOf(st, ['display', 'serif', 'display'])), span: port ? rng.range(150, 190) : rng.range(105, 145), guide: rng.pick(['double', 'ticks', 'double']), under: rng.pick(['copy', 'romaji', 'no']) }; },
+  render(env) {
+    const { W, H, sc } = env, p = env.cut.params, u = U(env);
+    const chars = [...env.cut.text.trim()], n = chars.length;
+    const spanDeg = Math.min(p.span, Math.max(50, n * 30));
+    const half = spanDeg / 2 * J.DEG, dth = spanDeg * J.DEG / n, k = dth / 1.1;
+    const wid = half < Math.PI / 2 ? 2 * Math.sin(half) : 2;
+    const hollow = half >= 70 * J.DEG;
+    const R = Math.min(W * 0.86 / (wid + k), H * 0.66 / (1 - Math.cos(half) + k * 1.3 + (hollow ? 0 : 0.18)), u * 0.21 / k);
+    const size = R * k;
+    const ls = smallSize(env);
+    // vertical placement: centre the arc + caption block
+    const topOff = -(R + size * 0.8);
+    const endY = -R * Math.cos(half) + size * 0.55;
+    const capY = hollow ? Math.max(0, -R * Math.cos(half) - R * 0.1) : endY + ls * 1.6;
+    const botOff = Math.max(endY, capY + ls * 2.2);
+    const cx = W / 2, cy = H / 2 - (topOff + botOff) / 2;
+    const e = tin(env, 0, 0.7, E.inOutCubic) * (1 - E.inCubic(env.pOut));
+    const lw = Math.max(1.2, size * 0.018);
+    const a0 = -90 - spanDeg / 2 - 3, a1 = -90 + spanDeg / 2 + 3;
+    if (e > 0) {
+      const sp = (a1 - a0) / 2 * e;
+      if (p.guide === 'double') {
+        env.arc(cx, cy, R + size * 0.74, -90 - sp, -90 + sp, sc.sub, lw, 0.9, false);
+        env.arc(cx, cy, R - size * 0.72, -90 - sp, -90 + sp, sc.sub, lw, 0.6, false);
+      } else {
+        env.arc(cx, cy, R - size * 0.72, -90 - sp, -90 + sp, sc.sub, lw, 0.8, false);
+        for (let i = 0; i <= n; i++) {
+          const th = (-90 + (i - n / 2) * spanDeg / n);
+          if (Math.abs(th + 90) > sp + 0.01) continue;
+          const c = Math.cos(th * J.DEG), s = Math.sin(th * J.DEG), r0 = R - size * 0.72, r1 = r0 - size * (i % 2 ? 0.12 : 0.22);
+          env.line([[cx + c * r0, cy + s * r0], [cx + c * r1, cy + s * r1]], sc.sub, lw, 0.8, false);
+        }
+      }
+      env.circle(cx + Math.cos((-90 - sp) * J.DEG) * (R + size * 0.74), cy + Math.sin((-90 - sp) * J.DEG) * (R + size * 0.74), size * 0.05, sc.accent, null, 0, 1, false);
+      env.circle(cx + Math.cos((-90 + sp) * J.DEG) * (R + size * 0.74), cy + Math.sin((-90 + sp) * J.DEG) * (R + size * 0.74), size * 0.05, sc.accent, null, 0, 1, false);
+    }
+    // caption under the arc
+    const ca = tin(env, 0.25, 0.4, E.outCubic) * tout(env);
+    if (ca > 0.01) {
+      const copy = p.under === 'romaji' ? (romajiOf(env) || altCopy(env)) : p.under === 'no' ? 'No.' + lineNo(env) + '  —  ' + J.fmtTime(env.cut.start) : altCopy(env);
+      const maxW = hollow ? 2 * (R - size) * 0.8 : W * 0.7;
+      const cs = Math.min(ls * 1.15, J.fitSize(copy, bodyF(env), maxW, ls * 2, { track: 0.12 }));
+      env.draw({ text: copy, font: bodyF(env), size: cs, track: 0.12, x: cx, y: cy + capY, color: sc.sub, alpha: ca, ghost: false });
+      const rw = Math.min(maxW * 0.5, size * 1.4) * ca;
+      env.line([[cx - rw / 2, cy + capY + cs * 1.1], [cx + rw / 2, cy + capY + cs * 1.1]], sc.accent, Math.max(2, lw * 1.4), ca, false);
+    }
+    let bb = null;
+    chars.forEach((ch, i) => {
+      if (ch === ' ' || ch === '　') return;
+      const th = -90 + (i - (n - 1) / 2) * spanDeg / n;
+      const x = cx + Math.cos(th * J.DEG) * R, y = cy + Math.sin(th * J.DEG) * R;
+      bb = J.unionBB(bb, J.mainDraw(env, { text: ch, font: p.font, size, x, y, rot: th + 90, color: sc.fg, mi: i }));
+    });
+    return bb || box(cx - R * wid / 2 - size / 2, cy - R - size / 2, cx + R * wid / 2 + size / 2, cy + endY);
+  },
+});
+
+/* ======================================================================
+   6  spiral — 螺旋
+   ====================================================================== */
+reg('spiral', {
+  name: '螺旋', tags: ['emotional', 'graphic', 'calm'], w: 0.8, fits: n => n >= 2 && n <= 16,
+  plan: (rng, cut, st) => ({ font: rng.pick(fontsOf(st, ['display', 'serif'])), dir: rng.pick([1, -1]), speed: rng.range(4, 9), guide: rng.chance(0.7), fill: cut.n <= 7 ? 'repeat' : cut.n <= 11 ? rng.pick(['repeat', 'single']) : 'single' }),
+  render(env) {
+    const { W, H, sc } = env, p = env.cut.params, u = U(env);
+    const chars = hasLatin(env.cut.text) ? [...env.cut.text.trim().replace(/\s+/g, ' ')] : [...strip(env.cut.text)], n = chars.length;
+    const seq = chars.map((c, i) => ({ c, main: true, i }));
+    if (p.fill === 'repeat') {
+      const reps = Math.max(1, Math.ceil(20 / (n + 1)) - 1);
+      for (let r = 0; r < reps && seq.length < 40; r++) { seq.push({ c: '・', main: false }); chars.forEach(c => seq.push({ c, main: false })); }
+    }
+    const N = seq.length;
+    const f = p.fill === 'repeat' ? 0.8 : 0.58;
+    const c = Math.min(0.42, 0.92 * Math.sqrt(5.82 * f / N));
+    const dth = c * 1.08, TH = N * dth;
+    const R0 = u * 0.45 / (1 + c * 0.55);
+    const rAt = th => R0 * (1 - f * th / TH);
+    // the lyric is centred on the top (tops outward, clockwise) or the bottom (tops inward, counter-clockwise) so it reads upright
+    const mid = p.dir > 0 ? -90 : 90;
+    const base = mid - p.dir * Math.min((n - 1) * dth / 2 / J.DEG, 70);
+    const drift = (env.ltb - env.cut.dur / 2) * p.speed * p.dir;
+    // centre the glyph cloud (at rest) on screen
+    let bx0 = 1e9, bx1 = -1e9, by0 = 1e9, by1 = -1e9;
+    seq.forEach((q, j) => {
+      const th = j * dth, r = rAt(th), sz = c * r * 0.5, ph = (base + p.dir * th / J.DEG) * J.DEG;
+      const x = Math.cos(ph) * r, y = Math.sin(ph) * r;
+      bx0 = Math.min(bx0, x - sz); bx1 = Math.max(bx1, x + sz); by0 = Math.min(by0, y - sz); by1 = Math.max(by1, y + sz);
+    });
+    const cx = W / 2 - (bx0 + bx1) / 2, cy = H / 2 - (by0 + by1) / 2;
+    const rot0 = base + drift;
+    const out = tout(env);
+    if (p.guide) {
+      const e = tin(env, 0, 0.9, E.inOutCubic) * out;
+      if (e > 0) {
+        const pts = [], M = 100;
+        for (let k = 0; k <= M; k++) {
+          const th = (k / M) * (TH - dth * 0.5), r = rAt(th) * (1 + c * 0.62);
+          const ph = (rot0 + p.dir * th / J.DEG) * J.DEG;
+          pts.push([cx + Math.cos(ph) * r, cy + Math.sin(ph) * r]);
+        }
+        env.polyPartial(pts, e, sc.sub, Math.max(1.2, u * 0.0016), 0.55, false);
+      }
+    }
+    const dotE = E.outBack(J.clamp(env.lt / 0.35), 2) * out;
+    env.circle(cx, cy, u * 0.008 * dotE, sc.accent, null, 0, 1, false);
+    let bb = null;
+    seq.forEach((q, j) => {
+      const th = j * dth, r = rAt(th), size = c * r;
+      const ph = rot0 + p.dir * th / J.DEG;
+      const x = cx + Math.cos(ph * J.DEG) * r, y = cy + Math.sin(ph * J.DEG) * r;
+      const rot = p.dir > 0 ? ph + 90 : ph - 90;
+      if (q.c === ' ') return;
+      if (q.main) bb = J.unionBB(bb, J.mainDraw(env, { text: q.c, font: p.font, size, x, y, rot, color: sc.fg, mi: q.i, noHold: true }));
+      else {
+        const a = J.clamp((env.lt - 0.15 - (j - n) * 0.025) / 0.25) * out * J.lerp(0.22, 0.7, r / R0);
+        if (a > 0.01) env.draw({ text: q.c, font: p.font, size, x, y, rot, color: sc.sub, alpha: a, ghost: false });
+      }
+    });
+    return bb || box(cx + bx0, cy + by0, cx + bx1, cy + by1);
+  },
+});
+
+/* ======================================================================
+   7  gridCells — 升目
+   ====================================================================== */
+reg('gridCells', {
+  name: '升目', tags: ['graphic', 'editorial', 'pop'], w: 1, fits: n => n >= 2 && n <= 18, treat: 'safe',
+  plan: (rng, cut, st) => ({ font: rng.pick(fontsOf(st, ['display', 'serif'])), gap: rng.pick([0, 0, 0.1, 0.16]), acc: rng.int(0, 99), fill: rng.pick(['outline', 'outline', 'ink']), nums: rng.chance(0.6) }),
+  render(env) {
+    const { W, H, sc } = env, p = env.cut.params, u = U(env), port = isPort(env);
+    const chars = [...strip(env.cut.text)], n = chars.length;
+    const maxCols = port ? (n <= 8 ? 4 : 5) : (n <= 10 ? 10 : 8);
+    const rows = Math.ceil(n / Math.min(n, maxCols)), cols = Math.ceil(n / rows);
+    const g = p.gap || 0;
+    const cell = Math.min(W * 0.86 / (cols + (cols - 1) * g), H * 0.72 / (rows + (rows - 1) * g), u * 0.3);
+    const stp = cell * (1 + g);
+    const gw = cols * cell + (cols - 1) * cell * g, gh = rows * cell + (rows - 1) * cell * g;
+    const x0 = W / 2 - gw / 2, y0 = H / 2 - gh / 2;
+    const kan = chars.map((ch, i) => (J.isKanji(ch) ? i : -1)).filter(i => i >= 0);
+    const ok = chars.map((ch, i) => (!J.isPunct(ch) && !J.isSmallKana(ch) ? i : -1)).filter(i => i >= 0);
+    const ai = kan.length ? kan[p.acc % kan.length] : ok.length ? ok[p.acc % ok.length] : p.acc % n;
+    const out = tout(env);
+    const lw = Math.max(1.5, cell * 0.012);
+    const plate = p.fill === 'ink';
+    const total = rows * cols;
+    for (let i = 0; i < total; i++) {
+      const cx = x0 + (i % cols) * stp, cy = y0 + Math.floor(i / cols) * stp;
+      const d = i * 0.03;
+      const e = tin(env, d, 0.35, E.inOutCubic) * out;
+      if (e <= 0) continue;
+      const empty = i >= n;
+      if (i === ai || (plate && !empty)) {
+        const q = E.outBack(J.clamp((env.lt - d - 0.08) / 0.28), 1.6) * out;
+        const col = i === ai ? sc.accent : sc.ink;
+        if (q > 0) env.rect(cx + cell / 2 * (1 - q), cy + cell / 2 * (1 - q), cell * q, cell * q, col, 1, i === ai);
+      }
+      const loop = [[cx, cy], [cx + cell, cy], [cx + cell, cy + cell], [cx, cy + cell], [cx, cy]];
+      env.polyPartial(loop, e, empty ? sc.sub : sc.fg, lw, empty ? 0.35 : 0.9, false);
+      if (p.nums && !empty) {
+        const ns = Math.max(10, cell * 0.1);
+        env.draw({ text: pad2(i + 1), font: monoF(env), size: ns, align: 'left', x: cx + ns * 0.6, y: cy + ns * 1.1, color: i === ai ? onCol(sc, sc.accent) : plate ? onCol(sc, sc.ink) : sc.sub, alpha: J.clamp(e * 1.5 - 0.5) * 0.85, ghost: false });
+      }
+    }
+    let bb = null;
+    chars.forEach((ch, i) => {
+      const cx = x0 + (i % cols) * stp + cell / 2, cy = y0 + Math.floor(i / cols) * stp + cell / 2;
+      const col = i === ai ? onCol(sc, sc.accent) : plate ? onCol(sc, sc.ink) : sc.fg;
+      bb = J.unionBB(bb, J.mainDraw(env, { text: ch, font: p.font, size: cell * 0.64, x: cx, y: cy + cell * 0.02, color: col, mi: i }));
+    });
+    return bb || box(x0, y0, x0 + gw, y0 + gh);
+  },
+});
+
+/* ======================================================================
+   8  dropCap — 大きな頭文字
+   ====================================================================== */
+reg('dropCap', {
+  name: '大きな頭文字', tags: ['editorial', 'emotional', 'calm'], w: 1, enterBias: { blur: 1.4, wipe: 1.3, type: 1.2 }, fits: n => n >= 3 && n <= 24, portrait: 0.8,
+  plan: (rng, cut, st) => ({ capFont: rng.pick(fontsOf(st, ['serif', 'display'])), font: rng.pick(fontsOf(st, ['serif', 'body', 'display'])), cap: rng.pick(['fill', 'accent', 'outline']), rules: rng.chance(0.65), meta: rng.chance(0.7) }),
+  render(env) {
+    const { W, H, sc } = env, p = env.cut.params, u = U(env), port = isPort(env);
+    const arr = [...env.cut.text.trim()];
+    const cap = arr[0] || '';
+    const rest = arr.slice(1).join('').trim();
+    const nR = J.glyphCount(rest);
+    const colW = W * (port ? 0.84 : 0.66);
+    const lead = 1.3, tr = 0.04;
+    const capAdv = J.metrics.adv(p.capFont, cap) || 1;
+    // choose line breaks + size analytically: every candidate split gets its largest fitting size
+    const L = memo(['dc', rest, W, H, p.font, p.capFont, cap].join('|'), () => {
+      const w1 = t => rowW(t, p.font, 1) + Math.max(0, [...t].length - 1) * tr;
+      const cands = new Map();
+      for (let m = 1; m <= Math.max(1, nR); m++) { const t = J.splitLines(rest, m); cands.set(t, t.split('\n').map(l => l.trim()).filter(Boolean)); }
+      const nat = new Set(); let acc = 0;
+      for (const c of (J.chunkText ? J.chunkText(rest) : [rest])) { acc += J.glyphCount(c); nat.add(acc); }
+      let best = null, bs = -1;
+      for (const lines of cands.values()) {
+        let q = 1, cum = 0;
+        lines.forEach((l, i) => { cum += J.glyphCount(l); if (i < lines.length - 1 && !nat.has(cum) && !hasLatin(l)) q *= 0.82; });
+        if (nR >= 4 && lines.length < 2) continue;
+        if (nR >= 4 && lines.some(l => J.glyphCount(l) < 2)) continue;
+        if (nR <= 3 && lines.length > 1) continue;
+        for (const cl of (nR <= 10 ? [2] : [3, 2])) {
+          const kc = ((cl - 1) * lead + 1) / 0.86;
+          const nl = Math.max(lines.length, cl);
+          let sm = Math.min(u * 0.12, H * 0.62 / ((nl - 1) * lead + 1));
+          lines.forEach((l, i) => { sm = Math.min(sm, i < cl ? colW / (w1(l) + capAdv * kc + 0.5) : colW / w1(l)); });
+          const score = sm * q * (1 - 0.1 * Math.max(0, lines.length - cl));
+          if (score > bs) { bs = score; best = { s: sm, cl, lines, capS: sm * kc, gap: sm * 0.5 }; }
+        }
+      }
+      if (!best) best = { s: u * 0.06, cl: 2, lines: [rest], capS: u * 0.06 * 2.67, gap: u * 0.03 };
+      best.wOf = t => w1(t) * best.s;
+      return best;
+    });
+    let s;
+    s = L.s;
+    const capLines = L.cl, capS = L.capS, capW = capAdv * capS;
+    const nl = L.lines.length;
+    const besideOnly = nl <= capLines;
+    let usedW = 0;
+    L.lines.forEach((ln, i) => { usedW = Math.max(usedW, (i < capLines ? capW + L.gap : 0) + L.wOf(ln)); });
+    usedW = Math.max(usedW, capW + L.gap + s);
+    const hBlock = (Math.max(nl, capLines) - 1) * lead * s + s;
+    const x0 = W / 2 - usedW / 2;
+    const top = H / 2 - hBlock / 2 - (p.meta ? s * 0.3 : 0);
+    const capBand = ((capLines - 1) * lead + 1) * s;
+    const capCy = top + capBand / 2;
+    const lineY = i => besideOnly ? capCy + (i - (nl - 1) / 2) * lead * s * (nl < capLines ? 1.15 : 1) : top + s / 2 + i * lead * s;
+    const out = tout(env);
+    const yT = top - s * 0.45, yB = top + hBlock + s * 0.45;
+    if (p.rules) {
+      const e = tin(env, 0.05, 0.6, E.inOutCubic) * out, lw = Math.max(1.5, s * 0.02);
+      env.line([[x0, yT], [x0 + usedW * e, yT]], sc.fg, lw, 0.9, false);
+      env.line([[x0 + usedW, yB], [x0 + usedW - usedW * e, yB]], sc.fg, lw, 0.9, false);
+    }
+    if (p.meta) {
+      const a = tin(env, 0.3, 0.4, E.outCubic) * out, ls = smallSize(env) * 0.9;
+      const yM = yB + ls * 1.3;
+      env.draw({ text: 'No.' + lineNo(env), font: monoF(env), size: ls, track: 0.1, align: 'left', x: x0, y: yM, color: sc.accent, alpha: a, ghost: false });
+      env.draw({ text: romajiOf(env) || altCopy(env), font: monoF(env), size: ls, track: 0.1, align: 'right', x: x0 + usedW, y: yM, color: sc.sub, alpha: a, ghost: false });
+    }
+    const capIt = { text: cap, font: p.capFont, size: capS, x: x0 + capW / 2, y: capCy + capS * 0.02, color: p.cap === 'accent' ? sc.accent : sc.fg, mi: 0 };
+    if (p.cap === 'outline') Object.assign(capIt, { fill: false, stroke: Math.max(2, capS * 0.014) });
+    let bb = J.mainDraw(env, capIt);
+    L.lines.forEach((ln, i) => {
+      bb = J.unionBB(bb, J.mainDraw(env, { text: ln, font: p.font, size: s, x: i < capLines ? x0 + capW + L.gap : x0, y: lineY(i), align: 'left', track: tr, color: sc.fg, mi: 2 + i * 2 }));
+    });
+    return bb || box(x0, top, x0 + usedW, top + hBlock);
+  },
+});
+
+/* ======================================================================
+   9  justified — 版面
+   ====================================================================== */
+reg('justified', {
+  name: '版面', tags: ['editorial', 'calm', 'emotional'], w: 0.8, fits: n => n >= 2 && n <= 22, busy: true, treat: 'safe',
+  plan: (rng, cut, st) => ({ font: rng.pick(fontsOf(st, ['display', 'serif'])), fillFont: rng.pick(fontsOf(st, ['body', 'serif'])), mark: rng.pick(['band', 'under', 'bracket']), pos: rng.pick([0.28, 0.5, 0.66]), dens: rng.range(0.062, 0.078) }),
+  render(env) {
+    const { W, H, sc } = env, p = env.cut.params, u = U(env);
+    const text = env.cut.text.trim(), n = J.glyphCount(text);
+    const bx0 = W * 0.08, bw = W * 0.84, by0 = H * 0.09, bh = H * 0.82;
+    const rowsN = Math.max(8, Math.round(bh / (u * (p.dens || 0.07))));
+    const rowH = bh / rowsN, fs = rowH * 0.6;
+    // lyric: each line set to the full measure
+    const capH = rowH * (n <= 5 ? 3.4 : 2.6);
+    let lines = [text];
+    const fitL = (l, hmax) => Math.min(hmax, J.fitSize(l, p.font, bw, hmax, { track: 0.04 }));
+    if (fitL(text, capH) < rowH * 1.6 && n >= 4) lines = splitK(text, 2);
+    const two = lines.length > 1;
+    const s2 = two ? Math.min(...lines.map(l => fitL(l, rowH * 2.4))) : 0;
+    const sizes = two ? lines.map(() => s2) : [fitL(text, capH)];
+    const lyH = sizes.reduce((a, b) => a + b, 0) + (lines.length - 1) * rowH * 0.25;
+    const span = Math.ceil(lyH / rowH + 0.8);
+    const r0 = Math.round(p.pos * (rowsN - span));
+    const out = tout(env);
+    // filler: the whole line set solid, running on through the rows
+    const src = [...(flat(env.cut.lineText || text) + (hasLatin(text) ? ' / ' : '。'))];
+    const adv = J.metrics.adv(p.fillFont, 'あ') || 1;
+    const cpr = Math.max(4, Math.floor(bw / (fs * adv * 1.06)));
+    let off = 0;
+    for (let r = 0; r < rowsN; r++) {
+      if (r >= r0 && r < r0 + span) continue;
+      let row = '';
+      for (let j = 0; j < cpr; j++) row += src[(off + j) % src.length];
+      off += cpr;
+      const a = J.clamp((env.lt - r * 0.018) / 0.2) * out;
+      if (a <= 0.01) continue;
+      const sp = (bw - rowW(row, p.fillFont, fs)) / Math.max(1, cpr - 1);
+      fastRow(env, row, p.fillFont, fs, bx0, by0 + (r + 0.5) * rowH, sp, sc.sub, a * 0.34);
+    }
+    const yc = by0 + (r0 + span / 2) * rowH;
+    const mx = sizes[0];
+    const plate = p.mark === 'band';
+    const e = tin(env, 0.05, 0.5, E.inOutExpo) * out;
+    if (plate && e > 0) env.rect(bx0 - mx * 0.2, yc - lyH / 2 - mx * 0.2, (bw + mx * 0.4) * e, lyH + mx * 0.4, sc.accent, 1, false);
+    if (p.mark === 'under' && e > 0) { const lw = Math.max(3, mx * 0.05); env.rect(bx0, yc + lyH / 2 + mx * 0.2, bw * e, lw, sc.accent, 1, true); env.rect(bx0 + bw * (1 - e), yc - lyH / 2 - mx * 0.2 - lw, bw * e, lw, sc.accent, 1, true); }
+    if (p.mark === 'bracket' && e > 0) {
+      const aL = mx * 0.45 * e, lw = Math.max(2, mx * 0.04), yt = yc - lyH / 2 - mx * 0.16, yb = yc + lyH / 2 + mx * 0.16, g = mx * 0.14;
+      env.line([[bx0 - g + aL, yt], [bx0 - g, yt], [bx0 - g, yb], [bx0 - g + aL, yb]], sc.accent, lw, 1, false);
+      env.line([[bx0 + bw + g - aL, yt], [bx0 + bw + g, yt], [bx0 + bw + g, yb], [bx0 + bw + g - aL, yb]], sc.accent, lw, 1, false);
+    }
+    const ms = Math.max(11, rowH * 0.28), fa = tin(env, 0.1, 0.4, E.outCubic) * out;
+    env.draw({ text: 'No.' + lineNo(env), font: monoF(env), size: ms, align: 'left', x: bx0, y: by0 - rowH * 0.45, color: sc.sub, alpha: fa, ghost: false });
+    env.draw({ text: rowsN + ' × ' + cpr, font: monoF(env), size: ms, align: 'right', x: bx0 + bw, y: by0 + bh + rowH * 0.45, color: sc.sub, alpha: fa, ghost: false });
+    let bb = null, y = yc - lyH / 2;
+    const col = plate ? onCol(sc, sc.accent) : sc.fg;
+    lines.forEach((ln, i) => {
+      const ls = sizes[i], nG = [...ln].length;
+      y += ls / 2;
+      let it;
+      if (two) it = { text: ln, font: p.font, size: ls, track: 0.04, align: i === 0 ? 'left' : 'right', x: i === 0 ? bx0 : bx0 + bw, y, color: col, mi: i * 3 };
+      else if (nG > 1) { const w0 = meas(ln, p.font, ls).w; it = { text: ln, font: p.font, size: ls, track: (bw - w0) / (ls * (nG - 1)), align: 'left', x: bx0, y, color: col, mi: 0 }; }
+      else it = { text: ln, font: p.font, size: ls, x: bx0 + bw / 2, y, color: col, mi: 0 };
+      bb = J.unionBB(bb, J.mainDraw(env, it));
+      y += ls / 2 + rowH * 0.25;
+    });
+    return bb || box(bx0, yc - lyH / 2, bx0 + bw, yc + lyH / 2);
+  },
+});
+
+/* ======================================================================
+   10  frameBox — 額縁
+   ====================================================================== */
+reg('frameBox', {
+  name: '額縁', tags: ['editorial', 'calm', 'graphic'], w: 1.1, fits: n => n <= 20,
+  plan: (rng, cut, st) => ({ font: rng.pick(fontsOf(st, ['display', 'serif', 'serif'])), style: rng.pick(['full', 'double', 'corners']), caps: rng.pick(['tl-br', 'top-bottom']), shape: rng.pick(['tight', 'wide']) }),
+  render(env) {
+    const { W, H, sc } = env, p = env.cut.params, u = U(env), port = isPort(env);
+    const text = brk(env.cut.text.trim(), port ? 6 : 12);
+    const o = { track: 0.04, lead: 1.2 };
+    const size = Math.min(J.fitSize(text, p.font, W * (port ? 0.74 : 0.68), H * 0.36, o), u * 0.19);
+    const m = meas(text, p.font, size, o);
+    let fw = m.w + size * 1.6, fh = m.h + size * 1.4;
+    if (p.shape === 'wide') { fw = Math.max(fw, W * (port ? 0.82 : 0.62)); fh = Math.max(fh, fw * (port ? 0.9 : 0.5)); }
+    fw = Math.min(fw, W * 0.9); fh = Math.min(fh, H * 0.86);
+    const x0 = W / 2 - fw / 2, y0 = H / 2 - fh / 2, x1 = x0 + fw, y1 = y0 + fh;
+    const ls = smallSize(env) * 0.9, gp = ls * 0.7;
+    const c1 = 'No.' + lineNo(env), c2 = romajiOf(env) || J.fmtTime(env.cut.start);
+    const w1 = meas(c1, monoF(env), ls, { track: 0.12 }).w, w2 = meas(c2, monoF(env), ls, { track: 0.12 }).w;
+    const tb = p.caps === 'top-bottom';
+    const a1 = tb ? W / 2 - w1 / 2 : x0 + ls * 2.2, b2 = tb ? W / 2 + w2 / 2 : x1 - ls * 2.2;
+    const e = tin(env, 0, 0.85, E.inOutCubic) * (1 - E.inCubic(env.pOut));
+    const lw = Math.max(2, size * 0.02);
+    const segsFor = (X0, Y0, X1, Y1, gaps) => gaps
+      ? [[[X0, Y0], [a1 - gp, Y0]], [[a1 + w1 + gp, Y0], [X1, Y0], [X1, Y1], [b2 + gp, Y1]], [[b2 - w2 - gp, Y1], [X0, Y1], [X0, Y0]]]
+      : [[[X0, Y0], [X1, Y0], [X1, Y1], [X0, Y1], [X0, Y0]]];
+    if (e > 0) {
+      if (p.style === 'corners') {
+        const arm = Math.min(fw, fh) * 0.22 * e;
+        [[x0, y0, 1, 1], [x1, y0, -1, 1], [x1, y1, -1, -1], [x0, y1, 1, -1]].forEach(([X, Y, dx, dy]) => env.line([[X + dx * arm, Y], [X, Y], [X, Y + dy * arm]], sc.fg, lw * 1.4, 1, false));
+      } else {
+        segsPartial(env, segsFor(x0, y0, x1, y1, true), e, sc.fg, lw, 1, false);
+        if (p.style === 'double') { const d = size * 0.16; segsPartial(env, segsFor(x0 + d, y0 + d, x1 - d, y1 - d, false), J.clamp(e * 1.15 - 0.15), sc.sub, Math.max(1, lw * 0.5), 0.8, false); }
+      }
+      const ca = J.clamp(e * 2 - 0.6);
+      if (ca > 0) {
+        env.draw({ text: c1, font: monoF(env), size: ls, track: 0.12, align: 'left', x: a1, y: y0, color: sc.accent, alpha: ca, ghost: false });
+        env.draw({ text: c2, font: monoF(env), size: ls, track: 0.12, align: 'right', x: b2, y: y1, color: sc.sub, alpha: ca, ghost: false });
+      }
+    }
+    const bb = J.mainDraw(env, { text, font: p.font, size, x: W / 2, y: H / 2, track: 0.04, lead: 1.2, color: sc.fg });
+    return bb || box(W / 2 - m.w / 2, H / 2 - m.h / 2, W / 2 + m.w / 2, H / 2 + m.h / 2);
+  },
+});
+
+/* ======================================================================
+   11  bubble — 吹き出し
+   ====================================================================== */
+function bubblePoly(shape, cx, cy, w, h, size, tailSide) {
+  const x0 = cx - w / 2, y0 = cy - h / 2, x1 = cx + w / 2, y1 = cy + h / 2;
+  const tipX = cx + tailSide * w * 0.36, tipY = y1 + size * 0.75;
+  if (shape === 'ellipse') {
+    const rx = w / 2, ry = h / 2, M = 56, ta = (tailSide > 0 ? 62 : 118) * J.DEG, dA = 0.16;
+    const pts = [];
+    for (let i = 0; i < M; i++) {
+      const a = i / M * J.TAU;
+      if (Math.abs(a - ta) < dA) { if (Math.abs(a - ta) < J.TAU / M / 2 + 1e-6 || (pts.tipDone !== true && a > ta)) { pts.push([tipX, tipY]); pts.tipDone = true; } continue; }
+      pts.push([cx + Math.cos(a) * rx, cy + Math.sin(a) * ry]);
+    }
+    if (!pts.tipDone) pts.push([tipX, tipY]);
+    return { pts, tip: [tipX, tipY] };
+  }
+  const r = Math.min(h * 0.42, size * 0.9), seg = 6, pts = [];
+  const corner = (ccx, ccy, a0) => { for (let i = 0; i <= seg; i++) { const a = (a0 + 90 * i / seg) * J.DEG; pts.push([ccx + Math.cos(a) * r, ccy + Math.sin(a) * r]); } };
+  corner(x1 - r, y0 + r, -90); corner(x1 - r, y1 - r, 0);
+  const bw = Math.min(size * 0.55, w * 0.18), bc = cx + tailSide * w * 0.2;
+  if (tailSide > 0) { pts.push([bc + bw / 2, y1], [tipX, tipY], [bc - bw / 2, y1]); }
+  else { pts.push([bc + bw / 2, y1], [tipX, tipY], [bc - bw / 2, y1]); }
+  corner(x0 + r, y1 - r, 90); corner(x0 + r, y0 + r, 180);
+  return { pts, tip: [tipX, tipY] };
+}
+reg('bubble', {
+  name: '吹き出し', tags: ['pop', 'emotional'], w: 0.9, enterBias: { pop: 2, drop: 1.4, spin: 0.5 }, fits: n => n <= 20, treat: 'safe',
+  plan: (rng, cut, st) => ({ font: rng.pick(fontsOf(st, ['display', 'body'])), shape: rng.pick(['round', 'ellipse', 'thought', 'round']), style: rng.pick(['fill', 'outline', 'fill']), tail: rng.pick([1, -1]), off: rng.range(-0.05, 0.05), tilt: rng.range(-3, 3), burst: rng.chance(0.6) }),
+  render(env) {
+    const { W, H, sc, ctx } = env, p = env.cut.params, u = U(env), port = isPort(env);
+    const ell = p.shape !== 'round';
+    const t0 = env.cut.text.trim(), n0 = J.glyphCount(t0);
+    const text = ell && n0 >= 5 && !port ? brk(t0, Math.max(3, Math.ceil(n0 / 2))) : brk(t0, port ? 6 : 10);
+    const o = { track: 0.02, lead: 1.2 };
+    const size = Math.min(J.fitSize(text, p.font, W * (port ? 0.62 : ell ? 0.5 : 0.6), H * 0.32, o), u * 0.15);
+    const m = meas(text, p.font, size, o);
+    const w = m.w * (ell ? 1.34 : 1) + size * (ell ? 1.1 : 1.2), h = m.h * (ell ? 1.3 : 1) + size * (ell ? 1.0 : 0.95);
+    const cx = W / 2 + p.off * W, cy = H / 2 - size * 0.3;
+    const fill = p.style === 'fill' || p.shape === 'thought';
+    const plate = sc.ink;
+    const tcol = fill ? onCol(sc, plate) : sc.fg;
+    const q = E.outBack(J.clamp(env.lt / 0.32), 1.7) * (1 - E.inCubic(J.clamp(env.pOut * 1.2)));
+    const sh = p.shape === 'thought' ? 'ellipse' : p.shape;
+    const B = bubblePoly(sh, cx, cy, w, h, size, p.tail);
+    const pivot = p.shape === 'thought' ? [cx, cy] : B.tip;
+    ctx.save();
+    ctx.translate(pivot[0], pivot[1]); ctx.rotate(p.tilt * J.DEG * (1 - q) * 3); ctx.scale(Math.max(0.001, q), Math.max(0.001, q)); ctx.translate(-pivot[0], -pivot[1]);
+    if (q > 0.001) {
+      if (p.shape === 'thought') {
+        const M = 22, pts = [];
+        for (let i = 0; i < M; i++) { const a = i / M * J.TAU, k = i % 2 ? 1.08 : 0.97; pts.push([cx + Math.cos(a) * w / 2 * k, cy + Math.sin(a) * h / 2 * k]); }
+        env.blob(pts, plate, 1, false);
+        const tx = cx + p.tail * w * 0.34, ty = cy + h / 2;
+        [[0.45, 0.2], [0.85, 0.12], [1.15, 0.07]].forEach(([d, r]) => env.circle(tx + p.tail * size * d * 0.8, ty + size * d * 0.75, size * r * 1.4, plate, null, 0, 1, false));
+      } else if (fill) env.poly(B.pts, plate, 1, false);
+      else env.line(closeLoop(B.pts), sc.fg, Math.max(3, size * 0.05), 1, false);
+    }
+    const bb = J.mainDraw(env, { text, font: p.font, size, x: cx, y: cy + size * 0.02, track: 0.02, lead: 1.2, color: tcol });
+    ctx.restore();
+    // emphasis strokes at the top corner
+    if (p.burst) {
+      const a = J.clamp((env.lt - 0.2) / 0.2) * tout(env);
+      if (a > 0) {
+        const bx = cx - p.tail * (w / 2 + size * 0.05), by = cy - h / 2 - size * 0.05, L = size * 0.45 * E.outExpo(a);
+        [-30, 0, 30].forEach((d, i) => { const ang = (-90 - p.tail * 45 + d * 0.9) * J.DEG, r0 = size * 0.25; env.line([[bx + Math.cos(ang) * r0, by + Math.sin(ang) * r0], [bx + Math.cos(ang) * (r0 + L * (i === 1 ? 1.2 : 0.9)), by + Math.sin(ang) * (r0 + L * (i === 1 ? 1.2 : 0.9))]], sc.accent, Math.max(3, size * 0.05), 1, false); });
+      }
+    }
+    return bb || box(cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2);
+  },
+});
+
+/* ======================================================================
+   12  subtitleBar — 字幕帯
+   ====================================================================== */
+reg('subtitleBar', {
+  name: '字幕帯', tags: ['emotional', 'calm', 'editorial'], w: 0.9, fits: n => n <= 26, busy: true, treat: 'safe', portrait: 0.7,
+  plan: (rng, cut, st) => ({ font: rng.pick(fontsOf(st, ['body', 'serif'])), bigFont: rng.pick(fontsOf(st, ['display', 'serif'])), big: rng.pick(['dim', 'outline']), bar: rng.range(0.1, 0.13), tc: rng.pick(['rec', 'scene']), place: rng.pick(['bar', 'band']), drift: rng.pick([1, -1]) }),
+  render(env) {
+    const { W, H, sc } = env, p = env.cut.params, u = U(env), port = isPort(env);
+    const text = env.cut.text.trim(), lb = env.ltb;
+    const cand = [sc.bg, sc.fg, sc.ink, sc.dim];
+    let barC = cand[0]; cand.forEach(c => { if (J.lum(c) < J.lum(barC)) barC = c; });
+    const pic = barC === sc.bg && Math.abs(J.lum(sc.dim) - J.lum(sc.bg)) > 0.03;   // dark scheme: lift the picture area instead
+    const bh = H * (port ? p.bar * 0.62 : p.bar);
+    const e = tin(env, 0, 0.55, E.outExpo) * (1 - E.inCubic(env.pOut));
+    const out = tout(env);
+    const hh0 = bh * e;
+    if (pic && hh0 > 0.5) env.rect(-2, hh0, W + 4, H - hh0 * 2, sc.dim, J.clamp(e * 1.4), false);
+    // huge faint copy behind
+    const bt = flat(text);
+    const bs = Math.min(J.fitSize(bt, p.bigFont, W * 0.94, H * 0.6), H * 0.6);
+    const ba = tin(env, 0.05, 0.6, E.outCubic) * out;
+    if (ba > 0.01) {
+      const bx = W / 2 + (lb / Math.max(1, env.cut.dur) - 0.5) * W * 0.03 * p.drift;
+      if (p.big === 'outline') env.draw({ text: bt, font: p.bigFont, size: bs, x: bx, y: H / 2, fill: false, stroke: Math.max(1.2, bs * 0.006), strokeColor: sc.sub, alpha: 0.4 * ba, ghost: false });
+      else env.draw({ text: bt, font: p.bigFont, size: bs, x: bx, y: H / 2, color: pic ? sc.bg : sc.dim, alpha: ba * (pic ? 0.7 : 1), ghost: false });
+    }
+    // letterbox bars
+    const hh = bh * e;
+    if (hh > 0.5) {
+      env.rect(-2, -2, W + 4, hh + 2, barC, 1, false);
+      env.rect(-2, H - hh, W + 4, hh + 2, barC, 1, false);
+      env.line([[0, hh], [W, hh]], sc.sub, 1.2, 0.35, false);
+      env.line([[0, H - hh], [W, H - hh]], sc.sub, 1.2, 0.35, false);
+    }
+    // timecode in the top bar
+    const ls = Math.min(smallSize(env) * 0.9, bh * 0.3);
+    const ta = J.clamp((e - 0.6) * 2.5) * out;
+    if (ta > 0) {
+      const y = hh / 2;
+      if (p.tc === 'rec') {
+        if (env.step % 2 === 0) env.circle(W * 0.05, y, ls * 0.35, sc.accent, null, 0, ta, false);
+        env.draw({ text: 'REC', font: monoF(env), size: ls, track: 0.12, align: 'left', x: W * 0.05 + ls * 0.8, y, color: onCol(sc, barC), alpha: ta, ghost: false });
+      } else env.draw({ text: 'SCENE ' + lineNo(env) + '  /  CUT ' + pad2((env.cut.index | 0) + 1), font: monoF(env), size: ls, track: 0.12, align: 'left', x: W * 0.05, y, color: onCol(sc, barC), alpha: ta, ghost: false });
+      env.draw({ text: J.fmtTime(env.t, 24), font: monoF(env), size: ls, track: 0.08, align: 'right', x: W * 0.95, y, color: sc.sub, alpha: ta, ghost: false });
+    }
+    // subtitle
+    const o = { track: 0.06, lead: 1.25 };
+    let t2 = text, ss;
+    const maxH = p.place === 'bar' ? bh * 0.62 : bh * 0.8;
+    ss = Math.min(J.fitSize(t2, p.font, W * 0.84, maxH, o), u * 0.058);
+    if (ss < u * 0.04 && J.glyphCount(text) > 8) { t2 = brk(text, Math.ceil(J.glyphCount(text) / 2)); ss = Math.min(J.fitSize(t2, p.font, W * 0.84, maxH * 1.5, o), u * 0.05); }
+    const m = meas(t2, p.font, ss, o);
+    let sy, scol;
+    if (p.place === 'bar') { sy = H - bh / 2; scol = onCol(sc, barC); }
+    else {
+      sy = H - bh - m.h / 2 - ss * 0.9;
+      const pa = J.clamp((e - 0.3) * 2) * out;
+      if (pa > 0) env.rect(W / 2 - m.w / 2 - ss * 0.8, sy - m.h / 2 - ss * 0.35, m.w + ss * 1.6, m.h + ss * 0.7, barC, 0.72 * pa, false);
+      scol = onCol(sc, barC);
+    }
+    const bb = J.mainDraw(env, { text: t2, font: p.font, size: ss, x: W / 2, y: sy, track: 0.06, lead: 1.25, color: scol });
+    return bb || box(W / 2 - m.w / 2, sy - m.h / 2, W / 2 + m.w / 2, sy + m.h / 2);
+  },
+});
+
+/* ======================================================================
+   13  ticker — ティッカー
+   ====================================================================== */
+reg('ticker', {
+  name: 'ティッカー', tags: ['pop', 'glitch', 'graphic'], w: 0.9, enterBias: { wipe: 1.6, slice: 1.4, type: 1.2 }, fits: n => n <= 18,
+  plan: (rng, cut, st) => ({ font: rng.pick(fontsOf(st, ['display'])), tag: rng.pick(['LIVE', 'NOW', 'ON AIR', 'LIVE']), speed: rng.range(0.8, 1.3), main: rng.pick(['center', 'left', 'center']), bug: rng.chance(0.6) }),
+  render(env) {
+    const { W, H, sc, ctx } = env, p = env.cut.params, u = U(env), port = isPort(env);
+    const text0 = env.cut.text.trim();
+    const bandH = u * 0.075, bandY = H - bandH - H * (port ? 0.12 : 0.085);
+    const out = 1 - E.inCubic(env.pOut);
+    const eB = tin(env, 0, 0.5, E.outExpo) * out;
+    const tagC = sc.accent, bandC = sc.ink === sc.accent ? sc.fg : sc.ink;
+    const ts = bandH * 0.42;
+    const tagW = meas(p.tag, monoF(env), ts, { track: 0.12 }).w + ts * 2.6;
+    const x0 = W * 0.04;
+    // band + scrolling copy
+    const bw = (W - x0) * eB;
+    if (bw > 1) {
+      env.rect(x0, bandY, bw, bandH, bandC, 1, false);
+      if (env.pass === 'main') {
+        const unit = flat(env.cut.lineText || text0) + '　◆　';
+        const fs = bandH * 0.46;
+        const per = rowW(unit, bodyF(env), fs);
+        const reps = Math.min(40, Math.ceil(W * 1.2 / Math.max(1, per)) + 2);
+        const off = ((env.ltb * p.speed * u * 0.22) % per + per) % per;
+        ctx.save(); ctx.beginPath(); ctx.rect(x0 + tagW, bandY, Math.max(0, bw - tagW), bandH); ctx.clip();
+        fastRow(env, unit.repeat(reps), bodyF(env), fs, x0 + tagW + ts * 0.8 - off, bandY + bandH / 2, 0, onCol(sc, bandC), 1);
+        ctx.restore();
+      }
+    }
+    // tag
+    const tq = E.outBack(J.clamp((env.lt - 0.08) / 0.3), 1.6) * out;
+    if (tq > 0.01) {
+      const th = bandH * 1.0 * tq;
+      env.rect(x0, bandY + bandH / 2 - th / 2 - bandH * 0.12 * tq, tagW, th + bandH * 0.24 * tq, tagC, 1, true);
+      const tc = onCol(sc, tagC);
+      if (env.step % 3 !== 0) env.circle(x0 + ts * 0.95, bandY + bandH / 2, ts * 0.28 * tq, tc, null, 0, 1, false);
+      env.draw({ text: p.tag, font: monoF(env), size: ts * tq, track: 0.12, align: 'left', x: x0 + ts * 1.6, y: bandY + bandH / 2, color: tc, ghost: false });
+    }
+    // small time box above the band's right end
+    const ca = J.clamp((eB - 0.7) * 3.3);
+    if (ca > 0) {
+      const tt = J.fmtTime(env.t), tsz = ts * 0.9, tw = meas(tt, monoF(env), tsz, { track: 0.08 }).w + tsz * 1.4;
+      env.rect(W - W * 0.04 - tw, bandY - tsz * 1.7, tw, tsz * 1.7, sc.fg, ca, false);
+      env.draw({ text: tt, font: monoF(env), size: tsz, track: 0.08, x: W - W * 0.04 - tw / 2, y: bandY - tsz * 0.85, color: onCol(sc, sc.fg), alpha: ca, ghost: false });
+    }
+    if (p.bug) {
+      const a = tin(env, 0.2, 0.4, E.outCubic) * out, bs = smallSize(env) * 0.85;
+      env.draw({ text: 'CH.' + lineNo(env), font: monoF(env), size: bs, track: 0.2, align: 'right', x: W * 0.95, y: H * 0.07, color: sc.sub, alpha: a, ghost: false });
+      env.rect(W * 0.95 - bs * 0.3, H * 0.07 + bs * 0.9, bs * 0.3, bs * 0.3, sc.accent, a, false);
+    }
+    // headline
+    const left = p.main === 'left';
+    const text = brk(text0, port ? 6 : 11);
+    const o = { track: 0.03, lead: 1.15 };
+    const avail = bandY - H * 0.1;
+    const size = Math.min(J.fitSize(text, p.font, W * 0.84, avail * 0.7, o), u * 0.2);
+    const m = meas(text, p.font, size, o);
+    const y = left ? bandY - bandH * 0.55 - m.h / 2 - size * 0.2 : H * 0.1 + avail / 2;
+    const x = left ? x0 + size * 0.1 : W / 2;
+    if (left) { const le = tin(env, 0.1, 0.5) * out; env.rect(x0, y - m.h / 2 - size * 0.28, Math.max(0, size * 1.2 * le), Math.max(3, size * 0.06), sc.accent, 1, false); }
+    const bb = J.mainDraw(env, { text, font: p.font, size, x, y, align: left ? 'left' : 'center', track: 0.03, lead: 1.15, color: sc.fg });
+    return bb || box(left ? x : x - m.w / 2, y - m.h / 2, left ? x + m.w : x + m.w / 2, y + m.h / 2);
+  },
+});
+
+/* ======================================================================
+   14  splitScreen — 二分割
+   ====================================================================== */
+reg('splitScreen', {
+  name: '二分割', tags: ['graphic', 'pop', 'editorial'], w: 0.9, emph: 1.6, enterBias: { wipe: 1.5, slice: 1.4, stretch: 1.2 }, fits: n => n <= 14, busy: true, treat: false,
+  plan: (rng, cut, st) => { const port = cut.H > cut.W * 1.08; return { font: rng.pick(fontsOf(st, ['display'])), split: port ? rng.pick(['h', 'diag', 'h']) : rng.pick(['v', 'diag', 'v', 'h']), plate: rng.pick(['fg', 'accent', 'fg']), side: rng.pick([1, -1]), tilt: rng.range(12, 22) }; },
+  render(env) {
+    const { W, H, sc, ctx } = env, p = env.cut.params, u = U(env), port = isPort(env);
+    const tOff = J.contrast(sc.fg, sc.bg) > 2 ? sc.fg : onCol(sc, sc.bg);
+    let plateC = p.plate === 'accent' ? sc.accent : sc.fg;
+    if (onCol(sc, plateC) === tOff || J.contrast(plateC, sc.bg) < 1.6) plateC = sc.fg;     // keep the inversion readable
+    const tOn = onCol(sc, plateC);
+    const e = tin(env, 0, 0.5, E.outExpo) * (1 - E.inExpo(env.pOut));
+    const sd = p.side;
+    // plate polygon and its complement (animated: the boundary sweeps in from the plate's outer edge)
+    let plate, other;
+    if (p.split === 'h') {
+      const by = H / 2 + sd * (1 - e) * H * 0.55;
+      plate = sd > 0 ? [[-W, by], [2 * W, by], [2 * W, 2 * H], [-W, 2 * H]] : [[-W, -H], [2 * W, -H], [2 * W, by], [-W, by]];
+      other = sd > 0 ? [[-W, -H], [2 * W, -H], [2 * W, by], [-W, by]] : [[-W, by], [2 * W, by], [2 * W, 2 * H], [-W, 2 * H]];
+    } else {
+      const dx = p.split === 'diag' ? Math.tan(p.tilt * J.DEG) * H / 2 : 0;
+      const sh = sd * (1 - e) * (W * 0.55 + Math.abs(dx));
+      const ta = [W / 2 + dx + sh, -H], tb = [W / 2 - dx * 3 + sh, 2 * H];
+      const bx = (y) => W / 2 + dx - (2 * dx) * (y / H) + sh;
+      const top = [bx(-H), -H], bot = [bx(2 * H), 2 * H];
+      plate = sd > 0 ? [top, [3 * W, -H], [3 * W, 2 * H], bot] : [[-2 * W, -H], top, bot, [-2 * W, 2 * H]];
+      other = sd > 0 ? [[-2 * W, -H], top, bot, [-2 * W, 2 * H]] : [top, [3 * W, -H], [3 * W, 2 * H], bot];
+    }
+    const clipTo = poly => { ctx.beginPath(); poly.forEach((q, i) => (i ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1]))); ctx.closePath(); ctx.clip(); };
+    if (e > 0) env.poly(plate, plateC, 1, false);
+    const text = brk(env.cut.text.trim(), port ? 5 : 10);
+    const o = { track: 0.02, lead: 1.08 };
+    const size = Math.min(J.fitSize(text, p.font, W * 0.86, H * (p.split === 'h' ? 0.36 : 0.42), o), u * 0.3);
+    const m = meas(text, p.font, size, o);
+    const cy = p.split === 'h' ? H / 2 + (m.h > size * 1.5 ? 0 : size * 0.04) : H / 2;
+    const it = () => ({ text, font: p.font, size, x: W / 2, y: cy, track: 0.02, lead: 1.08 });
+    // labels on each half
+    const la = tin(env, 0.25, 0.4, E.outCubic) * tout(env), ls = smallSize(env) * 0.9;
+    let bb;
+    ctx.save(); clipTo(other);
+    bb = J.mainDraw(env, Object.assign(it(), { color: tOff }));
+    if (la > 0) env.draw({ text: 'No.' + lineNo(env), font: monoF(env), size: ls, track: 0.15, align: sd > 0 ? 'left' : 'right', x: sd > 0 ? W * 0.05 : W * 0.95, y: sd > 0 || p.split !== 'h' ? H * 0.07 : H * 0.93, color: sc.sub, alpha: la, ghost: false });
+    ctx.restore();
+    if (env.pass === 'main' && e > 0) {
+      ctx.save(); clipTo(plate);
+      const b2 = J.mainDraw(env, Object.assign(it(), { color: tOn }));
+      bb = J.unionBB(bb, b2);
+      if (la > 0) env.draw({ text: romajiOf(env) || J.fmtTime(env.cut.start), font: monoF(env), size: ls, track: 0.15, align: sd > 0 ? 'right' : 'left', x: sd > 0 ? W * 0.95 : W * 0.05, y: sd > 0 || p.split !== 'h' ? H * 0.93 : H * 0.07, color: tOn, alpha: la, ghost: false });
+      ctx.restore();
+    }
+    return bb || box(W / 2 - m.w / 2, cy - m.h / 2, W / 2 + m.w / 2, cy + m.h / 2);
+  },
+});
+
+/* ======================================================================
+   15  mirror — 鏡像
+   ====================================================================== */
+reg('mirror', {
+  name: '鏡像', tags: ['calm', 'emotional', 'graphic'], w: 1, fits: n => n <= 16,
+  plan: (rng, cut, st) => ({ font: rng.pick(fontsOf(st, ['display', 'serif'])), strength: rng.range(0.34, 0.5), squash: rng.pick([1, 0.7, 0.85]), ripple: rng.chance(0.5), ticks: rng.chance(0.6) }),
+  render(env) {
+    const { W, H, sc, ctx } = env, p = env.cut.params, u = U(env), port = isPort(env);
+    const text = brk(env.cut.text.trim(), port ? 6 : 12);
+    const o = { track: 0.04, lead: 1.15 };
+    const size = Math.min(J.fitSize(text, p.font, W * 0.84, H * 0.3, o), u * 0.22);
+    const m = meas(text, p.font, size, o);
+    const RH = m.h * p.squash + size * 0.1;
+    const cy = H / 2 - RH * 0.42;
+    const hz = cy + m.h / 2 + size * 0.08;
+    const out = tout(env);
+    // horizon
+    const e = tin(env, 0, 0.7, E.inOutCubic) * out;
+    if (e > 0) {
+      const hw = W * 0.44 * e;
+      env.line([[W / 2 - hw, hz], [W / 2 + hw, hz]], sc.sub, Math.max(1.2, u * 0.0016), 0.85, false);
+      if (p.ticks) {
+        for (let k = -8; k <= 8; k++) {
+          const x = W / 2 + k * W * 0.05;
+          if (Math.abs(x - W / 2) > hw) continue;
+          env.line([[x, hz - u * 0.006], [x, hz + u * 0.006 * (k % 4 === 0 ? 2 : 1)]], sc.sub, 1.2, 0.6, false);
+        }
+      }
+      env.circle(W / 2 - hw, hz, u * 0.005, sc.accent, null, 0, 1, false);
+      env.circle(W / 2 + hw, hz, u * 0.005, sc.accent, null, 0, 1, false);
+    }
+    const base = { text, font: p.font, size, x: W / 2, y: cy, track: 0.04, lead: 1.15, color: sc.fg };
+    // reflection: flipped copies in horizontal strips, fading with depth
+    if (env.pass === 'main') {
+      const K = 9;
+      for (let k = 0; k < K; k++) {
+        const y0 = hz + RH * k / K, y1 = hz + RH * (k + 1) / K;
+        const a = p.strength * Math.pow(1 - (k + 0.5) / K, 1.5);
+        const dx = p.ripple ? Math.sin(env.ltb * 2.4 + k * 0.9) * size * 0.035 * (k + 1) / K : 0;
+        ctx.save(); ctx.beginPath(); ctx.rect(-W, y0, W * 3, y1 - y0 + 0.6); ctx.clip();
+        ctx.translate(dx, hz); ctx.scale(1, -p.squash); ctx.translate(0, -hz);
+        J.mainDraw(env, Object.assign({}, base, { alpha: a, ghost: false, mi: 0 }));
+        ctx.restore();
+      }
+    }
+    const bb = J.mainDraw(env, Object.assign({}, base, { mi: 0 }));
+    return bb || box(W / 2 - m.w / 2, cy - m.h / 2, W / 2 + m.w / 2, cy + m.h / 2);
+  },
+});
+
+/* ======================================================================
+   16  sideways — 縦倒し
+   ====================================================================== */
+reg('sideways', {
+  name: '縦倒し', tags: ['editorial', 'graphic', 'pop'], w: 1, emph: 1.3, enterBias: { wipe: 1.4, slice: 1.3, stretch: 1.3 }, fits: n => n >= 3 && n <= 16, portrait: 1.3,
+  plan: (rng, cut, st) => ({ font: rng.pick(fontsOf(st, ['display', 'display', 'serif'])), side: rng.pick(['left', 'right']), copy: rng.pick(['stack', 'number']), rule: rng.chance(0.75) }),
+  render(env) {
+    const { W, H, sc, ctx } = env, p = env.cut.params, u = U(env), port = isPort(env);
+    const t0 = env.cut.text.trim(), n = J.glyphCount(t0);
+    const text = (port ? n > 12 : n > 6) ? brk(t0, Math.ceil(n / 2)) : t0;
+    const o = { track: 0.02, lead: 1.02 };
+    const L = H * 0.88, T = W * (port ? 0.4 : 0.3);
+    const size = Math.min(J.fitSize(text, p.font, L, T, o), u * (port ? 0.34 : 0.3));
+    const m = meas(text, p.font, size, o);
+    const left = p.side === 'left';
+    const mx = W * 0.05;
+    const cx = left ? mx + m.h / 2 : W - mx - m.h / 2;
+    const rot = left ? -90 : 90;
+    const out = tout(env);
+    // divider rule
+    const rx = left ? cx + m.h / 2 + W * 0.035 : cx - m.h / 2 - W * 0.035;
+    if (p.rule) {
+      const e = tin(env, 0.05, 0.6, E.inOutCubic) * out;
+      env.line([[rx, H * 0.06], [rx, H * 0.06 + H * 0.88 * e]], sc.accent, Math.max(2, u * 0.003), 1, false);
+    }
+    // horizontal copy block in the free area
+    const ax0 = left ? rx + W * 0.04 : W * 0.07, ax1 = left ? W * 0.93 : rx - W * 0.04;
+    const aw = ax1 - ax0;
+    const ca = tin(env, 0.2, 0.45, E.outCubic) * out;
+    if (ca > 0.01 && aw > u * 0.2) {
+      const ls = smallSize(env);
+      const copy = env.cut.lineText || env.cut.text;
+      const cs = Math.min(u * 0.05, J.fitSize(brk(copy, Math.max(4, Math.floor(aw / (u * 0.05)))), bodyF(env), aw, H * 0.3, { lead: 1.5 }));
+      const ct = brk(copy, Math.max(4, Math.floor(aw / (cs * 1.02))));
+      const cm = meas(ct, bodyF(env), cs, { lead: 1.5 });
+      const sl = (1 - ca) * u * 0.03;
+      if (p.copy === 'number') {
+        const ns = Math.min(aw * 0.5, H * 0.3);
+        env.draw({ text: lineNo(env), font: p.font, size: ns, align: 'left', x: ax0 - ns * 0.04, y: H * 0.1 + ns * 0.45 + sl, fill: false, stroke: Math.max(1.5, ns * 0.012), strokeColor: sc.sub, alpha: ca, ghost: false });
+      } else {
+        env.draw({ text: 'No.' + lineNo(env), font: monoF(env), size: ls, track: 0.15, align: 'left', x: ax0, y: H * 0.1 + sl, color: sc.accent, alpha: ca, ghost: false });
+        env.draw({ text: J.fmtTime(env.cut.start), font: monoF(env), size: ls, track: 0.15, align: 'left', x: ax0, y: H * 0.1 + ls * 1.6 + sl, color: sc.sub, alpha: ca, ghost: false });
+      }
+      const by = H * 0.9 - cm.h / 2;
+      env.draw({ text: ct, font: bodyF(env), size: cs, lead: 1.5, align: 'left', x: ax0, y: by - sl, color: sc.fg, alpha: ca * 0.9, ghost: false });
+      const rom = romajiOf(env);
+      if (rom && rom !== copy) env.draw({ text: rom, font: monoF(env), size: ls * 0.85, track: 0.2, align: 'left', x: ax0, y: by - cm.h / 2 - ls * 1.4 - sl, color: sc.sub, alpha: ca, ghost: false });
+    }
+    ctx.save(); ctx.translate(cx, H / 2); ctx.rotate(rot * J.DEG);
+    const bb = J.mainDraw(env, { text, font: p.font, size, x: 0, y: 0, track: 0.02, lead: 1.02, color: sc.fg });
+    ctx.restore();
+    const B = box(cx - m.h / 2, H / 2 - m.w / 2, cx + m.h / 2, H / 2 + m.w / 2);
+    return bb ? B : null;
+  },
+});
+
+/* ======================================================================
+   17  edgeFrame — 外周
+   ====================================================================== */
+reg('edgeFrame', {
+  name: '外周', tags: ['graphic', 'editorial', 'glitch'], w: 0.9, fits: n => n <= 16, busy: true,
+  plan: (rng, cut, st) => ({ font: rng.pick(fontsOf(st, ['display', 'serif'])), edgeFont: rng.pick(['body', 'mono']), sep: rng.pick(['　／　', '　・　', '　—　']), speed: rng.range(0.6, 1.2) * rng.pick([1, -1]), corner: rng.pick(['square', 'cross']), inner: rng.chance(0.6) }),
+  render(env) {
+    const { W, H, sc, ctx } = env, p = env.cut.params, u = U(env), port = isPort(env);
+    const d = u * 0.045, es = u * 0.024, band = es * 1.7;
+    const out = tout(env);
+    const ef = p.edgeFont === 'mono' ? monoF(env) : bodyF(env);
+    const unit = flat(env.cut.lineText || env.cut.text) + p.sep;
+    const per = Math.max(1, rowW(unit, ef, es) + [...unit].length * es * 0.08);
+    const edges = [[d + band, d, W - 2 * d - 2 * band, 0], [W - d, d + band, H - 2 * d - 2 * band, 90], [W - d - band, H - d, W - 2 * d - 2 * band, 180], [d, H - d - band, H - 2 * d - 2 * band, 270]];
+    if (env.pass === 'main') {
+      edges.forEach(([x, y, len, ang], k) => {
+        const e = tin(env, k * 0.07, 0.5, E.inOutCubic) * out;
+        if (e <= 0.001) return;
+        const reps = Math.min(60, Math.ceil(len / per) + 2);
+        const off = ((env.ltb * p.speed * u * 0.07) % per + per) % per;
+        ctx.save(); ctx.translate(x, y); ctx.rotate(ang * J.DEG);
+        ctx.beginPath(); ctx.rect(0, -band / 2, len * e, band); ctx.clip();
+        fastRow(env, unit.repeat(reps), ef, es, -per + off, 0, es * 0.08, sc.sub, 0.85);
+        ctx.restore();
+      });
+    }
+    // corner marks
+    const cq = E.outBack(J.clamp((env.lt - 0.1) / 0.3), 2) * out;
+    if (cq > 0) {
+      [[d, d], [W - d, d], [W - d, H - d], [d, H - d]].forEach(([x, y]) => {
+        if (p.corner === 'square') { const q = es * 0.55 * cq; env.rect(x - q / 2, y - q / 2, q, q, sc.accent, 1, false); }
+        else { const q = es * 0.6 * cq, lw = Math.max(1.5, es * 0.08); env.line([[x - q, y], [x + q, y]], sc.accent, lw, 1, false); env.line([[x, y - q], [x, y + q]], sc.accent, lw, 1, false); }
+      });
+    }
+    if (p.inner) {
+      const e = tin(env, 0.15, 0.8, E.inOutCubic) * out, g = d + band * 0.95;
+      env.polyPartial([[g, g], [W - g, g], [W - g, H - g], [g, H - g], [g, g]], e, sc.sub, 1.2, 0.45, false);
+    }
+    const text = brk(env.cut.text.trim(), port ? 6 : 11);
+    const o = { track: 0.04, lead: 1.15 };
+    const size = Math.min(J.fitSize(text, p.font, W * 0.72, H * 0.5, o), u * 0.22);
+    const bb = J.mainDraw(env, { text, font: p.font, size, x: W / 2, y: H / 2, track: 0.04, lead: 1.15, color: sc.fg });
+    return bb || J.centerBB(env, null);
+  },
+});
+
+/* ======================================================================
+   18  perspective — 奥行き
+   ====================================================================== */
+reg('perspective', {
+  name: '奥行き', tags: ['graphic', 'emotional', 'glitch'], w: 0.9, emph: 1.3, enterBias: { zoom: 1.6, stretch: 1.3 }, fits: n => n <= 14,
+  plan: (rng, cut, st) => ({ font: rng.pick(fontsOf(st, ['display'])), mode: rng.pick(['floor', 'side', 'floor']), copies: rng.int(4, 6), speed: rng.range(0.25, 0.45), guides: rng.chance(0.7), vx: rng.pick([1, -1]) }),
+  render(env) {
+    const { W, H, sc } = env, p = env.cut.params, u = U(env), port = isPort(env);
+    const text = brk(env.cut.text.trim(), port ? 6 : 12);
+    const o = { track: 0.03, lead: 1.1 };
+    const side = p.mode === 'side';
+    const size = Math.min(J.fitSize(text, p.font, W * (side ? 0.7 : 0.84), H * 0.22, o), u * 0.18);
+    const m = meas(text, p.font, size, o);
+    const x0 = side ? W / 2 - p.vx * W * 0.12 : W / 2, y0 = H * 0.74 - m.h / 2 + size * 0.5;
+    const V = side ? [W / 2 + p.vx * W * 0.36, H * 0.12] : [W / 2, H * 0.1];
+    const out = tout(env);
+    const K = p.copies;
+    const ph = (env.ltb * p.speed) % 1;
+    const D = Math.hypot(x0 - V[0], y0 - V[1]) * (Math.abs(y0 - V[1]) / Math.max(1, Math.hypot(x0 - V[0], y0 - V[1])));
+    const sy0 = side ? 1 : 0.8;
+    const X = 2 * D / (m.h * sy0 * 1.35);
+    const r = J.clamp((X - 1) / (X + 1), 0.45, 0.8);
+    const at = z => { const k = Math.pow(r, z); return { k, x: V[0] + (x0 - V[0]) * k, y: V[1] + (y0 - V[1]) * k }; };
+    // perspective rails from the front copy to the vanishing point
+    if (p.guides) {
+      const e = tin(env, 0, 0.8, E.inOutCubic) * out;
+      if (e > 0) {
+        const hw = m.w / 2 + size * 0.3, yb = y0 + m.h / 2 + size * 0.12;
+        [[x0 - hw, yb], [x0 + hw, yb]].forEach(q => env.polyPartial([q, V], e, sc.sub, 1.2, 0.4, false));
+        env.circle(V[0], V[1], u * 0.005, sc.accent, null, 0, e, false);
+      }
+    }
+    // receding copies (drift slowly back into the distance)
+    const ca = tin(env, 0.05, 0.4, E.outCubic) * out;
+    for (let j = K; j >= 1; j--) {
+      const z = j + ph;
+      const q = at(z);
+      const a = ca * J.clamp((z - 1) / 0.6) * J.clamp((K + 1 - z) / 1.2) * (0.8 - 0.45 * (z / (K + 1)));
+      if (a <= 0.01) continue;
+      const sk = side ? -p.vx * 14 * (1 - q.k) : 0;
+      env.draw({ text, font: p.font, size: size * q.k, sy: side ? 1 : 0.8, skew: sk, x: q.x, y: q.y, track: 0.03, lead: 1.1, color: sc.sub, alpha: a, ghost: false });
+    }
+    const bb = J.mainDraw(env, { text, font: p.font, size, x: x0, y: y0, track: 0.03, lead: 1.1, color: sc.fg });
+    return bb || box(x0 - m.w / 2, y0 - m.h / 2, x0 + m.w / 2, y0 + m.h / 2);
+  },
+});
+
+/* ======================================================================
+   19  hanko — 落款
+   ====================================================================== */
+function sealGlyphs(text) {
+  const g = [...strip(text)].filter(c => !J.isPunct(c) && !J.isSmallKana(c));
+  const kan = g.filter(c => J.isKanji(c));
+  if (kan.length >= 2 || (kan.length === 1 && g.length > 4)) return kan.slice(0, 4);
+  if (g.length <= 4) return g.length ? g : [...strip(text)].slice(0, 1);
+  return g.slice(0, 2);
+}
+reg('hanko', {
+  name: '落款', tags: ['calm', 'emotional', 'editorial'], w: 0.8, emph: 1.3, enterBias: { blur: 1.6, wipe: 1.3, type: 1.2 }, fits: n => n >= 1 && n <= 10, portrait: 1.2,
+  plan: (rng, cut, st) => ({ font: rng.pick(fontsOf(st, ['serif'])), sealFont: rng.pick(fontsOf(st, ['serif', 'display'])), vert: cut.H > cut.W * 1.08 ? true : rng.chance(0.6), seal: rng.pick(['haku', 'shu', 'haku']), rot: rng.range(-7, 7) }),
+  render(env) {
+    const { W, H, sc, ctx } = env, p = env.cut.params, u = U(env), port = isPort(env);
+    const text = strip(env.cut.text);
+    const n = J.glyphCount(text);
+    const out = tout(env);
+    let size, bbox, sx, sy, S, it;
+    if (p.vert) {
+      const cols = n > (port ? 8 : 6) ? 2 : 1;
+      const vt = cols > 1 ? brk(text, Math.ceil(n / 2)) : text;
+      const per = Math.max(...vt.split('\n').map(l => J.glyphCount(l)));
+      size = Math.min(H * 0.7 / Math.max(per, 2.5), u * 0.2, W * 0.3 / cols);
+      S = size * (n <= 2 ? 1.35 : 1.5);
+      const lead = 1.35, bw = size * (1 + (cols - 1) * lead);
+      const colH = per * size;
+      const x = W / 2 + S * 0.45 + (cols - 1) * size * lead / 2, top = H / 2 - colH / 2 - S * 0.25;
+      it = { text: vt, font: p.font, size, x, y: top, vertical: true, align: 'left', lead, color: sc.fg };
+      bbox = box(x - bw / 2, top, x + bw / 2, top + colH);
+      const lastLen = J.glyphCount(vt.split('\n').pop());
+      sx = x - bw / 2 - S * 0.72; sy = Math.max(top + lastLen * size, top + S * 0.5) + S * 0.1;
+    } else {
+      size = Math.min(J.fitSize(text, p.font, W * 0.6, H * 0.3), u * 0.17);
+      S = size * 1.7;
+      const m = meas(text, p.font, size);
+      const x = W / 2 - S * 0.5, y = H / 2;
+      it = { text, font: p.font, size, x, y, color: sc.fg };
+      bbox = box(x - m.w / 2, y - m.h / 2, x + m.w / 2, y + m.h / 2);
+      sx = x + m.w / 2 + S * 0.75; sy = y + size * 0.3;
+    }
+    const bb = J.mainDraw(env, it);
+    // the seal thumps in after the lyric has landed
+    const t0 = env.cut.inDur * 0.7 + 0.08, x = (env.lt - t0) / 0.2;
+    if (x > 0 && out > 0) {
+      const sc2 = J.lerp(1.55, 1, E.outBack(J.clamp(x), 1.4));
+      const a = J.clamp(x * 3) * out;
+      const shake = x > 1 && x < 1.8 ? J.rs(env.step, 91) * S * 0.015 * (1.8 - x) : 0;
+      ctx.save(); ctx.translate(sx + shake, sy); ctx.rotate(p.rot * J.DEG); ctx.scale(sc2, sc2);
+      const pts = [], M = 11, seed = env.cut.seed | 0;
+      const jit = (i, k) => J.rs(seed, i, k, 3) * S * 0.014;
+      for (let i = 0; i < M; i++) pts.push([-S / 2 + S * i / M, -S / 2 + jit(i, 1)]);
+      for (let i = 0; i < M; i++) pts.push([S / 2 + jit(i, 2), -S / 2 + S * i / M]);
+      for (let i = 0; i < M; i++) pts.push([S / 2 - S * i / M, S / 2 + jit(i, 3)]);
+      for (let i = 0; i < M; i++) pts.push([-S / 2 + jit(i, 4), S / 2 - S * i / M]);
+      const G = sealGlyphs(text), gn = G.length;
+      const cols = gn >= 3 ? 2 : 1, rows = Math.ceil(gn / cols);
+      const inner = S * (p.seal === 'haku' ? 0.8 : 0.72);
+      const cw = inner / cols, chh = inner / rows;
+      const gs = Math.min(cw, chh) * 0.92, gsx = J.clamp(cw / chh, 0.8, 1.7);
+      const gcol = p.seal === 'haku' ? sc.bg : sc.accent;
+      if (p.seal === 'haku') env.poly(pts, sc.accent, a, true);
+      else { env.line(closeLoop(pts), sc.accent, S * 0.07, a, true); }
+      G.forEach((ch, i) => {
+        const col = cols - 1 - Math.floor(i / rows), row = i % rows;   // right column first, top to bottom
+        const gx = -inner / 2 + cw * (col + 0.5), gy = -inner / 2 + chh * (row + 0.5);
+        env.draw({ text: ch, font: p.sealFont, size: gs, sx: gs * gsx > cw ? cw / gs : gsx, x: gx, y: gy, color: gcol, alpha: a, ghost: false });
+      });
+      if (p.seal === 'haku') {
+        for (let i = 0; i < 12; i++) env.circle(J.rs(seed, i, 5) * S * 0.46, J.rs(seed, i, 6) * S * 0.46, S * J.rr(0.004, 0.012, seed, i, 7), sc.bg, null, 0, a * 0.9, false);
+      }
+      ctx.restore();
+    }
+    return bb ? bbox : null;
+  },
+});
+
+/* ======================================================================
+   20  genkou — 原稿用紙
+   ====================================================================== */
+reg('genkou', {
+  name: '原稿用紙', tags: ['calm', 'editorial', 'emotional'], w: 0.8, enterBias: { type: 2.2, blur: 1.4, assemble: 1.3 }, fits: n => n <= 22, portrait: 1.2,
+  plan: (rng, cut, st) => ({ font: rng.pick(fontsOf(st, ['serif'])), lineC: rng.pick(['accent', 'sub']), indent: rng.chance(0.5), pad: rng.int(2, 4) }),
+  render(env) {
+    const { W, H, sc } = env, p = env.cut.params, u = U(env), port = isPort(env);
+    const chars = [...strip(env.cut.text)], n = chars.length;
+    const ind = p.indent ? 1 : 0;
+    const maxR = port ? 14 : 10;
+    const used = Math.ceil((n + ind) / maxR);
+    const R = Math.max(7, Math.ceil((n + ind) / used) + (used === 1 && n + ind < maxR ? 1 : 0));
+    const gapK = 0.3;
+    const cell = Math.min(H * 0.78 / R, W * 0.9 / ((used + 2) * (1 + gapK)));
+    const colW = cell * (1 + gapK);
+    const C = Math.max(used + 2, Math.min(Math.floor(W * 0.92 / colW), used + p.pad * 2));
+    const gw = C * colW - cell * gapK, gh = R * cell;
+    const gx0 = W / 2 - gw / 2, gy0 = H / 2 - gh / 2;
+    const cStart = Math.floor((C - used) / 2);                    // column index counted from the right
+    const colX = c => gx0 + gw - cell - c * colW;                 // left edge of column c (from the right)
+    const lc = p.lineC === 'accent' ? sc.accent : sc.sub;
+    const out = tout(env);
+    const lw = Math.max(1.5, cell * 0.02);
+    for (let c = 0; c < C; c++) {
+      const e = tin(env, c * 0.035, 0.45, E.inOutCubic) * out;
+      if (e <= 0) continue;
+      const x = colX(c), dist = Math.abs(c - (cStart + (used - 1) / 2)) / Math.max(1, C / 2);
+      const a = 0.85 * (1 - dist * 0.6);
+      env.line([[x, gy0], [x, gy0 + gh * e]], lc, lw, a, false);
+      env.line([[x + cell, gy0], [x + cell, gy0 + gh * e]], lc, lw, a, false);
+      for (let r = 0; r <= R; r++) { const y = gy0 + r * cell; if (y > gy0 + gh * e + 0.5) break; env.line([[x, y], [x + cell, y]], lc, lw, a * (r === 0 || r === R ? 1 : 0.8), false); }
+    }
+    const fa = tin(env, 0.3, 0.4, E.outCubic) * out;
+    if (fa > 0) {
+      const fs = Math.max(11, cell * 0.14);
+      env.draw({ text: '(' + R + '×' + C + ')', font: monoF(env), size: fs, align: 'left', x: gx0, y: gy0 + gh + fs * 1.4, color: lc, alpha: fa * 0.8, ghost: false });
+      env.draw({ text: 'No.' + lineNo(env), font: monoF(env), size: fs, align: 'right', x: gx0 + gw, y: gy0 + gh + fs * 1.4, color: lc, alpha: fa * 0.8, ghost: false });
+    }
+    let bb = null;
+    chars.forEach((ch, i) => {
+      const k = i + ind, c = cStart + Math.floor(k / R), r = k % R;
+      let x = colX(c) + cell / 2, y = gy0 + (r + 0.5) * cell, rot = 0;
+      if (J.isSmallKana(ch)) { x += cell * 0.1; y -= cell * 0.1; }
+      if ('、。，．'.includes(ch)) { x += cell * 0.28; y -= cell * 0.28; }
+      if (J.VERT_ROTATE.includes(ch) || J.isLatin(ch)) rot = 90;
+      bb = J.unionBB(bb, J.mainDraw(env, { text: ch, font: p.font, size: cell * 0.8, x, y, rot, color: sc.fg, mi: i }));
+    });
+    return bb || box(colX(cStart + used - 1), gy0, colX(cStart) + cell, gy0 + gh);
+  },
+});
+
+/* ======================================================================
+   21  panels — コマ割り
+   ====================================================================== */
+function clipHalf(poly, nx, ny, c) {            // keep the part with nx*x + ny*y <= c
+  const out = [];
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i], b = poly[(i + 1) % poly.length];
+    const da = nx * a[0] + ny * a[1] - c, db = nx * b[0] + ny * b[1] - c;
+    if (da <= 0) out.push(a);
+    if ((da <= 0) !== (db <= 0)) { const t = da / (da - db); out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]); }
+  }
+  return out;
+}
+const pathOf = (ctx, poly) => { ctx.beginPath(); poly.forEach((q, i) => (i ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1]))); ctx.closePath(); };
+reg('panels', {
+  name: 'コマ割り', tags: ['pop', 'graphic', 'emotional'], w: 0.9, emph: 1.4, enterBias: { pop: 1.4, zoom: 1.3, slice: 1.2 }, fits: n => n >= 2 && n <= 18, busy: true, treat: 'safe',
+  plan: (rng, cut, st) => { const k = cut.n >= 6 ? 3 : 2; return { chunks: splitK(cut.text, k, 2), font: rng.pick(fontsOf(st, ['display', 'serif'])), acc: rng.int(0, 2), fx: rng.pick(['focus', 'tone', 'focus', 'none']), slant: rng.range(5, 11), widths: [rng.range(0.8, 1.25), rng.range(0.8, 1.25), rng.range(0.8, 1.25)] }; },
+  render(env) {
+    const { W, H, sc, ctx } = env, p = env.cut.params, u = U(env), port = isPort(env);
+    const ltr = !port && J.isLatinText && J.isLatinText(env.cut.text);   // Latin lyrics read left → right
+    let ch = p.chunks && p.chunks.length ? p.chunks : splitK(env.cut.text, 2, 2);
+    const k = ch.length;
+    const m = u * 0.05, g = u * 0.028, lw = Math.max(3, u * 0.0065);
+    const out = tout(env);
+    // panel boundaries along the reading axis (landscape: right→left columns, portrait: top→bottom rows)
+    const L = port ? H - 2 * m : W - 2 * m, cross = port ? W - 2 * m : H - 2 * m;
+    const ws = ch.map((c, i) => Math.sqrt(J.glyphCount(c) + 2) * (p.widths[i % 3] || 1));
+    const tot = ws.reduce((a, b) => a + b, 0);
+    const sl = Math.min(Math.tan(p.slant * J.DEG) * cross / 2, L / k * 0.18);
+    const bounds = [0]; let acc = 0; ws.forEach(w => { acc += w; bounds.push(acc / tot * L); });
+    const polys = [];
+    for (let i = 0; i < k; i++) {
+      const a = bounds[i], b = bounds[i + 1];
+      const sa = i === 0 ? 0 : sl * (i % 2 ? 1 : -1), sb = i === k - 1 ? 0 : sl * ((i + 1) % 2 ? 1 : -1);
+      const a0 = a + (i === 0 ? 0 : g / 2), b0 = b - (i === k - 1 ? 0 : g / 2);
+      // in reading-axis coordinates: (t, c) with c in [0, cross]
+      const q = [[a0 + sa, 0], [b0 + sb, 0], [b0 - sb, cross], [a0 - sa, cross]];
+      const poly = q.map(([t, c]) => (port ? [m + c, m + t] : ltr ? [m + t, m + c] : [W - m - t, m + c]));
+      poly.along = Math.min((b0 + sb) - (a0 + sa), (b0 - sb) - (a0 - sa));
+      polys.push(poly);
+    }
+    const stag = Math.max(0.01, env.cut.stagger || 0.04);
+    let bb = null;
+    polys.forEach((poly, i) => {
+      const d = 0.06 + i * 0.16, e = E.inOutCubic(J.clamp((env.lt - d) / 0.3));
+      if (e <= 0) return;
+      // wipe along the reading direction
+      let rev = poly;
+      if (e < 1) {
+        const xs = poly.map(q => (port ? q[1] : ltr ? q[0] : -q[0])), lo = Math.min(...xs), hi = Math.max(...xs);
+        rev = clipHalf(poly, port ? 0 : ltr ? 1 : -1, port ? 1 : 0, lo + (hi - lo) * e);
+      }
+      if (rev.length < 3) return;
+      const accent = i === p.acc % k;
+      const cx = poly.reduce((a, q) => a + q[0], 0) / 4, cy = poly.reduce((a, q) => a + q[1], 0) / 4;
+      const pw = port ? cross : poly.along, ph = port ? poly.along : cross;
+      const iw = pw * 0.8, ih = ph * 0.8;
+      const vert = ih > iw * 1.25 && !hasLatin(ch[i]);
+      const c0 = vert ? strip(ch[i]) : ch[i], cn = J.glyphCount(c0);
+      let txt = c0, size = J.fitSize(c0, p.font, Math.max(10, iw), Math.max(10, ih), { vertical: vert, lead: 1.15 });
+      if (cn >= 4) { const t2 = brk(c0, Math.ceil(cn / 2)), s2 = J.fitSize(t2, p.font, Math.max(10, iw), Math.max(10, ih), { vertical: vert, lead: 1.15 }); if (s2 > size * 1.15) { txt = t2; size = s2; } }
+      size = Math.min(size, u * 0.24);
+      if (accent) env.poly(rev, sc.ink, out, false);
+      if (env.pass === 'main' && out > 0) {
+        ctx.save(); pathOf(ctx, rev); ctx.clip();
+        if (accent && p.fx === 'focus') {
+          const R0 = Math.hypot(pw, ph), rin = size * (vert ? 0.9 : 0.75) + Math.max(0, (vert ? J.glyphCount(txt) * size : meas(txt, p.font, size).w) * 0.35);
+          for (let j = 0; j < 48; j++) {
+            const ang = (j / 48 + J.r(env.cut.seed, j, 61) * 0.01) * J.TAU, r1 = rin * (1 + J.r(env.cut.seed, j, 62) * 0.5);
+            env.line([[cx + Math.cos(ang) * R0, cy + Math.sin(ang) * R0], [cx + Math.cos(ang) * r1, cy + Math.sin(ang) * r1]], onCol(sc, sc.ink), 1 + J.r(env.cut.seed, j, 63) * 2.5, 0.22 * out, false);
+          }
+        }
+        if (!accent && p.fx === 'tone' && i === (p.acc + 1) % k) {
+          ctx.globalAlpha = 0.3 * out; ctx.fillStyle = J.textPattern(ctx, 'dots', sc.sub, null, u * 0.12, env.scale || 1); pathOf(ctx, rev); ctx.fill(); ctx.globalAlpha = 1;
+        }
+        ctx.restore();
+      }
+      env.line(closeLoop(rev), sc.fg, lw, out, false);
+      ctx.save(); pathOf(ctx, rev); ctx.clip();
+      const it = vert ? { text: txt, font: p.font, size, x: cx, y: cy, vertical: true, color: accent ? onCol(sc, sc.ink) : sc.fg, mi: (d + 0.08) / stag }
+        : { text: txt, font: p.font, size, x: cx, y: cy, lead: 1.15, color: accent ? onCol(sc, sc.ink) : sc.fg, mi: (d + 0.08) / stag };
+      bb = J.unionBB(bb, J.mainDraw(env, it));
+      ctx.restore();
+    });
+    return bb || box(m, m, W - m, H - m);
+  },
+});
+
+/* ======================================================================
+   22  filmstrip — フィルム
+   ====================================================================== */
+reg('filmstrip', {
+  name: 'フィルム', tags: ['emotional', 'calm', 'graphic'], w: 0.8, fits: n => n >= 1 && n <= 18, busy: true, treat: 'safe', portrait: 0.8,
+  plan: (rng, cut, st) => ({ chunks: splitK(cut.text, Math.min(3, cut.n), cut.n <= 4 ? 3 : 2), font: rng.pick(fontsOf(st, ['display', 'serif'])), dir: rng.pick([1, -1]), tone: rng.pick(['ink', 'fg']), codes: rng.chance(0.75), tilt: rng.pick([0, 0, -3, 3]) }),
+  render(env) {
+    const { W, H, sc, ctx } = env, p = env.cut.params, u = U(env), port = isPort(env);
+    let ch = p.chunks && p.chunks.length ? p.chunks.slice(0, 3) : [env.cut.text];
+    const slots = ch.length === 3 ? ch : ch.length === 2 ? [ch[0], ch[1], null] : [null, ch[0], null];
+    const v = port;                                          // vertical strip in portrait
+    const A = v ? H : W, Bd = v ? W : H;                      // along / across
+    const fw0 = Math.min(A * 0.88 / 3.2, Bd * 0.62 * 1.3);    // frame length along the strip
+    const fh = fw0 / 1.3, band = fh / 0.72, gap = fw0 * 0.08, pitch = fw0 + gap;
+    const stripC = p.tone === 'fg' ? sc.fg : sc.ink;
+    const tcol = onCol(sc, sc.bg) === sc.bg ? sc.fg : onCol(sc, sc.bg);
+    const eIn = tin(env, 0, 0.6, E.outExpo), eOut = E.inExpo(env.pOut);
+    const off = (1 - eIn) * A * 0.9 * p.dir - eOut * A * 1.4 * p.dir + (env.ltb - env.cut.dur / 2) * u * 0.03 * p.dir;
+    const fa = 1 - J.smooth(0.55, 1, env.pOut);
+    const P2 = (a, b) => (v ? [W / 2 + b, a] : [a, H / 2 + b]);   // (along, across) → screen
+    ctx.save(); ctx.translate(W / 2, H / 2); ctx.rotate(p.tilt * J.DEG); ctx.translate(-W / 2, -H / 2);
+    // band
+    const bandLen = A * 1.6, c0 = A / 2 + off;
+    if (v) env.rect(W / 2 - band / 2, c0 - bandLen / 2, band, bandLen, stripC, fa, false);
+    else env.rect(c0 - bandLen / 2, H / 2 - band / 2, bandLen, band, stripC, fa, false);
+    // sprocket holes
+    const hp = band * 0.11, hw = hp * 0.55, hh = hp * 0.72, hm = (band - fh) / 4;
+    const nH = Math.min(120, Math.ceil(bandLen / hp));
+    for (let i = 0; i < nH; i++) {
+      const a = c0 - bandLen / 2 + (i + 0.5) * hp;
+      if (a < -hp || a > A + hp) continue;
+      [-1, 1].forEach(sd => {
+        const q = P2(a, sd * (band / 2 - hm));
+        if (v) env.rrect(q[0] - hh / 2, q[1] - hw / 2, hh, hw, hw * 0.25, sc.bg, fa, false);
+        else env.rrect(q[0] - hw / 2, q[1] - hh / 2, hw, hh, hw * 0.25, sc.bg, fa, false);
+      });
+    }
+    // edge codes
+    if (p.codes) {
+      const cs = Math.max(10, hm * 0.9), ca = J.clamp(eIn * 2 - 1) * fa;
+      for (let i = -2; i <= 2; i++) {
+        const a = c0 + i * pitch - pitch / 2;
+        const q = P2(a, (band / 2 - hm * 2.2) * (v ? 1 : -1));
+        env.draw({ text: '▸' + (12 + i + (env.cut.index | 0)) + (i % 2 ? 'A' : ''), font: monoF(env), size: cs, x: q[0], y: q[1], rot: v ? 90 : 0, color: sc.accent, alpha: ca * 0.9, ghost: false });
+      }
+    }
+    // frames (one type size for the whole strip)
+    const stag = Math.max(0.01, env.cut.stagger || 0.04);
+    const fwX0 = v ? fh : fw0, fhY0 = v ? fw0 : fh;
+    const fsz = Math.min(u * 0.2, ...slots.filter(Boolean).map(t => J.fitSize(brk(t, v ? 6 : 4), p.font, fwX0 * 0.8, fhY0 * 0.7, { lead: 1.1 })));
+    let bb = null;
+    slots.forEach((t, i) => {
+      const a = c0 + (i - 1) * pitch;
+      const q = P2(a, 0), fx0 = v ? q[0] - fh / 2 : q[0] - fw0 / 2, fy0 = v ? q[1] - fw0 / 2 : q[1] - fh / 2, fwX = v ? fh : fw0, fhY = v ? fw0 : fh;
+      env.rrect(fx0, fy0, fwX, fhY, fh * 0.04, sc.bg, fa, false);
+      ctx.save(); ctx.beginPath(); ctx.rect(fx0, fy0, fwX, fhY); ctx.clip();
+      if (t) {
+        const tt = brk(t, v ? 6 : 4), size = fsz;
+        bb = J.unionBB(bb, J.mainDraw(env, { text: tt, font: p.font, size, x: q[0], y: q[1], lead: 1.1, color: tcol, mi: 0.15 * i / stag }));
+      } else {
+        const r = Math.min(fwX, fhY) * 0.3, la = J.clamp(eIn * 2 - 1) * fa;
+        env.circle(q[0], q[1], r, null, sc.sub, 1.5, 0.5 * la, false);
+        env.line([[q[0] - r * 1.4, q[1]], [q[0] + r * 1.4, q[1]]], sc.sub, 1.2, 0.4 * la, false);
+        env.line([[q[0], q[1] - r * 1.4], [q[0], q[1] + r * 1.4]], sc.sub, 1.2, 0.4 * la, false);
+        env.draw({ text: String(i === 0 ? 3 : 1), font: p.font, size: r * 1.1, x: q[0], y: q[1], color: sc.sub, alpha: 0.6 * la, ghost: false });
+      }
+      ctx.restore();
+    });
+    ctx.restore();
+    return bb || box(W / 2 - (v ? fh : fw0 * 1.6) / 2, H / 2 - (v ? fw0 * 1.6 : fh) / 2, W / 2 + (v ? fh : fw0 * 1.6) / 2, H / 2 + (v ? fw0 * 1.6 : fh) / 2);
+  },
+});
+
+/* ======================================================================
+   23  quote — 引用
+   ====================================================================== */
+reg('quote', {
+  name: '引用', tags: ['editorial', 'emotional', 'calm'], w: 1, emph: 1.2, enterBias: { blur: 1.4, type: 1.3, wipe: 1.2 }, fits: n => n <= 20,
+  plan: (rng, cut, st) => ({ font: rng.pick(fontsOf(st, ['serif', 'display'])), markFont: rng.pick(fontsOf(st, ['serif'])), marks: /[A-Za-z]/.test(cut.text) ? 'latin' : rng.pick(['kagi', 'double', 'kagi']), markC: rng.pick(['accent', 'sub']), attrib: rng.chance(0.75) }),
+  render(env) {
+    const { W, H, sc } = env, p = env.cut.params, u = U(env), port = isPort(env);
+    const text = brk(env.cut.text.trim(), port ? 6 : 11);
+    const o = { track: 0.04, lead: 1.25 };
+    const size = Math.min(J.fitSize(text, p.font, W * (port ? 0.58 : 0.62), H * 0.4, o), u * 0.16);
+    const m = meas(text, p.font, size, o);
+    const cy = H / 2 - (p.attrib ? size * 0.25 : 0);
+    const bx0 = W / 2 - m.w / 2, bx1 = W / 2 + m.w / 2, by0 = cy - m.h / 2, by1 = cy + m.h / 2;
+    const out = tout(env);
+    const e = E.outExpo(J.clamp((env.lt - 0.02) / 0.5)) * (1 - E.inCubic(env.pOut));
+    const mc = p.markC === 'accent' ? sc.accent : sc.sub;
+    const latin = p.marks === 'latin';
+    const [o1, c1] = latin ? ['\u201C', '\u201D'] : p.marks === 'double' ? ['\u300E', '\u300F'] : ['\u300C', '\u300D'];
+    const ia = inkBox(p.markFont, o1), ib = inkBox(p.markFont, c1);
+    const gap = size * 0.2, inkW = Math.max(0.05, ia.r - ia.l, ib.r - ib.l);
+    const ms = Math.min(Math.max(size * (latin ? 3.2 : 4), m.h * 1.8), u * 0.5, (W * 0.94 - m.w - gap * 2) / (2 * inkW));
+    const far = u * 0.35 * (1 - e);
+    if (e > 0.001) {
+      const al = J.clamp(e * 1.5);
+      const ax = bx0 - gap - ia.r * ms - far, ay = by0 - size * 0.1 - ia.t * ms - far * 0.6;
+      const bxx = bx1 + gap - ib.l * ms + far, byy = (latin ? by1 - size * 0.95 - ib.t * ms : by1 + size * 0.1 - ib.b * ms) + far * 0.6;
+      env.draw({ text: o1, font: p.markFont, size: ms, x: ax, y: ay, color: mc, alpha: al, ghost: false });
+      env.draw({ text: c1, font: p.markFont, size: ms, x: bxx, y: byy, color: mc, alpha: al, ghost: false });
+    }
+    if (p.attrib) {
+      const a = tin(env, 0.35, 0.4, E.outCubic) * out, ls = smallSize(env);
+      const at = '— ' + (romajiOf(env) || 'No.' + lineNo(env));
+      const aw = Math.min(W * 0.4, meas(at, bodyF(env), ls, { track: 0.12 }).w);
+      env.line([[W / 2 - aw / 2 - ls * 2, by1 + size * 0.95], [W / 2 - aw / 2 - ls * 0.8, by1 + size * 0.95]], mc, 1.5, a, false);
+      env.draw({ text: at.slice(2), font: bodyF(env), size: ls, track: 0.12, x: W / 2, y: by1 + size * 0.95, color: sc.sub, alpha: a, ghost: false });
+    }
+    const bb = J.mainDraw(env, { text, font: p.font, size, x: W / 2, y: cy, track: 0.04, lead: 1.25, color: sc.fg });
+    return bb || box(bx0, by0, bx1, by1);
+  },
+});
+
+/* ======================================================================
+   24  ruler — 寸法線
+   ====================================================================== */
+function arrowHead(env, x, y, ang, s, col, a) {
+  const c = Math.cos(ang), sn = Math.sin(ang);
+  env.poly([[x, y], [x - c * s + sn * s * 0.35, y - sn * s - c * s * 0.35], [x - c * s - sn * s * 0.35, y - sn * s + c * s * 0.35]], col, a, false);
+}
+reg('ruler', {
+  name: '寸法線', tags: ['graphic', 'editorial', 'glitch'], w: 0.8, fits: n => n <= 16,
+  plan: (rng, cut, st) => ({ font: rng.pick(fontsOf(st, ['display', 'serif', 'body'])), dims: rng.pick(['topRight', 'bottomLeft']), ticks: rng.chance(0.7), guides: rng.chance(0.8), unit: rng.pick(['px', 'pt', 'px']) }),
+  render(env) {
+    const { W, H, sc } = env, p = env.cut.params, u = U(env), port = isPort(env);
+    const text = brk(env.cut.text.trim(), port ? 6 : 12);
+    const o = { track: 0.04, lead: 1.15 };
+    const size = Math.min(J.fitSize(text, p.font, W * 0.66, H * 0.34, o), u * 0.19);
+    const m = meas(text, p.font, size, o);
+    const cx = W / 2, cy = H / 2;
+    const x0 = cx - m.w / 2, x1 = cx + m.w / 2, y0 = cy - m.h / 2, y1 = cy + m.h / 2;
+    const out = tout(env);
+    const e = tin(env, 0.08, 0.75, E.inOutCubic) * out;
+    const lw = Math.max(1.2, u * 0.0016), ls = smallSize(env) * 0.9, ah = ls * 0.7;
+    const top = p.dims === 'topRight';
+    if (e > 0) {
+      if (p.guides) {
+        const gx = W * 0.47 * e, gy = H * 0.47 * e;
+        dash(env, x0, cy - gy, x0, cy + gy, 8, 8, sc.sub, 1, 0.35);
+        dash(env, x1, cy - gy, x1, cy + gy, 8, 8, sc.sub, 1, 0.35);
+        dash(env, cx - gx, y0, cx + gx, y0, 8, 8, sc.sub, 1, 0.35);
+        dash(env, cx - gx, y1, cx + gx, y1, 8, 8, sc.sub, 1, 0.35);
+      }
+      // horizontal dimension
+      const dy = top ? y0 - size * 0.55 : y1 + size * 0.55, ext = top ? -1 : 1;
+      const hx = m.w / 2 * e;
+      env.line([[x0, top ? y0 - size * 0.08 : y1 + size * 0.08], [x0, dy + ext * ls * 0.6]], sc.sub, lw, 0.8, false);
+      env.line([[x1, top ? y0 - size * 0.08 : y1 + size * 0.08], [x1, dy + ext * ls * 0.6]], sc.sub, lw, 0.8, false);
+      env.line([[cx - hx, dy], [cx + hx, dy]], sc.sub, lw, 1, false);
+      arrowHead(env, cx - hx, dy, Math.PI, ah, sc.sub, 1); arrowHead(env, cx + hx, dy, 0, ah, sc.sub, 1);
+      const wv = Math.round(m.w * e);
+      env.draw({ text: wv + ' ' + p.unit, font: monoF(env), size: ls, track: 0.08, x: cx, y: dy + ext * ls * 0.95, color: sc.accent, alpha: J.clamp(e * 2 - 0.3), ghost: false });
+      // vertical dimension
+      const dx = top ? x1 + size * 0.5 : x0 - size * 0.5, ex = top ? 1 : -1;
+      const vy = m.h / 2 * e;
+      env.line([[top ? x1 + size * 0.08 : x0 - size * 0.08, y0], [dx + ex * ls * 0.6, y0]], sc.sub, lw, 0.8, false);
+      env.line([[top ? x1 + size * 0.08 : x0 - size * 0.08, y1], [dx + ex * ls * 0.6, y1]], sc.sub, lw, 0.8, false);
+      env.line([[dx, cy - vy], [dx, cy + vy]], sc.sub, lw, 1, false);
+      arrowHead(env, dx, cy - vy, -Math.PI / 2, ah, sc.sub, 1); arrowHead(env, dx, cy + vy, Math.PI / 2, ah, sc.sub, 1);
+      env.draw({ text: Math.round(m.h * e) + ' ' + p.unit, font: monoF(env), size: ls, track: 0.08, x: dx + ex * ls * 1.1, y: cy, rot: top ? 90 : -90, color: sc.accent, alpha: J.clamp(e * 2 - 0.3), ghost: false });
+      // glyph ticks + count
+      if (p.ticks) {
+        const ty = top ? y1 + size * 0.28 : y0 - size * 0.28, sg = top ? 1 : -1;
+        const lay = m.lay, a = J.clamp(e * 1.6 - 0.4), li = top ? lay[lay.length - 1].li : 0;
+        const gl = [...lay].filter(g => g.li === li && g.ch !== ' ');
+        if (gl.length) {
+          const lx0 = cx + Math.min(...gl.map(g => g.x - g.w / 2)), lx1 = cx + Math.max(...gl.map(g => g.x + g.w / 2));
+          env.line([[lx0, ty], [lx0 + (lx1 - lx0) * e, ty]], sc.sub, lw, 0.7 * a, false);
+          gl.forEach(g => { const gx = cx + g.x - g.w / 2; if (gx <= lx0 + (lx1 - lx0) * e + 0.5) env.line([[gx, ty], [gx, ty + sg * ls * 0.5]], sc.sub, lw, a, false); });
+          env.line([[lx1, ty], [lx1, ty + sg * ls * 0.5]], sc.sub, lw, a, false);
+          env.draw({ text: 'n=' + J.glyphCount(env.cut.text), font: monoF(env), size: ls, track: 0.08, align: top ? 'left' : 'right', x: top ? lx0 : lx1, y: ty + sg * ls * 1.4, color: sc.sub, alpha: a, ghost: false });
+        }
+      }
+    }
+    const bb = J.mainDraw(env, { text, font: p.font, size, x: cx, y: cy, track: 0.04, lead: 1.15, color: sc.fg });
+    return bb || box(x0, y0, x1, y1);
+  },
+});
+
+/* ======================================================================
+   25  searchBar — 検索窓
+   ====================================================================== */
+function magnifier(env, x, y, r, col, lw, a) {
+  env.circle(x - r * 0.15, y - r * 0.15, r * 0.62, null, col, lw, a, false);
+  env.line([[x + r * 0.3, y + r * 0.3], [x + r * 0.8, y + r * 0.8]], col, lw * 1.2, a, false);
+}
+reg('searchBar', {
+  name: '検索窓', tags: ['pop', 'graphic'], w: 0.6, enterBias: { type: 3, scramble: 1.5, cut: 1.5 }, fits: n => n <= 18, treat: 'safe', portrait: 0.8,
+  plan: (rng, cut, st) => ({ font: rng.pick(fontsOf(st, ['body', 'display'])), shape: rng.pick(['pill', 'rect']), fill: rng.pick(['outline', 'filled']), sugg: rng.int(3, 4), pos: rng.pick(['center', 'upper']) }),
+  render(env) {
+    const { W, H, sc } = env, p = env.cut.params, u = U(env), port = isPort(env);
+    const text = env.cut.text.trim();
+    const bw = W * (port ? 0.9 : 0.7);
+    const ts = Math.min(J.fitSize(text, p.font, bw - u * 0.22, u * 0.11, { track: 0.02 }), u * 0.095);
+    const bh = ts * 2.1, r = p.shape === 'pill' ? bh / 2 : bh * 0.16;
+    const by = H * (p.pos === 'upper' ? 0.28 : 0.38);
+    const out = tout(env);
+    const e = tin(env, 0, 0.45, E.outExpo) * out;
+    const filled = p.fill === 'filled';
+    const plate = sc.ink, tc = filled ? onCol(sc, plate) : sc.fg;
+    const w = bw * (0.3 + 0.7 * e);
+    const bx0 = W / 2 - w / 2;
+    if (e > 0) {
+      if (filled) env.rrect(bx0, by - bh / 2, w, bh, r, plate, e, false);
+      else env.rrect(bx0, by - bh / 2, w, bh, r, null, e, false, sc.fg, Math.max(2, ts * 0.05));
+      magnifier(env, bx0 + bh * 0.5, by, ts * 0.55, tc, Math.max(2, ts * 0.06), e);
+      const xr = bx0 + w - bh * 0.45, q = ts * 0.2;
+      env.line([[xr - q, by - q], [xr + q, by + q]], tc, Math.max(1.5, ts * 0.04), 0.6 * e, false);
+      env.line([[xr - q, by + q], [xr + q, by - q]], tc, Math.max(1.5, ts * 0.04), 0.6 * e, false);
+    }
+    const tx = W / 2 - bw / 2 + bh * 0.95;
+    const bb = J.mainDraw(env, { text, font: p.font, size: ts, x: tx, y: by, align: 'left', track: 0.02, color: tc, enter: env.cut.enter === 'cut' ? 'type' : undefined });
+    // caret after typing
+    const typed = env.cut.enter === 'cut' || env.cut.enter === 'type' ? env.cut.inDur + 0.05 : env.cut.inDur;
+    if (env.lt > typed && out > 0.5 && env.step % 2 === 0) {
+      const tw = meas(text, p.font, ts, { track: 0.02 }).w;
+      env.rect(tx + tw + ts * 0.12, by - ts * 0.55, Math.max(2, ts * 0.06), ts * 1.1, sc.accent, 1, false);
+    }
+    // suggestions
+    const rom = hasLatin(text) ? null : J.romaji(strip(text));
+    const rows = [text + ' lyrics', env.cut.lineText && strip(env.cut.lineText) !== strip(text) ? env.cut.lineText : text + ' meaning', rom ? rom.toLowerCase() : text + ' mv', text + ' cover'].slice(0, p.sugg);
+    const rs = ts * 0.52, rh = rs * 2.4, py = by + bh / 2 + rs * 0.8;
+    const t0 = Math.max(0.3, typed);
+    const pa = tin(env, t0, 0.3, E.outCubic) * out;
+    if (pa > 0) {
+      const ph = rows.length * rh + rs * 0.6;
+      env.rrect(W / 2 - bw / 2, py, bw, ph * pa, bh * 0.16, filled ? plate : null, 0.9 * pa, false, filled ? null : sc.sub, 1.2);
+      rows.forEach((rt, i) => {
+        const a = J.clamp((env.lt - t0 - 0.05 - i * 0.07) / 0.2) * out;
+        if (a <= 0 || (i + 1) * rh > ph * pa) return;
+        const y = py + rs * 0.3 + (i + 0.5) * rh;
+        magnifier(env, W / 2 - bw / 2 + bh * 0.5, y, rs * 0.7, filled ? onCol(sc, plate) : sc.sub, 1.5, a * 0.7);
+        const xt = W / 2 - bw / 2 + bh * 0.95;
+        const pre = rt.startsWith(text) ? text : '', rest = rt.slice(pre.length);
+        const pw = pre ? meas(pre, p.font, rs, { track: 0.02 }).w : 0;
+        if (pre) env.draw({ text: pre, font: p.font, size: rs, track: 0.02, align: 'left', x: xt, y, color: filled ? onCol(sc, plate) : sc.fg, alpha: a, ghost: false });
+        env.draw({ text: rest, font: bodyF(env), size: rs, track: 0.02, align: 'left', x: xt + pw, y, color: filled ? onCol(sc, plate) : sc.sub, alpha: a * (filled ? 0.65 : 1), ghost: false });
+      });
+    }
+    return bb || box(W / 2 - bw / 2, by - bh / 2, W / 2 + bw / 2, by + bh / 2);
+  },
+});
+
+/* ======================================================================
+   26  chat — チャット
+   ====================================================================== */
+reg('chat', {
+  name: 'チャット', tags: ['pop', 'emotional'], w: 0.6, enterBias: { pop: 2, cut: 1.5, type: 1.3 }, fits: n => n <= 22, treat: 'safe',
+  plan: (rng, cut, st) => { const nw = (J.chunkText ? J.chunkText(cut.text) : [cut.text]).length; return { msgs: cut.n <= 4 ? [cut.text.trim()] : splitK(cut.text, J.clamp(nw, 2, cut.n > 12 ? 4 : 3)), font: rng.pick(fontsOf(st, ['body', 'display'])), side0: rng.pick([1, -1]), alt: rng.chance(0.55) }; },
+  render(env) {
+    const { W, H, sc, ctx } = env, p = env.cut.params, u = U(env), port = isPort(env);
+    const msgs = p.msgs && p.msgs.length ? p.msgs : [env.cut.text.trim()];
+    const colW = W * (port ? 0.86 : W / H < 1.5 ? 0.66 : 0.52), maxW = colW * 0.8;
+    const sentC = sc.accent, recvC = sc.ink !== sc.accent ? sc.ink : sc.sub;
+    const list = [];
+    if (msgs.length === 1) list.push({ typing: true, side: -p.side0 });
+    msgs.forEach((t, i) => list.push({ t, side: p.alt ? (i % 2 ? -p.side0 : p.side0) : p.side0 }));
+    const nL = list.length;
+    // size so the whole stack fits
+    let fs = Math.min(u * 0.088, H * 0.62 / (nL * 2.2));
+    const longest = Math.max(1, ...list.map(q => (q.typing ? 1 : J.glyphCount(q.t))));
+    fs = Math.max(Math.min(fs, (maxW - fs * 1.4) / (longest * 1.02)), fs * 0.62);   // prefer single-line messages
+    const lines = list.map(q => (q.typing ? '' : brk(q.t, Math.max(3, Math.floor(maxW / (fs * 1.02))))));
+    lines.forEach(l => { if (l) fs = Math.min(fs, J.fitSize(l, p.font, maxW - fs * 1.4, H * 0.3, { lead: 1.25 })); });
+    const pad = fs * 0.62, sp = fs * 0.45;
+    const dims = list.map((q, i) => { if (q.typing) return [fs * 3, fs * 1.9]; const m = meas(lines[i], p.font, fs, { lead: 1.25 }); return [m.w + pad * 2, m.h + pad * 1.45]; });
+    const gap = Math.min(0.3, Math.max(0.12, env.cut.dur * 0.45 / nL));
+    const tAt = i => (list[0].typing ? (i === 0 ? 0 : 0.35 + (i - 1) * gap) : i * gap);
+    const stag = Math.max(0.01, env.cut.stagger || 0.04);
+    const bottom = H * (port ? 0.78 : 0.8);
+    const out = tout(env);
+    let bb = null;
+    // y of each bubble: pushed up by every later bubble that has appeared
+    const lift = list.map((q, i) => { let y = 0; for (let j = i + 1; j < nL; j++) y += (dims[j][1] + sp) * E.outExpo(J.clamp((env.lt - tAt(j)) / 0.28)); return y; });
+    list.forEach((q, i) => {
+      const lt = env.lt - tAt(i);
+      if (lt < 0) return;
+      const pop = E.outBack(J.clamp(lt / 0.25), 1.6) * out;
+      const [bw, bh] = dims[i];
+      const right = q.side > 0;
+      const x0 = right ? W / 2 + colW / 2 - bw : W / 2 - colW / 2;
+      const y1 = bottom - lift[i], y0 = y1 - bh;
+      const col = right ? sentC : recvC, tc = onCol(sc, col);
+      const px = right ? x0 + bw : x0, py = y1;
+      ctx.save(); ctx.translate(px, py); ctx.scale(Math.max(0.001, pop), Math.max(0.001, pop)); ctx.translate(-px, -py);
+      env.rrect(x0, y0, bw, bh, Math.min(bh / 2, fs * 0.9), col, 1, false);
+      env.poly(right ? [[x0 + bw - fs * 0.5, y1 - fs * 0.3], [x0 + bw + fs * 0.28, y1 + fs * 0.05], [x0 + bw - fs * 0.1, y1 - fs * 0.8]] : [[x0 + fs * 0.5, y1 - fs * 0.3], [x0 - fs * 0.28, y1 + fs * 0.05], [x0 + fs * 0.1, y1 - fs * 0.8]], col, 1, false);
+      if (q.typing) {
+        for (let k = 0; k < 3; k++) { const ph = Math.sin(env.ltb * 9 - k * 0.9) * 0.5 + 0.5; env.circle(x0 + bw / 2 + (k - 1) * fs * 0.62, y0 + bh / 2 - ph * fs * 0.12, fs * 0.16, tc, null, 0, 0.45 + ph * 0.5, false); }
+      } else {
+        bb = J.unionBB(bb, J.mainDraw(env, { text: lines[i], font: p.font, size: fs, lead: 1.25, x: x0 + bw / 2, y: y0 + bh / 2, color: tc, mi: tAt(i) / stag }));
+      }
+      ctx.restore();
+      if (i === nL - 1 && pop > 0.9) {
+        const ms = Math.max(11, fs * 0.36);
+        env.draw({ text: (right ? 'Read ' : '') + J.fmtTime(env.cut.start).slice(0, 5), font: monoF(env), size: ms, align: right ? 'right' : 'left', x: right ? x0 + bw : x0, y: y1 + ms * 1.4, color: sc.sub, alpha: out, ghost: false });
+      }
+    });
+    return bb || box(W / 2 - colW / 2, bottom - H * 0.3, W / 2 + colW / 2, bottom);
+  },
+});
+
+/* ======================================================================
+   27  notification — 通知
+   ====================================================================== */
+function noteIcon(env, x, y, s, col, a) {
+  env.circle(x - s * 0.18, y + s * 0.2, s * 0.17, col, null, 0, a, false);
+  env.rect(x - s * 0.03, y - s * 0.32, s * 0.07, s * 0.52, col, a, false);
+  env.poly([[x + s * 0.04, y - s * 0.32], [x + s * 0.3, y - s * 0.18], [x + s * 0.04, y - s * 0.12]], col, a, false);
+}
+reg('notification', {
+  name: '通知', tags: ['pop', 'emotional', 'calm'], w: 0.5, enterBias: { cut: 1.6, type: 1.3, blur: 1.2 }, fits: n => n <= 24, treat: 'safe',
+  plan: (rng, cut, st) => ({ font: rng.pick(fontsOf(st, ['body', 'display'])), pos: rng.pick(['banner', 'lock', 'center']), stack: rng.chance(0.5), app: rng.pick(['MUSIC', 'LYRICS', 'MESSAGE']) }),
+  render(env) {
+    const { W, H, sc, ctx } = env, p = env.cut.params, u = U(env), port = isPort(env);
+    const text = env.cut.text.trim();
+    const cw = W * (port ? 0.9 : W / H < 1.5 ? 0.66 : 0.54), pd = cw * 0.05;
+    const hs = Math.max(12, cw * 0.032);
+    const plate = sc.ink, tc = onCol(sc, plate);
+    let mt = text, ms = Math.min(J.fitSize(mt, p.font, cw - pd * 2, u * 0.11, { track: 0.02 }), u * 0.095);
+    if (ms < u * 0.07 && J.glyphCount(text) > 5) { mt = brk(text, Math.ceil(J.glyphCount(text) / 2)); ms = Math.min(J.fitSize(mt, p.font, cw - pd * 2, u * 0.2, { track: 0.02, lead: 1.3 }), u * 0.085); }
+    const mm = meas(mt, p.font, ms, { track: 0.02, lead: 1.3 });
+    const headH = hs * 2.2, titleH = hs * 1.9;
+    const ch = pd + headH + titleH + mm.h + pd * 1.1;
+    const out = tout(env);
+    // lock-screen clock
+    const clockY = H * (port ? 0.2 : 0.22);
+    if (p.pos === 'lock') {
+      const a = tin(env, 0, 0.5, E.outCubic) * out;
+      const hh = pad2(Math.floor(env.cut.start / 60) % 24 || 12), mi2 = pad2(Math.floor(env.cut.start) % 60);
+      const cs = Math.min(u * 0.2, H * 0.2);
+      env.draw({ text: hh + ':' + mi2, font: fontsOf(env.st, ['display'])[0], size: cs, x: W / 2, y: clockY, track: 0.02, color: sc.sub, alpha: a * 0.8, ghost: false });
+      env.draw({ text: 'LINE ' + lineNo(env) + '  ·  ' + J.fmtTime(env.cut.start), font: monoF(env), size: hs, track: 0.2, x: W / 2, y: clockY - cs * 0.62, color: sc.sub, alpha: a * 0.8, ghost: false });
+    }
+    const target = p.pos === 'banner' ? H * 0.06 : p.pos === 'lock' ? clockY + Math.min(u * 0.2, H * 0.2) * 0.75 : H / 2 - ch / 2;
+    const eIn = E.outBack(J.clamp(env.lt / 0.45), 1.1), eOut = E.inCubic(env.pOut);
+    const y0 = target - (1 - eIn) * (target + ch + 30) - eOut * (target + ch + 30);
+    const x0 = W / 2 - cw / 2;
+    if (p.stack) {
+      const sw = cw * 0.92;
+      env.rrect(W / 2 - sw / 2, y0 + ch - pd * 0.4, sw, pd * 1.4, pd * 0.7, plate, 0.45, false);
+    }
+    env.rrect(x0, y0, cw, ch, pd * 0.9, plate, 0.96, false);
+    // header: icon, app, time
+    const iy = y0 + pd + headH / 2 - hs * 0.2, isz = hs * 1.7;
+    env.rrect(x0 + pd, iy - isz / 2, isz, isz, isz * 0.24, sc.accent, 1, false);
+    noteIcon(env, x0 + pd + isz / 2, iy, isz * 0.8, onCol(sc, sc.accent), 1);
+    env.draw({ text: p.app, font: monoF(env), size: hs, track: 0.15, align: 'left', x: x0 + pd + isz + hs * 0.7, y: iy, color: tc, alpha: 0.6, ghost: false });
+    env.draw({ text: 'now', font: monoF(env), size: hs, track: 0.1, align: 'right', x: x0 + cw - pd, y: iy, color: tc, alpha: 0.5, ghost: false });
+    const ty = y0 + pd + headH + titleH / 2;
+    env.draw({ text: romajiOf(env) || 'No.' + lineNo(env), font: bodyF(env), size: hs * 1.15, track: 0.06, align: 'left', x: x0 + pd, y: ty, color: tc, alpha: 0.9, ghost: false });
+    const my = ty + titleH / 2 + mm.h / 2;
+    const bb = J.mainDraw(env, { text: mt, font: p.font, size: ms, x: x0 + pd, y: my, align: 'left', track: 0.02, lead: 1.3, color: tc });
+    return bb || box(x0 + pd, my - mm.h / 2, x0 + pd + mm.w, my + mm.h / 2);
+  },
+});
+
+/* ======================================================================
+   28  ticket — チケット
+   ====================================================================== */
+function ticketParts(x0, y0, w, h, px, nr, r) {
+  const seg = 6, x1 = x0 + w, y1 = y0 + h;
+  const arc = (cx, cy, rr, a0, a1) => { const o = []; for (let i = 0; i <= seg; i++) { const a = (a0 + (a1 - a0) * i / seg) * J.DEG; o.push([cx + Math.cos(a) * rr, cy + Math.sin(a) * rr]); } return o; };
+  const main = [...arc(x0 + r, y0 + r, r, 180, 270), [px - nr, y0], ...arc(px, y0, nr, 180, 90), [px, y1 - nr], ...arc(px, y1, nr, 270, 180), ...arc(x0 + r, y1 - r, r, 90, 180)];
+  const stub = [[px + nr, y0], ...arc(x1 - r, y0 + r, r, 270, 360), ...arc(x1 - r, y1 - r, r, 0, 90), [px + nr, y1], ...arc(px, y1, nr, 360, 270), [px, y0 + nr], ...arc(px, y0, nr, 90, 0)];
+  return { main, stub };
+}
+reg('ticket', {
+  name: 'チケット', tags: ['pop', 'graphic', 'editorial'], w: 0.6, fits: n => n <= 18, treat: 'safe', portrait: 0.6,
+  plan: (rng, cut, st) => ({ font: rng.pick(fontsOf(st, ['display', 'serif'])), fill: rng.pick(['accent', 'ink', 'outline']), tilt: rng.range(-5, 5), label: rng.pick(['ADMIT ONE', 'LIVE', 'TICKET']), serial: rng.int(1, 999999) }),
+  render(env) {
+    const { W, H, sc, ctx } = env, p = env.cut.params, u = U(env), port = isPort(env);
+    const tw = Math.min(W * (port ? 0.9 : 0.74), H * 1.9), th = Math.min(tw * (port ? 0.46 : 0.38), H * 0.5);
+    const stubW = tw * 0.22, px0 = -tw / 2 + tw - stubW;
+    const nr = th * 0.075, r = th * 0.05;
+    const outline = p.fill === 'outline';
+    const plate = p.fill === 'accent' ? sc.accent : sc.ink;
+    const tc = outline ? sc.fg : onCol(sc, plate), lc = outline ? sc.sub : tc;
+    const eIn = E.outBack(J.clamp(env.lt / 0.5), 1.2), eOut = E.inCubic(env.pOut);
+    const cx = W / 2, cy = H / 2 + (1 - eIn) * H * 0.7;
+    const rot = p.tilt * (1 - eOut * 0.5) + (1 - eIn) * 10;
+    const T = ticketParts(-tw / 2, -th / 2, tw, th, px0, nr, r);
+    const a = J.clamp(eIn * 3) * (1 - eOut);
+    ctx.save(); ctx.translate(cx, cy); ctx.rotate(rot * J.DEG);
+    // stub tears away on exit
+    const tear = eOut;
+    ctx.save(); ctx.translate(tear * tw * 0.12, tear * th * 0.2); ctx.rotate(tear * 12 * J.DEG);
+    if (outline) env.line(closeLoop(T.stub), sc.fg, Math.max(2, th * 0.012), a, false); else env.poly(T.stub, plate, a, false);
+    const ls = Math.max(11, th * 0.07), sx = px0 + stubW / 2;
+    env.draw({ text: p.label, font: monoF(env), size: ls, track: 0.25, x: sx - stubW * 0.22, y: 0, rot: -90, color: tc, alpha: a, ghost: false });
+    env.draw({ text: 'No.' + String(p.serial).padStart(6, '0'), font: monoF(env), size: ls * 0.8, track: 0.12, x: sx + stubW * 0.02, y: 0, rot: -90, color: lc, alpha: a * 0.8, ghost: false });
+    const bx = sx + stubW * 0.26, bh2 = th * 0.7;
+    for (let i = 0, y = -bh2 / 2; i < 40 && y < bh2 / 2; i++) { const hgt = th * (0.006 + 0.014 * J.r(p.serial, i, 3)); env.rect(bx - stubW * 0.08, y, stubW * 0.16, hgt, tc, a * 0.85, false); y += hgt + th * (0.006 + 0.01 * J.r(p.serial, i, 4)); }
+    ctx.restore();
+    if (outline) env.line(closeLoop(T.main), sc.fg, Math.max(2, th * 0.012), a, false); else env.poly(T.main, plate, a, false);
+    // perforation
+    for (let y = -th / 2 + nr * 1.6; y < th / 2 - nr * 1.6; y += th * 0.05) env.rect(px0 - 1, y, 2.5, th * 0.025, lc, a * 0.7, false);
+    // header / footer furniture
+    const mx0 = -tw / 2 + th * 0.12, mx1 = px0 - th * 0.12;
+    env.draw({ text: p.label + '  ·  No.' + lineNo(env), font: monoF(env), size: ls, track: 0.2, align: 'left', x: mx0, y: -th / 2 + th * 0.14, color: lc, alpha: a, ghost: false });
+    env.line([[mx0, -th / 2 + th * 0.24], [mx1, -th / 2 + th * 0.24]], lc, 1.2, a * 0.6, false);
+    env.line([[mx0, th / 2 - th * 0.24], [mx1, th / 2 - th * 0.24]], lc, 1.2, a * 0.6, false);
+    env.draw({ text: 'GATE ' + String.fromCharCode(65 + (p.serial % 6)) + '   ROW ' + pad2(1 + p.serial % 30) + '   SEAT ' + pad2(1 + (p.serial >> 3) % 40), font: monoF(env), size: ls * 0.9, track: 0.15, align: 'left', x: mx0, y: th / 2 - th * 0.14, color: lc, alpha: a, ghost: false });
+    env.draw({ text: J.fmtTime(env.cut.start), font: monoF(env), size: ls * 0.9, track: 0.1, align: 'right', x: mx1, y: th / 2 - th * 0.14, color: lc, alpha: a, ghost: false });
+    // title = lyric
+    const t0 = env.cut.text.trim(), n = J.glyphCount(t0);
+    const text = brk(t0, port ? 6 : 9);
+    const aw = mx1 - mx0, ah = th * 0.44;
+    const size = Math.min(J.fitSize(text, p.font, aw, ah, { track: 0.03, lead: 1.1 }), th * 0.3);
+    const bb = J.mainDraw(env, { text, font: p.font, size, x: mx0, y: 0, align: 'left', track: 0.03, lead: 1.1, color: tc });
+    ctx.restore();
+    return bb ? box(cx - tw / 2, cy - th / 2, cx + tw / 2, cy + th / 2) : null;
+  },
+});
+
+})();
+
+// src/11p_layoutsB.js
+/* JIZURA pack: layoutsB — kinetic / typographic layouts (rain, hanging, orbit, tunnel, word cloud, mechanical reveals …) */
+(() => {
+'use strict';
+const E = J.E;
+const P = 'layoutsB';
+
+/* ------------------------------------------------------------------ helpers */
+const clean = t => String(t || '').replace(/\s+/g, '');
+/* glyph slots keeping single word gaps (latin lyrics): a ' ' slot is left empty */
+const slotsOf = t => [...String(t || '').trim().replace(/[\s\u3000]+/g, ' ')];
+/* reading in capitals — only for kana text (latin would just be echoed back) */
+const romaOf = t => { const c = clean(t); if (!/[\u3041-\u30ff]/.test(c)) return null; const r = J.romaji(c); return r ? r.toUpperCase() : null; };
+/* J.splitLines, but never leave a line of punctuation only */
+const splitL = (t, per) => {
+  const ls = J.splitLines(t, per).split('\n');
+  const out = [];
+  for (const l of ls) { if (out.length && [...l].every(c => J.isPunct(c) || c === ' ')) out[out.length - 1] += l; else out.push(l); }
+  return out.join('\n');
+};
+const fontsOf = (st, roles) => J.fontsOf(st, roles);
+const monoF = env => (env.st.fonts.mono && env.st.fonts.mono[0]) || 'mono';
+const inE = (env, d = 0.35, delay = 0) => E.outExpo(J.clamp((env.lt - delay) / d));
+const outK = env => 1 - E.inCubic(env.pOut);
+/* chromatic ghosts on big plates only while they fly in (never trailing into the next cut) */
+const gIn = env => env.lt < 0.6 && env.pOut <= 0;
+/* text that sits in its own key / cell / plate only takes holds that keep it in place */
+const plateHold = env => !['still', 'jitter', 'breathe', 'glitchtick'].includes(env.cut.hold);
+const bbRect = (x0, y0, x1, y1) => ({ x0, y0, x1, y1, cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, boxes: [] });
+const U = J.unionBB;
+/* motion index that makes J.mainDraw start this item's entrance at local time t */
+const miAt = (env, t) => Math.max(0, t) / Math.max(0.005, env.cut.stagger || 0.04);
+/* best-contrast scheme colour for text sitting on a plate of colour `fill` */
+const _onc = new Map();
+const onCol = (sc, fill) => {
+  const key = fill + sc.bg + sc.fg + sc.ink + sc.accent;
+  let v = _onc.get(key);
+  if (v) return v;
+  let best = null, bv = 0;
+  for (const c of [sc.bg, sc.fg, sc.ink, sc.accent, sc.sub]) { if (!c || c === fill) continue; const k = J.contrast(c, fill); if (k > bv) { bv = k; best = c; } }
+  v = bv >= 2.4 ? best : (J.lum(fill) > 0.5 ? '#111111' : '#FFFFFF');
+  if (_onc.size > 200) _onc.clear();
+  _onc.set(key, v); return v;
+};
+/* a colour from the scheme that reads against the background (for plates / bars) */
+const plateCol = (sc, pref) => {
+  for (const c of pref) if (c && J.contrast(c, sc.bg) >= 1.6) return c;
+  return sc.fg;
+};
+/* glyph centres of a laid-out text item (design space, before rotation) */
+const glyphPts = (it) => {
+  const lay = J.layoutText(it), sx = it.sx || 1, sy = it.sy || 1, out = [];
+  for (const g of lay) { if (g.ch === ' ' || g.ch === '　') continue; out.push({ ch: g.ch, x: it.x + g.x * sx, y: it.y + g.y * sy, w: g.w * sx, h: g.h * sy, li: g.li, ci: g.ci, i: out.length }); }
+  return out;
+};
+/* draw a string of glyphs each placed by fn(i) -> {x, y, rot, s, a, color} | null  (one item, main pass only) */
+const pathText = (env, chars, font, size, fn, extra) => {
+  if (!chars.length || size < 1) return;
+  const it = Object.assign({ text: chars.join(''), font, size, x: 0, y: 0, ghost: false }, extra || {});
+  it._lay = J.layoutText(it);
+  it.charFn = (i, g) => { const r = fn(i, g); if (!r) return { hide: true }; return { dx: r.x - g.x, dy: r.y - g.y, rot: r.rot || 0, s: r.s ?? 1, a: r.a ?? 1, color: r.color }; };
+  env.draw(it);
+};
+/* main-text lines for a width budget: portrait → short lines */
+const mainLines = (text, W, H, perL = 11, perP = 5) => {
+  const t = String(text || '').trim(), n = J.glyphCount(t);
+  const per = W < H ? perP : perL;
+  if (n <= per) return t;
+  return splitL(t, Math.ceil(n / Math.ceil(n / per)));
+};
+const _pool = new Map();
+const poolOf = (cut) => {
+  const key = J.lang + '|' + cut.lineText + '|' + cut.text;
+  let p = _pool.get(key);
+  if (!p) {
+    const own = [...clean((cut.lineText || '') + cut.text)].filter(c => !J.isLatin(c) && !J.isPunct(c) && c !== '・');
+    p = own.concat([...J.pool('kana')].filter((c, i) => i % 2 === 0));
+    if (_pool.size > 100) _pool.clear();
+    _pool.set(key, p);
+  }
+  return p;
+};
+/* rounded-rect path on ctx (no draw) */
+const rrPath = (ctx, x, y, w, h, r) => {
+  r = Math.max(0, Math.min(r, w / 2, h / 2));
+  ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+};
+
+/* ================================================================== 1 rain — 文字の雨 */
+J.register('layout', 'rain', {
+  name: '文字の雨', tags: ['glitch', 'graphic', 'emotional'], w: 0.9, busy: true, fits: n => n >= 1 && n <= 16,
+  enterBias: { cut: 2.4, flicker: 1.4, scramble: 1.4, blur: 1.1, type: 0.3, wipe: 0.4, slice: 0.4, stretch: 0.5, assemble: 0.5 },
+  plan(rng, cut, st) {
+    const port = cut.H > cut.W;
+    const monos = (st.fonts.mono || []).filter(k => k === 'dot');
+    return {
+      font: rng.pick(fontsOf(st, ['display', 'serif'])),
+      rf: monos.length && rng.chance(0.5) ? 'dot' : rng.pick(fontsOf(st, ['body'])),
+      orient: cut.n <= 7 && rng.chance(port ? 0.6 : 0.3) ? 'v' : 'h',
+      density: rng.range(0.5, 0.72), speed: rng.range(0.85, 1.25), tint: rng.pick(['sub', 'sub', 'accent']),
+      order: rng.pick(['ltr', 'random', 'random']),
+    };
+  },
+  render(env) {
+    const { W, H, sc } = env, cut = env.cut, Pm = cut.params, s = cut.seed, M = Math.min(W, H), lt = env.lt;
+    const vert = Pm.orient === 'v';
+    const mt = vert ? clean(cut.text) : mainLines(cut.text, W, H, 11, 6);
+    const base = { text: mt, font: Pm.font, x: W / 2, y: H / 2, track: 0.1, lead: 1.25, vertical: vert };
+    base.size = Math.min(J.fitSize(mt, Pm.font, W * (vert ? 0.5 : 0.84), H * (vert ? 0.8 : 0.5), base), vert ? H * 0.15 : H * 0.24);
+    const gl = glyphPts(base), n = gl.length;
+    const lb = J.itemBox(base);
+    const kx0 = lb.x0 - base.size * 0.3, kx1 = lb.x1 + base.size * 0.3, ky0 = lb.y0 - base.size * 0.3, ky1 = lb.y1 + base.size * 0.3;
+    // --- background streams: stationary glyph grid, a bright head sweeps down each active column
+    const pool = poolOf(cut), NP = pool.length;
+    const cell = J.clamp(M * 0.036, 16, 64), cols = Math.floor(W / cell), rows = Math.ceil(H / cell);
+    const ox = (W - cols * cell) / 2;
+    const bgA = E.outCubic(J.clamp(env.ltb / 0.35)) * outK(env);
+    const rs = cell * 0.72, trk = (cell - rs) / rs;
+    const tail = Pm.tint === 'accent' ? sc.accent : sc.sub;
+    if (bgA > 0.01) {
+      for (let c = 0; c < cols; c++) {
+        if (J.r(s, c, 1) > Pm.density) continue;
+        const v = J.rr(8, 16, s, c, 2) * Pm.speed, Ls = J.rr(6, 15, s, c, 3), per = rows + Ls + J.rr(2, rows * 0.8, s, c, 4);
+        const hy = ((env.ltb * v + J.r(s, c, 5) * per) % per) - 1;
+        const r0 = Math.max(0, Math.ceil(hy - Ls)), r1 = Math.min(rows - 1, Math.floor(hy));
+        if (r1 < r0) continue;
+        const x = ox + (c + 0.5) * cell, chs = [];
+        for (let r = r0; r <= r1; r++) chs.push(pool[J.h(s, c, r, Math.floor((env.step + (J.h(s, r, c) & 15)) / 14)) % NP]);
+        const inK = x > kx0 && x < kx1;
+        env.draw({ text: chs.join(''), font: Pm.rf, size: rs, track: trk, vertical: true, align: 'left', x, y: r0 * cell + cell * 0.5 - rs * 0.5, color: sc.sub, ghost: false, alpha: bgA,
+          charFn: (i) => {
+            const r = r0 + i, d = hy - r;
+            let a = d < 1 ? 1 : 0.1 + Math.pow(1 - d / Ls, 1.4) * 0.6;
+            const cy = (r + 0.5) * cell;
+            if (inK && cy > ky0 && cy < ky1) a *= 0.22;
+            return d < 1 ? { a, color: sc.fg } : { a };
+          } });
+      }
+    }
+    // --- lyric: each glyph is delivered by its own falling stream and locks in place
+    const span = J.clamp(cut.dur * 0.2, 0.1, 0.5), fd = J.clamp(cut.dur * 0.1, 0.14, 0.26);
+    const rank = gl.map((g, i) => i);
+    if (Pm.order === 'random') rank.sort((a, b) => J.r(s, a, 31) - J.r(s, b, 31));
+    const pos = new Array(n); rank.forEach((gi, k) => { pos[gi] = k; });
+    let bb = null;
+    const trailN = 8, ts = J.clamp(base.size * 0.32, cell * 0.8, cell * 1.5), tsp = ts * 1.12;
+    gl.forEach((g, i) => {
+      const k = vert ? n - 1 - i : pos[i];
+      const ta = 0.05 + fd + (n > 1 ? k / (n - 1) : 0) * span;
+      const u = (lt - (ta - fd)) / fd;
+      if (u > 0 && u < 2) {
+        const e = E.inQuad(Math.min(1, u));
+        const yh = J.lerp(-tsp * 2, g.y, e);
+        const fade = u < 1 ? 1 : 1 - (u - 1);
+        const chs = [];
+        for (let j = trailN - 1; j >= 0; j--) chs.push(pool[J.h(s, i, j, env.step >> 1) % NP]);
+        const hs = u < 1 ? J.lerp(ts, base.size, Math.pow(u, 3)) : base.size;
+        env.draw({ text: chs.join(''), font: Pm.rf, size: ts, track: 0.12, vertical: true, align: 'left', x: g.x, y: yh - hs * 0.5 - trailN * tsp, color: tail, ghost: false, alpha: fade * outK(env),
+          charFn: (j) => ({ a: Math.pow((j + 1) / trailN, 1.6) * 0.95 }) });
+        if (u < 1) env.draw({ text: g.ch, font: Pm.font, size: hs, x: g.x, y: yh, vertical: vert, color: sc.fg, ghost: false, alpha: 0.6 + 0.4 * u });
+      }
+      const fl = J.clamp((lt - ta) / 0.45);
+      const it = { text: g.ch, font: Pm.font, size: base.size, x: g.x, y: g.y, vertical: vert, color: fl < 1 ? J.mix(sc.accent, sc.fg, E.outCubic(fl)) : sc.fg, mi: miAt(env, ta) };
+      bb = U(bb, J.mainDraw(env, it));
+    });
+    return bb;
+  },
+}, P);
+
+/* ================================================================== 2 hanging — 吊り下げ */
+J.register('layout', 'hanging', {
+  name: '吊り下げ', tags: ['pop', 'calm', 'emotional'], w: 0.9, treat: 'safe', portrait: 0.8, fits: n => n >= 2 && n <= 12,
+  enterBias: { drop: 1.8, pop: 1.3, cut: 1.5, slice: 0.3, wipe: 0.3, stretch: 0.4 },
+  plan(rng, cut, st) {
+    return {
+      font: rng.pick(fontsOf(st, ['display', 'serif'])), shape: rng.pick(['arc', 'wave', 'random', 'stair']), dir: rng.pick([1, -1]),
+      tag: rng.chance(0.35), rail: rng.chance(0.6), amp: rng.range(0.06, 0.11), kick: rng.range(0.16, 0.26), ph: rng.range(0, 6),
+    };
+  },
+  render(env) {
+    const { W, H, sc, ctx } = env, cut = env.cut, Pm = cut.params, s = cut.seed, M = Math.min(W, H), lt = env.lt;
+    const chars = slotsOf(cut.text), n = chars.length;
+    if (!n) return null;
+    const rowsN = W < H && n > 5 ? 2 : 1, per = Math.ceil(n / rowsN);
+    const sp = W * (rowsN > 1 ? 0.84 / (per + 0.5) : 0.88 / per);
+    const size = Math.min(sp * (Pm.tag ? 0.76 : 0.84), M * 0.19);
+    const tagW = size * 1.12, tagH = size * 1.36;
+    const csize = Pm.tag ? size * 0.8 : size;
+    const railY = Pm.rail ? H * 0.075 : -2;
+    const out = outK(env), inA = inE(env, 0.45);
+    if (Pm.rail) {
+      env.line([[W * 0.5 - W * 0.52 * inA, railY], [W * 0.5 + W * 0.52 * inA, railY]], sc.sub, Math.max(1.2, M * 0.0022), 0.8 * out, false);
+    }
+    const gap = J.clamp(cut.dur * 0.35 / n, 0.03, 0.08);
+    let bb = null;
+    const strokeW = Math.max(1, M * 0.0016);
+    const items = [];
+    for (let i = 0; i < n; i++) {
+      if (chars[i] === ' ') continue;
+      const row = Math.floor(i / per), j = i - row * per, cnt = Math.min(per, n - row * per);
+      const u = cnt > 1 ? j / (cnt - 1) : 0.5;
+      const amp = rowsN > 1 ? 0.45 : 1;
+      let dev;
+      if (Pm.shape === 'arc') dev = (Math.sin(Math.PI * u) - 0.55) * H * 0.13 * Pm.dir;
+      else if (Pm.shape === 'wave') dev = Math.sin(u * J.TAU * 1.1 + Pm.ph) * H * 0.08;
+      else if (Pm.shape === 'stair') dev = (u - 0.5) * H * 0.2 * Pm.dir;
+      else dev = J.rs(s, i, 3) * H * 0.08;
+      dev = Math.max(-H * 0.14, Math.min(H * 0.14, dev * amp));
+      const ax = W / 2 + (j - (cnt - 1) / 2) * sp + (rowsN > 1 ? (row ? 0.25 : -0.25) * sp : 0);
+      const cy = rowsN > 1 ? (row ? H * 0.64 : H * 0.4) + dev * 0.5 : H * 0.52 + dev;
+      const attach = Pm.tag ? tagH * 0.5 - tagH * 0.1 : size * 0.56;
+      const L = Math.max(H * 0.06, cy - attach - railY);
+      const T = 1.5 * Math.sqrt(L / (H * 0.45)), w = J.TAU / T;
+      const ta = 0.12 + i * gap;
+      const tau = lt - ta;
+      const ampK = rowsN > 1 && row === 1 ? 0.5 : 1;
+      const dk = sp / L / J.DEG;                                   // degrees per 'one char spacing' of sideways travel
+      let th = Pm.amp * dk * ampK * Math.sin(w * env.ltb + J.r(s, i, 5) * 6);
+      if (tau > 0) th += Pm.kick * dk * ampK * (J.r(s, i, 6) < 0.5 ? 1 : -1) * Math.exp(-tau / 0.7) * Math.sin(w * tau * 1.3);
+      const bounce = tau > 0 ? 1 + 0.05 * Math.exp(-tau / 0.18) * Math.cos(tau * 30) : 1;
+      const r = th * J.DEG;
+      const grow = E.outCubic(J.clamp((lt - (ta - 0.3)) / 0.3));
+      const Ls = L * bounce * grow;
+      const ex = ax + Math.sin(r) * Ls, ey = railY + Math.cos(r) * Ls;
+      if (grow > 0) {
+        env.line([[ax, railY], [ex, ey]], sc.sub, strokeW, 0.9 * out, false);
+        if (Pm.rail) env.circle(ax, railY, Math.max(2.5, M * 0.004), sc.fg, null, 0, out, false);
+      }
+      const ccx = ax + Math.sin(r) * (Ls + attach), ccy = railY + Math.cos(r) * (Ls + attach);
+      items.push({ i, ccx, ccy, th, ta, tau });
+    }
+    for (const q of items) {
+      if (q.tau < 0) continue;
+      if (Pm.tag) {
+        const pc = q.i % 2 ? plateCol(sc, [sc.accent, sc.ink]) : plateCol(sc, [sc.ink, sc.fg]);
+        const e = E.outBack(J.clamp(q.tau / 0.18), 1.4) * out;
+        if (e > 0) {
+          ctx.save(); ctx.translate(q.ccx, q.ccy); ctx.rotate(-q.th * J.DEG); ctx.scale(e, e);
+          env.rrect(-tagW / 2, -tagH / 2, tagW, tagH, tagW * 0.12, pc, 1, gIn(env));
+          env.circle(0, -tagH / 2 + tagH * 0.1, Math.max(2, size * 0.055), sc.bg, null, 0, 1, false);
+          ctx.restore();
+        }
+        bb = U(bb, J.mainDraw(env, { text: chars[q.i], font: Pm.font, size: csize, x: q.ccx + Math.sin(q.th * J.DEG) * tagH * 0.06, y: q.ccy + Math.cos(q.th * J.DEG) * tagH * 0.06, rot: -q.th, color: onCol(sc, pc), plain: true, noHold: plateHold(env), mi: miAt(env, q.ta) }));
+      } else {
+        bb = U(bb, J.mainDraw(env, { text: chars[q.i], font: Pm.font, size: csize, x: q.ccx, y: q.ccy, rot: -q.th, color: sc.fg, mi: miAt(env, q.ta) }));
+      }
+    }
+    return bb;
+  },
+}, P);
+
+/* ================================================================== 3 orbit — 周回 */
+J.register('layout', 'orbit', {
+  name: '周回', tags: ['calm', 'graphic', 'emotional'], w: 1, fits: n => n >= 1 && n <= 14,
+  plan(rng, cut, st) {
+    return {
+      font: rng.pick(fontsOf(st, ['display', 'serif'])), fo: rng.pick(fontsOf(st, ['body', 'serif', 'display'])),
+      variant: rng.pick(['ring', 'ring', 'atom', 'wide']), tilt: rng.range(5, 13) * rng.pick([1, -1]),
+      speed: rng.range(22, 40) * rng.pick([1, -1]), unit: rng.pick(['line', 'self', 'line']),
+    };
+  },
+  render(env) {
+    const { W, H, sc, ctx } = env, cut = env.cut, Pm = cut.params, s = cut.seed, M = Math.min(W, H);
+    const mt = mainLines(cut.text, W, H, 10, 5);
+    const port = W < H;
+    const size = Math.min(J.fitSize(mt, Pm.font, W * (port ? 0.64 : 0.54), H * 0.3, { track: 0.04, lead: 1.15 }), H * 0.19);
+    const mm = J.measure({ text: mt, font: Pm.font, size, track: 0.04, lead: 1.15 });
+    const cx = W / 2, cy = H / 2;
+    const e = inE(env, 0.7), out = outK(env);
+    const txt = clean(cut.text), line = clean(cut.lineText || '');
+    const rom = romaOf(txt);
+    const units = [];
+    units.push(Pm.unit === 'line' && line && line !== txt && [...line].length <= 40 ? line + '・' : txt + '・');
+    units.push(rom ? rom + ' ・ ' : (cut.words && cut.words.length > 1 ? cut.words.join('・') + '・' : txt + ' ・ '));
+    const nR = Pm.variant === 'atom' ? 2 : 1;
+    const rings = [];
+    for (let k = 0; k < nR; k++) {
+      const wide = Pm.variant === 'wide';
+      const rx0 = J.clamp(Math.max(mm.w / 2 + size * (wide ? 1.4 : 1.05), M * (wide ? 0.44 : 0.36)), M * 0.2, W * 0.47);
+      const ry0 = Math.min(rx0 * 0.62, Math.max(rx0 * (Pm.variant === 'atom' ? 0.36 : wide ? 0.2 : 0.27), mm.h / 2 + size * (k ? 0.75 : 0.5)));
+      const grow = (0.7 + 0.3 * e) * (1 + 0.25 * env.pOut), rx = rx0 * grow, ry = ry0 * grow;
+      const tilt = (Pm.variant === 'atom' ? (k ? -1 : 1) * (Math.abs(Pm.tilt) * 0.6 + 8) : Pm.tilt) * J.DEG;
+      const os = J.clamp(M * (wide ? 0.05 : 0.042), 14, 64) * (k ? 0.82 : 1);
+      const unit = [...units[k]];
+      const perim = Math.PI * (3 * (rx + ry) - Math.sqrt((3 * rx + ry) * (rx + 3 * ry)));
+      const cnt = Math.max(Math.min(unit.length, 44), Math.min(44, Math.floor(perim / (os * 1.7))));
+      rings.push({ rx, ry, tilt, os, unit, cnt, sp: Pm.speed * (k ? -0.8 : 1), font: k ? monoF(env) : Pm.fo });
+    }
+    const drawRing = (R, front) => {
+      const cT = Math.cos(R.tilt), sT = Math.sin(R.tilt);
+      const a0 = env.ltb * R.sp * J.DEG + J.r(s, 9) * J.TAU;
+      const chars = [];
+      for (let j = 0; j < R.cnt; j++) chars.push(R.unit[j % R.unit.length]);
+      pathText(env, chars, R.font, R.os, (j) => {
+        const a = a0 + j / R.cnt * J.TAU, z = Math.sin(a);
+        if ((z >= 0) !== front) return null;
+        const lx = Math.cos(a) * R.rx, ly = z * R.ry;
+        const d = (z + 1) / 2;
+        const ch = chars[j];
+        const sep = ch === '・';
+        return { x: cx + lx * cT - ly * sT, y: cy + lx * sT + ly * cT, s: 0.55 + 0.62 * d, a: (0.18 + 0.82 * Math.pow(d, 1.3)) * e * out, color: sep ? sc.accent : d > 0.5 ? sc.fg : sc.sub };
+      });
+    };
+    const ellipse = (R, front) => {
+      const pts = [], cT = Math.cos(R.tilt), sT = Math.sin(R.tilt);
+      for (let j = 0; j <= 40; j++) { const a = front ? j / 40 * Math.PI : Math.PI + j / 40 * Math.PI; const lx = Math.cos(a) * R.rx * 1.0, ly = Math.sin(a) * R.ry; pts.push([cx + lx * cT - ly * sT, cy + lx * sT + ly * cT]); }
+      return pts;
+    };
+    const lw = Math.max(1, M * 0.0016);
+    for (const R of rings) { env.line(ellipse(R, false), sc.sub, lw, 0.4 * e * out, false); drawRing(R, false); }
+    const bb = J.mainDraw(env, { text: mt, font: Pm.font, size, x: cx, y: cy, track: 0.04, lead: 1.15, color: sc.fg });
+    const wb = bb || bbRect(cx - mm.w / 2, cy - mm.h / 2, cx + mm.w / 2, cy + mm.h / 2);
+    for (const R of rings) {
+      if (env.pass === 'main') {
+        ctx.save(); ctx.beginPath(); ctx.rect(-W, -H, W * 3, H * 3); ctx.rect(wb.x0 - size * 0.12, wb.y0 - size * 0.1, wb.x1 - wb.x0 + size * 0.24, wb.y1 - wb.y0 + size * 0.2); ctx.clip('evenodd');
+        env.line(ellipse(R, true), sc.sub, lw, 0.65 * e * out, false);
+        ctx.restore();
+      }
+      drawRing(R, true);
+    }
+    return bb;
+  },
+}, P);
+
+/* ================================================================== 4 tunnel — トンネル */
+J.register('layout', 'tunnel', {
+  name: 'トンネル', tags: ['glitch', 'graphic', 'emotional'], w: 0.9, emph: 1.3, busy: true, fits: n => n >= 1 && n <= 14,
+  plan(rng, cut, st) {
+    return {
+      font: rng.pick(fontsOf(st, ['display', 'body'])), fontC: rng.pick(fontsOf(st, ['display', 'serif'])),
+      q: rng.range(1.42, 1.62), speed: rng.range(0.22, 0.42) * rng.pick([1, 1, -1]), style: rng.pick(['outline', 'fill', 'alt']),
+      unit: rng.pick(['line', 'text', 'line']), persp: rng.chance(0.65),
+    };
+  },
+  render(env) {
+    const { W, H, sc } = env, cut = env.cut, Pm = cut.params, s = cut.seed, M = Math.min(W, H);
+    const cx = W / 2, cy = H / 2;
+    const mt = mainLines(cut.text, W, H, 10, 5);
+    const size = Math.min(J.fitSize(mt, Pm.fontC, W * (W < H ? 0.44 : 0.5), H * 0.26, { track: 0.05, lead: 1.15 }), H * 0.16);
+    const mm = J.measure({ text: mt, font: Pm.fontC, size, track: 0.05, lead: 1.15 });
+    const hw = mm.w / 2 + size * 0.55, hh = mm.h / 2 + size * 0.5;
+    // frame proportions: the screen's in landscape; in portrait halfway towards the text block (else the frames never show)
+    const ra = W < H ? Math.min(0.95, Math.sqrt((hw / hh) * (W / H))) : W / H;
+    const A = W / 2, B = A / ra;
+    const s0 = Math.max(hw / A, hh / B, 0.12);
+    const q = Pm.q, Lmax = Math.log(Math.max(W * 0.66 / A, H * 0.66 / B) / s0) / Math.log(q);
+    const e = inE(env, 0.6), out = outK(env);
+    const phase0 = env.ltb * Pm.speed + (1 - e) * 1.2 * Math.sign(Pm.speed || 1);
+    const ph = ((phase0 % 1) + 1) % 1;
+    const unit = [...((Pm.unit === 'line' && cut.lineText && clean(cut.lineText) !== clean(cut.text) ? cut.lineText : cut.text).replace(/\s+/g, ' ').trim() + '　')];
+    const NU = unit.length;
+    const lw = Math.max(1, M * 0.0015);
+    // perspective rails from the screen corners to the innermost frame
+    if (Pm.persp) {
+      const a0 = s0 * A, b0 = s0 * B;
+      for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) env.line([[cx + sx * W * 0.75, cy + sy * H * 0.75], [cx + sx * a0, cy + sy * b0]], sc.sub, lw, 0.28 * e * out, false);
+    }
+    const K = Math.ceil(Lmax) + 1;
+    for (let k = K; k >= 0; k--) {
+      const L = k + ph - 1;
+      if (L < 0 || L > Lmax + 0.2) continue;
+      const sc1 = s0 * Math.pow(q, L);
+      const a = sc1 * A, b = sc1 * B;
+      const f = Math.min(sc1 * Math.min(A, B) * 0.15, M * 0.11);
+      if (f < 3) continue;
+      const alpha = J.smooth(0, 0.9, L) * (0.3 + 0.7 * J.clamp(L / Lmax * 1.4)) * e * out;
+      if (alpha < 0.02) continue;
+      const outline = Pm.style === 'outline' || (Pm.style === 'alt' && (k + Math.floor(phase0)) % 2 === 0);
+      const col = (k + Math.floor(phase0)) % 3 === 0 ? sc.accent : sc.fg;
+      const inset = f * 0.62;
+      let gi = (k * 7 + Math.floor(phase0) * 3) % NU;
+      const edge = (len) => {       // glyphs that fit into len
+        const out2 = []; let acc = 0;
+        for (let t = 0; t < 80; t++) { const ch = unit[(gi + t) % NU]; const ad = J.metrics.adv(Pm.font, ch) * f * 1.06; if (acc + ad > len) { gi += t; break; } acc += ad; out2.push(ch); }
+        return out2.join('');
+      };
+      const common = { font: Pm.font, size: f, track: 0.06, ghost: false, alpha, color: col };
+      if (outline) Object.assign(common, { fill: false, stroke: Math.max(1, f * 0.035), strokeColor: col });
+      const hl = 2 * a - inset * 2.4, vl = 2 * b - inset * 2.4;
+      env.draw(Object.assign({ text: edge(hl), x: cx, y: cy - b + inset }, common));
+      env.draw(Object.assign({ text: edge(vl), x: cx + a - inset, y: cy, rot: 90 }, common));
+      env.draw(Object.assign({ text: edge(hl), x: cx, y: cy + b - inset, rot: 180 }, common));
+      env.draw(Object.assign({ text: edge(vl), x: cx - a + inset, y: cy, rot: -90 }, common));
+      env.rect(cx - a, cy - b, a * 2, lw, sc.sub, alpha * 0.5, false);
+      env.rect(cx - a, cy + b - lw, a * 2, lw, sc.sub, alpha * 0.5, false);
+    }
+    return J.mainDraw(env, { text: mt, font: Pm.fontC, size, x: cx, y: cy, track: 0.05, lead: 1.15, color: sc.fg });
+  },
+}, P);
+
+/* ================================================================== 5 wordCloud — ワードクラウド */
+const _cloud = new Map();
+J.register('layout', 'wordCloud', {
+  name: 'ワードクラウド', tags: ['pop', 'editorial', 'graphic'], w: 0.9, busy: true, fits: n => n >= 1 && n <= 14,
+  plan(rng, cut, st) {
+    const pool = fontsOf(st, ['display', 'serif', 'body']);
+    return {
+      font: rng.pick(fontsOf(st, ['display'])), fonts: [rng.pick(pool), rng.pick(pool), rng.pick(fontsOf(st, ['body', 'serif']))],
+      vert: rng.pick([0, 0.3, 0.5]), accentN: rng.int(1, 3), outlineK: rng.pick([0, 0.2, 0.35]), wide: rng.range(1.2, 1.7),
+    };
+  },
+  render(env) {
+    const { W, H, sc } = env, cut = env.cut, Pm = cut.params, s = cut.seed, M = Math.min(W, H);
+    const mt = mainLines(cut.text, W, H, 9, 5);
+    const size = Math.min(J.fitSize(mt, Pm.font, W * (W < H ? 0.7 : 0.52), H * 0.24, { track: 0.03, lead: 1.1 }), H * 0.18);
+    const key = s + '|' + W + 'x' + H + '|' + cut.text;
+    let lay = _cloud.get(key);
+    if (!lay) { lay = buildCloud(env, mt, size); if (_cloud.size > 60) _cloud.clear(); _cloud.set(key, lay); }
+    const out = outK(env);
+    lay.forEach((w, k) => {
+      const q = J.clamp((env.lt - w.delay) / 0.32);
+      if (q <= 0) return;
+      const sq = E.outBack(q, 1.7) * (1 - 0.25 * E.inCubic(env.pOut));
+      const dx = J.noise1(env.ltb * 0.35 + k * 3.1, s) * M * 0.004, dy = J.noise1(env.ltb * 0.3 + k * 5.7, s + 1) * M * 0.004;
+      const it = { text: w.text, font: w.font, size: w.size * sq, x: w.x + dx, y: w.y + dy, vertical: w.vertical, track: 0.02, color: w.col === 'a' ? sc.accent : w.col === 'f' ? sc.fg : sc.sub, alpha: Math.min(1, q * 2.5) * out * w.a, ghost: false };
+      if (w.outline) Object.assign(it, { fill: false, stroke: Math.max(1, w.size * 0.03), strokeColor: it.color });
+      env.draw(it);
+    });
+    return J.mainDraw(env, { text: mt, font: Pm.font, size, x: W / 2, y: H / 2, track: 0.03, lead: 1.1, color: sc.fg });
+  },
+}, P);
+function buildCloud(env, mt, size) {
+  const { W, H } = env, cut = env.cut, Pm = cut.params, s = cut.seed, M = Math.min(W, H);
+  const txt = clean(cut.text);
+  const pool = [];
+  const add = w => { w = String(w || '').trim(); if (w && J.glyphCount(w) <= 14 && !pool.includes(w) && ![...w].every(c => J.isPunct(c))) pool.push(w); };
+  (J.chunkText(cut.lineText || cut.text) || []).forEach(add);
+  (cut.words || []).forEach(add);
+  (J.segments(cut.lineText || cut.text) || []).forEach(g => { g = g.trim(); if (J.glyphCount(g) >= 2 || [...g].some(c => J.isKanji(c))) add(g); });
+  const rom = romaOf(txt); if (rom) add(rom);
+  if (cut.note) add(cut.note);
+  add(txt);
+  [...txt].filter(c => J.isKanji(c)).forEach(add);
+  if (J.glyphCount(cut.lineText || '') <= 14) add(cut.lineText);
+  if (!pool.length) pool.push(txt || '・');
+  const mm = J.measure({ text: mt, font: Pm.font, size, track: 0.03, lead: 1.1 });
+  const boxes = [[W / 2 - mm.w / 2 - size * 0.25, H / 2 - mm.h / 2 - size * 0.18, W / 2 + mm.w / 2 + size * 0.25, H / 2 + mm.h / 2 + size * 0.18]];
+  const out = [];
+  const port = W < H;
+  const stretchX = port ? 0.75 : Pm.wide, stretchY = port ? 1.3 : 1;
+  const maxR = Math.hypot(W, H) * 0.55;
+  let acc = 0;
+  for (let k = 0; k < 70 && out.length < 44; k++) {
+    const word = pool[k % pool.length];
+    const latin = /[A-Za-z]/.test(word);
+    const vertical = !latin && J.glyphCount(word) <= 6 && J.r(s, k, 3) < Pm.vert;
+    const tier = Math.pow(0.95, out.length);
+    let fs = Math.max(M * 0.018, Math.min(W * 0.4 / Math.max(1.5, J.glyphCount(word)), size * 0.6, M * 0.125 * tier * (0.65 + 0.7 * J.r(s, k, 4))));
+    const font = Pm.fonts[k % Pm.fonts.length];
+    const it = { text: word, font, size: fs, track: 0.02, vertical };
+    let m = J.measure(it);
+    const maxW = W * 0.9, maxH = H * 0.9;
+    if (m.w > maxW || m.h > maxH) { const f = Math.min(maxW / m.w, maxH / m.h); fs *= f; it.size = fs; m = J.measure(it); }
+    const pad = fs * 0.12;
+    const w2 = m.w / 2 + pad, h2 = m.h / 2 + pad;
+    const a0 = J.r(s, k, 5) * J.TAU;
+    let placed = null;
+    for (let t = 0; t < 520; t++) {
+      const ang = a0 + t * 0.42, rad = (t / 520) * maxR;
+      const x = W / 2 + Math.cos(ang) * rad * stretchX, y = H / 2 + Math.sin(ang) * rad * stretchY * 0.8;
+      if (x - w2 < W * 0.035 || x + w2 > W * 0.965 || y - h2 < H * 0.045 || y + h2 > H * 0.955) continue;
+      let hit = false;
+      for (const b of boxes) if (x - w2 < b[2] && x + w2 > b[0] && y - h2 < b[3] && y + h2 > b[1]) { hit = true; break; }
+      if (!hit) { placed = [x, y]; break; }
+    }
+    if (!placed) { acc++; if (acc > 16) break; continue; }
+    boxes.push([placed[0] - w2, placed[1] - h2, placed[0] + w2, placed[1] + h2]);
+    const d = Math.hypot((placed[0] - W / 2) / W, (placed[1] - H / 2) / H);
+    const idx = out.length;
+    out.push({ text: word, font, size: fs, x: placed[0], y: placed[1], vertical, delay: 0.06 + d * 0.9 + idx * 0.012,
+      col: [4, 9, 15].indexOf(idx) >= 0 && [4, 9, 15].indexOf(idx) < Pm.accentN ? 'a' : (idx % 2 ? 's' : 'f'), a: idx % 2 ? 0.8 : 0.5 + 0.2 * tier, outline: J.r(s, k, 7) < Pm.outlineK });
+  }
+  return out;
+}
+
+/* ================================================================== 6 bounceLine — 跳ねる */
+J.register('layout', 'bounceLine', {
+  name: '跳ねる', tags: ['pop'], w: 1, fits: n => n >= 2 && n <= 16,
+  enterBias: { drop: 1.8, pop: 1.5, cut: 1.2, slice: 0.4, stretch: 0.5 },
+  plan(rng, cut, st) {
+    return {
+      font: rng.pick(fontsOf(st, ['display'])), mode: rng.pick(['wave', 'wave', 'beat', 'hop']), hop: rng.range(0.38, 0.6),
+      tempo: rng.range(0.42, 0.6), shadow: rng.chance(0.7), line: rng.pick(['line', 'line', 'dots', 'none']), tilt: rng.chance(0.5),
+    };
+  },
+  render(env) {
+    const { W, H, sc, ctx } = env, cut = env.cut, Pm = cut.params, s = cut.seed, M = Math.min(W, H), lt = env.lt;
+    const n0 = J.glyphCount(cut.text);
+    const mt = mainLines(cut.text, W, H, 11, 6);
+    const nL = mt.split('\n').length;
+    const base = { text: mt, font: Pm.font, x: W / 2, y: H / 2 + (nL > 1 ? 0 : H * 0.03), track: 0.1, lead: 2.0 };
+    base.size = Math.min(J.fitSize(mt, Pm.font, W * 0.84, H * (nL > 1 ? 0.52 : 0.3), base), H * 0.2);
+    const size = base.size;
+    const gl = glyphPts(base), n = gl.length;
+    const out = outK(env), inA = inE(env, 0.5);
+    const hopH = size * Pm.hop, hd = J.clamp(Pm.tempo * 0.62, 0.22, 0.34), sq = 0.13;
+    // hop profile: τ = time since take-off
+    const prof = (tau) => {
+      if (tau < -0.07 || tau > hd + sq) return { h: 0, sx: 1, sy: 1 };
+      if (tau < 0) { const k = Math.sin(Math.PI * (tau + 0.07) / 0.07); return { h: 0, sx: 1 + 0.08 * k, sy: 1 - 0.1 * k }; }
+      if (tau < hd) { const u = tau / hd; return { h: 4 * u * (1 - u), sx: 0.94, sy: 1.08 }; }
+      const k = Math.sin(Math.PI * (tau - hd) / sq); return { h: 0, sx: 1 + 0.2 * k, sy: 1 - 0.24 * k };
+    };
+    const start = 0.25;
+    let bb = null;
+    const lines = {};
+    gl.forEach((g, i) => {
+      let tau = -1;
+      const t = lt - start;
+      if (t > -0.1) {
+        if (Pm.mode === 'wave') {
+          const gap = Math.min(0.09, 0.9 / n), P = Math.max(Pm.tempo * 2.2, n * gap + hd + 0.35);
+          const tt = t - i * gap; tau = tt < -0.1 ? -1 : ((tt + 0.07) % P) - 0.07;
+        } else if (Pm.mode === 'beat') {
+          if (env.beat && env.beat.len > 0.2) { tau = env.beat.index % n === i ? env.beat.since : -1; }
+          else { const k = Math.floor(t / Pm.tempo); tau = ((k % n) + n) % n === i ? t - k * Pm.tempo : -1; }
+        } else {
+          const P = J.rr(0.9, 1.7, s, i, 7), ph = J.r(s, i, 8) * P;
+          tau = ((t + ph) % P) - 0.07;
+          if (t + ph < P - 0.07) tau = -1;
+        }
+      }
+      const pr = prof(tau);
+      const yb = g.y + size * 0.5;
+      const lk = g.li;
+      if (!lines[lk]) lines[lk] = { x0: g.x - g.w / 2, x1: g.x + g.w / 2, y: yb };
+      lines[lk].x0 = Math.min(lines[lk].x0, g.x - g.w / 2); lines[lk].x1 = Math.max(lines[lk].x1, g.x + g.w / 2);
+      if (Pm.shadow) {
+        const k = 1 - pr.h * 0.55;
+        ctx.save(); ctx.translate(g.x, yb + size * 0.06); ctx.scale(1, 0.2);
+        env.circle(0, 0, size * 0.34 * k * pr.sx, sc.sub, null, 0, 0.28 * k * out * inA, false);
+        ctx.restore();
+      }
+      const it = { text: g.ch, font: Pm.font, size, x: g.x, y: yb - size * 0.5 * pr.sy - pr.h * hopH, sx: pr.sx, sy: pr.sy,
+        rot: Pm.tilt && pr.h > 0 ? Math.sin(tau / hd * Math.PI * 2) * 7 * (i % 2 ? 1 : -1) : 0,
+        color: Pm.mode === 'beat' && pr.h > 0 ? sc.accent : sc.fg, mi: i };
+      bb = U(bb, J.mainDraw(env, it));
+    });
+    const lw = Math.max(1.5, M * 0.0022);
+    for (const k of Object.keys(lines)) {
+      const L = lines[k], pad = size * 0.35, x0 = L.x0 - pad, x1 = L.x1 + pad, y = L.y + size * 0.1;
+      if (Pm.line === 'line') env.line([[x0, y], [J.lerp(x0, x1, inA), y]], sc.sub, lw, 0.7 * out, false);
+      else if (Pm.line === 'dots') { const m = Math.max(4, Math.round((x1 - x0) / (size * 0.25))); for (let j = 0; j <= m; j++) if (j / m <= inA) env.circle(J.lerp(x0, x1, j / m), y, lw * 1.2, sc.sub, null, 0, 0.8 * out, false); }
+    }
+    return bb;
+  },
+}, P);
+
+/* ================================================================== 7 elastic — ゴム */
+J.register('layout', 'elastic', {
+  name: 'ゴム', tags: ['pop', 'graphic'], w: 0.9, portrait: 0.85, fits: n => n >= 2 && n <= 12,
+  enterBias: { cut: 1.6, stretch: 0.3, pop: 1.2 },
+  plan(rng, cut, st) {
+    const port = cut.H > cut.W;
+    return {
+      font: rng.pick(fontsOf(st, ['display', 'serif'])), orient: port ? (cut.n <= 5 ? rng.pick(['v', 'v', 'h']) : 'v') : rng.pick(['h', 'h', 'diag']),
+      ang: rng.range(6, 12) * rng.pick([1, -1]), every: rng.range(1.1, 1.6), amp: rng.range(0.3, 0.45), anchor: rng.pick(['dot', 'ring', 'pin']),
+    };
+  },
+  render(env) {
+    const { W, H, sc, ctx } = env, cut = env.cut, Pm = cut.params, s = cut.seed, M = Math.min(W, H), lt = env.lt;
+    const vert = Pm.orient === 'v';
+    const txt = vert ? clean(cut.text) : String(cut.text).trim();
+    const ang = Pm.orient === 'diag' ? Pm.ang : 0;
+    const base = { text: txt, font: Pm.font, x: 0, y: 0, track: 0.08, vertical: vert };
+    const avail = vert ? H * 0.58 : (W < H ? W * 0.7 : W * 0.62);
+    base.size = Math.min(J.fitSize(txt, Pm.font, vert ? W * 0.3 : avail, vert ? avail : H * 0.22, base), H * 0.2);
+    const size = base.size;
+    const gl = glyphPts(base), n = gl.length;
+    if (!n) return null;
+    const along = g => (vert ? g.y : g.x);
+    const a0 = along(gl[0]) - (vert ? gl[0].h : gl[0].w) / 2, a1 = along(gl[n - 1]) + (vert ? gl[n - 1].h : gl[n - 1].w) / 2;
+    const gap = size * 0.85;
+    const half = (a1 - a0) / 2 + gap;
+    // spring: anchors fly out from the centre and overshoot
+    const te = lt - 0.02;
+    const spr = te <= 0 ? 0 : 1 - Math.exp(-te / 0.1) * Math.cos(te * 15);
+    const k = Math.max(0.04, spr) * (1 + 0.6 * E.inCubic(env.pOut));
+    // pluck: standing wave across the band
+    let tau = -1, ampK = 1;
+    if (env.beat && env.beat.len > 0.2 && lt > 0.5) { tau = env.beat.since; ampK = env.beat.index % 2 ? 0.55 : 1; }
+    else if (lt > 0.45) { tau = (lt - 0.45) % Pm.every; }
+    const A = size * Pm.amp * ampK * (lt < 0.45 ? 0 : 1);
+    const wv = (u) => (tau < 0 ? 0 : A * Math.sin(Math.PI * u) * Math.cos(tau * 22) * Math.exp(-tau / 0.42));
+    const cx = W / 2, cy = H / 2, cr = Math.cos(ang * J.DEG), sr = Math.sin(ang * J.DEG);
+    const P2 = (a, d) => (vert ? [cx + d, cy + a] : [cx + a * cr - d * sr, cy + a * sr + d * cr]);   // along / across → screen
+    const aA = -half * k, aB = half * k;
+    const uOf = a => (a - aA) / Math.max(1, aB - aA);
+    const out = outK(env), inA = inE(env, 0.3);
+    // band segments (anchor → text end)
+    const lw = Math.max(1.5, size * 0.03);
+    const seg = (from, to) => { const pts = []; for (let j = 0; j <= 12; j++) { const a = J.lerp(from, to, j / 12); pts.push(P2(a, wv(uOf(a)))); } return pts; };
+    const tA = a0 * k - size * 0.12, tB = a1 * k + size * 0.12;
+    env.line(seg(aA, tA), sc.sub, lw, 0.9 * out * inA, false);
+    env.line(seg(tB, aB), sc.sub, lw, 0.9 * out * inA, false);
+    let bb = null;
+    gl.forEach((g, i) => {
+      const a = along(g) * k, u = uOf(a);
+      const d = wv(u), slope = (wv(u + 0.01) - wv(u - 0.01)) / (0.02 * Math.max(1, aB - aA));
+      const [x, y] = P2(a, d);
+      const st = J.clamp(k, 0.15, 1.6);
+      const it = { text: g.ch, font: Pm.font, size, x, y, vertical: vert, sx: vert ? 1 / Math.sqrt(st) : st, sy: vert ? st : 1 / Math.sqrt(st),
+        rot: (vert ? -Math.atan(slope) : Math.atan(slope)) / J.DEG + ang, color: sc.fg, mi: i * 0.5 };
+      bb = U(bb, J.mainDraw(env, it));
+    });
+    // anchors
+    const R = Math.max(5, size * 0.1);
+    for (const a of [aA, aB]) {
+      const [x, y] = P2(a, 0);
+      const q = E.outBack(J.clamp(lt / 0.2), 2) * out;
+      if (q <= 0) continue;
+      if (Pm.anchor === 'dot') env.circle(x, y, R * q, sc.accent, null, 0, 1, true);
+      else if (Pm.anchor === 'ring') { env.circle(x, y, R * 1.3 * q, null, sc.accent, lw * 1.3, 1, true); env.circle(x, y, R * 0.45 * q, sc.fg, null, 0, 1, false); }
+      else { const [px, py] = P2(a, -R * 3.2); env.line([[px, py], [x, y]], sc.fg, lw, q, false); env.circle(px, py, R * 0.9 * q, sc.accent, null, 0, 1, true); env.circle(x, y, R * 0.4 * q, sc.fg, null, 0, 1, false); }
+    }
+    return bb;
+  },
+}, P);
+
+/* ================================================================== 8 crossBands — 交差帯 */
+J.register('layout', 'crossBands', {
+  name: '交差帯', tags: ['graphic', 'pop', 'glitch'], w: 1, treat: 'safe', busy: true, fits: n => n >= 1 && n <= 14,
+  plan(rng, cut, st) {
+    return {
+      font: rng.pick(fontsOf(st, ['display'])), fb: rng.pick(fontsOf(st, ['body', 'display'])), ang: rng.range(13, 22),
+      plate: rng.pick(['box', 'double', 'shadow']), speed: rng.range(0.7, 1.2), swap: rng.chance(0.5), sep: rng.pick(['／', '・', '　', '×']),
+    };
+  },
+  render(env) {
+    const { W, H, sc, ctx } = env, cut = env.cut, Pm = cut.params, M = Math.min(W, H), lt = env.lt;
+    const port = W < H;
+    const ang = (port ? Pm.ang + 16 : Pm.ang);
+    const bh = M * (port ? 0.12 : 0.105);
+    const cols = [plateCol(sc, [sc.ink, sc.fg]), plateCol(sc, [sc.accent, sc.accent2, sc.sub])];
+    if (Pm.swap) cols.reverse();
+    const len = Math.hypot(W, H) * 1.15;
+    const unit = (cut.lineText || cut.text).replace(/\s+/g, ' ').trim() + '　' + Pm.sep + '　';
+    const fsz = bh * 0.46;
+    const per = J.measure({ text: unit, font: Pm.fb, size: fsz, track: 0.08 }).w;
+    const reps = Math.min(40, Math.ceil(len * 1.2 / Math.max(1, per)) + 2);
+    const outE = E.inCubic(env.pOut);
+    [0, 1].forEach(b => {
+      const e = E.outExpo(J.clamp((lt - b * 0.08) / 0.5)) * (1 - outE);
+      if (e <= 0) return;
+      const a = (b ? -ang : ang) * J.DEG, dir = b ? -1 : 1;
+      ctx.save(); ctx.translate(W / 2, H / 2); ctx.rotate(a);
+      const L = len * e, x0 = dir > 0 ? -len / 2 : len / 2 - L;
+      env.rect(x0, -bh / 2, L, bh, cols[b], 1, lt < 0.6);
+      ctx.beginPath(); ctx.rect(x0, -bh / 2, L, bh); ctx.save(); ctx.clip();
+      const off = ((env.ltb * Pm.speed * M * 0.12 * dir) % per + per) % per;
+      env.draw({ text: unit.repeat(reps), font: Pm.fb, size: fsz, track: 0.08, align: 'left', x: -len * 0.6 - per + off, y: 0, color: onCol(sc, cols[b]), ghost: false });
+      ctx.restore();
+      ctx.restore();
+    });
+    // lyric plate at the crossing
+    const mt = mainLines(cut.text, W, H, 9, 5);
+    const size = Math.min(J.fitSize(mt, Pm.font, W * (port ? 0.66 : 0.5), H * 0.24, { track: 0.04, lead: 1.12 }), H * 0.17);
+    const mm = J.measure({ text: mt, font: Pm.font, size, track: 0.04, lead: 1.12 });
+    const pw = mm.w + size * 0.9, ph = mm.h + size * 0.7;
+    const q = E.outBack(J.clamp((lt - 0.1) / 0.28), 1.6) * (1 - outE);
+    if (q > 0) {
+      const lw = Math.max(2, size * 0.035);
+      ctx.save(); ctx.translate(W / 2, H / 2); ctx.scale(q, q);
+      if (Pm.plate === 'shadow') { const o = size * 0.12; env.rect(-pw / 2 + o, -ph / 2 + o, pw, ph, cols[1], 1, false); }
+      env.rect(-pw / 2, -ph / 2, pw, ph, sc.bg, 1, false);
+      env.rrect(-pw / 2, -ph / 2, pw, ph, 0, null, 1, false, sc.fg, lw);
+      if (Pm.plate === 'double') { const o = lw * 2.6; env.rrect(-pw / 2 + o, -ph / 2 + o, pw - o * 2, ph - o * 2, 0, null, 1, false, sc.fg, lw * 0.5); }
+      ctx.restore();
+    }
+    return J.mainDraw(env, { text: mt, font: Pm.font, size, x: W / 2, y: H / 2, track: 0.04, lead: 1.12, color: sc.fg });
+  },
+}, P);
+
+/* ================================================================== 9 stickerBomb — ステッカー */
+const stickerPath = (ctx, shape, w, h, grow, seed) => {
+  const x = -w / 2 - grow, y = -h / 2 - grow, W2 = w + grow * 2, H2 = h + grow * 2;
+  ctx.beginPath();
+  if (shape === 'circle') ctx.arc(0, 0, Math.max(W2, H2) / 2, 0, J.TAU);
+  else if (shape === 'burst') {
+    const R = Math.max(W2, H2) / 2 * 1.08, m = 16;
+    for (let i = 0; i < m * 2; i++) { const a = i / (m * 2) * J.TAU, r = i % 2 ? R * 0.84 : R; i ? ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r) : ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r); }
+    ctx.closePath();
+  } else rrPath(ctx, x, y, W2, H2, shape === 'pill' ? H2 / 2 : Math.min(W2, H2) * 0.2);
+};
+J.register('layout', 'stickerBomb', {
+  name: 'ステッカー', tags: ['pop', 'graphic'], w: 0.9, treat: 'safe', fits: n => n >= 1 && n <= 12,
+  enterBias: { cut: 2, pop: 1.2, slice: 0.4, wipe: 0.5, assemble: 0.4 },
+  plan(rng, cut, st) {
+    const n = cut.n;
+    return {
+      font: rng.pick(fontsOf(st, ['display'])), fs: rng.pick(fontsOf(st, ['body', 'display'])),
+      main: n <= 3 ? rng.pick(['circle', 'burst', 'rrect']) : n <= 5 ? rng.pick(['rrect', 'burst', 'pill']) : rng.pick(['rrect', 'pill']),
+      cnt: rng.int(4, 6), rot: rng.range(-5, 5), spin: rng.range(0, 6),
+    };
+  },
+  render(env) {
+    const { W, H, sc, ctx } = env, cut = env.cut, Pm = cut.params, s = cut.seed, M = Math.min(W, H), lt = env.lt;
+    const port = W < H;
+    const mt = mainLines(cut.text, W, H, 8, 5);
+    const size = Math.min(J.fitSize(mt, Pm.font, W * (port ? 0.64 : 0.5), H * 0.26, { track: 0.03, lead: 1.1 }), H * (Pm.main === 'circle' || Pm.main === 'burst' ? 0.15 : 0.19));
+    const mm = J.measure({ text: mt, font: Pm.font, size, track: 0.03, lead: 1.1 });
+    const pw = mm.w + size * 0.8, ph = mm.h + size * 0.6;
+    const dark = J.lum(sc.bg) < 0.45;
+    const border = dark ? sc.fg : sc.bg;
+    const bw = Math.max(4, size * 0.09);
+    const out = 1 - E.inCubic(env.pOut), grow = 1 + 0.08 * E.outCubic(env.pOut);
+    const slap = (t0) => { const q = J.clamp((lt - t0) / 0.16); if (q <= 0) return null; return { s: 1 + 0.3 * Math.pow(1 - q, 2) - 0.06 * Math.sin(Math.PI * q) * (q < 1 ? 1 : 0), a: Math.min(1, q * 3), r: (1 - E.outCubic(q)) * 14 }; };
+    const drawSticker = (x, y, rot, sh, w, h, fill, q, seed) => {
+      ctx.save(); ctx.translate(x, y); ctx.rotate((rot + q.r) * J.DEG); ctx.scale(q.s * grow, q.s * grow);
+      if (env.pass === 'main') {
+        if (!dark) { ctx.save(); ctx.translate(bw * 0.5, bw * 0.7); stickerPath(ctx, sh, w, h, bw, seed); ctx.globalAlpha = 0.22 * q.a * out; ctx.fillStyle = sc.fg; ctx.fill(); ctx.restore(); }
+        stickerPath(ctx, sh, w, h, bw, seed); ctx.globalAlpha = q.a * out; ctx.fillStyle = border; ctx.fill();
+        stickerPath(ctx, sh, w, h, 0, seed); ctx.fillStyle = fill; ctx.fill(); ctx.globalAlpha = 1;
+      } else if (env.passColor && gIn(env)) { stickerPath(ctx, sh, w, h, bw, seed); ctx.globalAlpha = q.a; ctx.fillStyle = env.passColor; ctx.fill(); ctx.globalAlpha = 1; }
+      ctx.restore();
+    };
+    // secondary stickers
+    const txt = clean(cut.text);
+    const pool = [];
+    const add = w => { w = String(w || '').trim(); if (w && w !== txt && J.glyphCount(w) <= 12 && !pool.includes(w)) pool.push(w); };
+    (cut.words || []).forEach(add);
+    const rom = romaOf(txt); if (rom) add(rom);
+    J.chunkText(cut.lineText || '').forEach(add);
+    add('No.' + String((cut.line | 0) + 1).padStart(2, '0'));
+    add('♡'); add('!!');
+    const fills = [sc.accent, sc.ink, sc.accent2, sc.fg].map(c => plateCol(sc, [c]));
+    const mainFill = plateCol(sc, [sc.ink, sc.accent]);
+    const shapes = ['circle', 'rrect', 'burst', 'pill'];
+    const cnt = Pm.cnt;
+    const hw = pw / 2, hh = ph / 2;
+    const items = [];
+    for (let k = 0; k < cnt; k++) {
+      const word = pool[k % pool.length];
+      const glyphs = J.glyphCount(word);
+      const sh = glyphs <= 2 ? (J.r(s, k, 2) < 0.5 ? 'circle' : 'burst') : J.r(s, k, 2) < 0.5 ? 'pill' : 'rrect';
+      const fsz = J.clamp(M * J.rr(0.042, 0.06, s, k, 3), 12, 80);
+      const m = J.measure({ text: word, font: Pm.fs, size: fsz, track: 0.06 });
+      let w = m.w + fsz * 1.0, h = fsz * 1.7;
+      if (sh === 'circle' || sh === 'burst') { w = h = Math.max(m.w, fsz) + fsz * 1.2; }
+      const a = (k / cnt) * J.TAU + J.rs(s, k, 4) * 0.35 + Pm.spin;
+      let x = W / 2 + Math.cos(a) * (hw + w * 0.32), y = H / 2 + Math.sin(a) * (hh + h * 0.4);
+      x = J.clamp(x, W * 0.05 + w / 2, W * 0.95 - w / 2); y = J.clamp(y, H * 0.06 + h / 2, H * 0.94 - h / 2);
+      items.push({ word, sh, fsz, w, h, x, y, rot: J.rs(s, k, 5) * 18, fill: fills[k % fills.length] === mainFill ? fills[(k + 1) % fills.length] : fills[k % fills.length], t0: 0.14 + k * 0.07 });
+    }
+    for (const it of items) {
+      const q = slap(it.t0); if (!q) continue;
+      drawSticker(it.x, it.y, it.rot, it.sh, it.w, it.h, it.fill, q, s);
+      ctx.save(); ctx.translate(it.x, it.y); ctx.rotate((it.rot + q.r) * J.DEG); ctx.scale(q.s * grow, q.s * grow);
+      env.draw({ text: it.word, font: Pm.fs, size: it.fsz, track: 0.06, x: 0, y: 0, color: onCol(sc, it.fill), alpha: q.a * out, ghost: false });
+      ctx.restore();
+    }
+    // main sticker last (on top)
+    const q = slap(0.02);
+    if (!q) return null;
+    const sh = Pm.main;
+    let w = pw, h = ph;
+    if (sh === 'circle' || sh === 'burst') w = h = Math.max(pw, ph) * 1.02;
+    drawSticker(W / 2, H / 2, Pm.rot, sh, w, h, mainFill, q, s);
+    ctx.save(); ctx.translate(W / 2, H / 2); ctx.rotate((Pm.rot + q.r) * J.DEG); ctx.scale(q.s, q.s);
+    const lb = J.mainDraw(env, { text: mt, font: Pm.font, size, x: 0, y: 0, track: 0.03, lead: 1.1, color: onCol(sc, mainFill), noHold: plateHold(env) });
+    ctx.restore();
+    return lb ? bbRect(W / 2 - w / 2, H / 2 - h / 2, W / 2 + w / 2, H / 2 + h / 2) : null;
+  },
+}, P);
+
+/* ================================================================== 10 neon — ネオン */
+J.register('layout', 'neon', {
+  name: 'ネオン', tags: ['calm', 'emotional'], w: 1, treat: false, fits: n => n >= 1 && n <= 14,
+  enterBias: { flicker: 2.6, blur: 1.4, cut: 1.3, assemble: 0.3, slice: 0.5, scramble: 0.6 },
+  plan(rng, cut, st) {
+    return {
+      font: rng.pick(fontsOf(st, ['display', 'body'])), tube: rng.pick(['accent', 'accent', 'accent2', 'fg']),
+      frame: rng.pick(['box', 'under', 'bracket', 'none']), flick: rng.chance(0.75), sub: rng.chance(0.5),
+    };
+  },
+  render(env) {
+    const { W, H, sc, ctx } = env, cut = env.cut, Pm = cut.params, s = cut.seed, M = Math.min(W, H), lt = env.lt;
+    const mt = mainLines(cut.text, W, H, 9, 5);
+    const base = { text: mt, font: Pm.font, x: W / 2, y: H / 2, track: 0.08, lead: 1.25 };
+    base.size = Math.min(J.fitSize(mt, Pm.font, W * 0.72, H * 0.34, base), H * 0.19);
+    const size = base.size;
+    const dark = J.lum(sc.bg) < 0.45;
+    const cand = Pm.tube === 'accent2' ? [sc.accent2, sc.accent, sc.fg] : Pm.tube === 'fg' ? [sc.fg, sc.accent] : [sc.accent, sc.accent2, sc.fg];
+    let tube = cand.find(c => c && J.contrast(c, sc.bg) >= 2.2) || sc.fg;
+    const core = dark ? J.mix(tube, '#FFFFFF', 0.72) : J.mix(tube, '#FFFFFF', 0.35);
+    const EN = J.ENTER[cut.enter], EX = J.EXIT[cut.exit];
+    const solid = (EN && EN.pieces && env.pIn < 1) || (EX && EX.pieces && env.pOut > 0);
+    const gl = glyphPts(base);
+    const tw = Math.max(1.5, size * (dark ? 0.05 : 0.06)), cw = Math.max(1, size * 0.018);
+    const glow = { color: J.rgba(tube, dark ? 0.95 : 0.55), blur: Math.min(60, size * (dark ? 0.24 : 0.14)) };
+    let bb = null;
+    // ignition + occasional flicker (on the ≤24 Hz step clock)
+    const on = (i, t0) => {
+      const t = lt - t0;
+      if (t < 0) return 0;
+      if (t < 0.32) return J.r(s, i, env.step, 3) < 0.25 + t * 2 ? 1 : 0.12;
+      if (Pm.flick && J.r(s, i, Math.floor(env.step / 2), 4) < 0.007) return 0.2;
+      return 1;
+    };
+    gl.forEach((g, i) => {
+      const t0 = 0.04 + J.r(s, i, 5) * 0.28;
+      const k = on(i, t0);
+      if (k <= 0) return;
+      const common = { text: g.ch, font: Pm.font, size, x: g.x, y: g.y, mi: i * 0.4 };
+      if (solid) { bb = U(bb, J.mainDraw(env, Object.assign(common, { color: tube, shadow: glow, alpha: k }))); return; }
+      const r = J.mainDraw(env, Object.assign({}, common, { fill: false, stroke: tw, strokeColor: tube, color: tube, shadow: k > 0.5 ? glow : null, alpha: k }));
+      J.mainDraw(env, Object.assign({}, common, { fill: false, stroke: cw, strokeColor: core, color: core, alpha: k > 0.5 ? 1 : 0.3, ghost: false }));
+      bb = U(bb, r);
+    });
+    // neon frame
+    const fb = bb || bbRect(W / 2 - 10, H / 2 - 10, W / 2 + 10, H / 2 + 10);
+    const fk = on(99, 0.22) * (1 - E.inCubic(env.pOut));
+    if (Pm.frame !== 'none' && fk > 0 && bb) {
+      const px = size * 0.55, py = size * 0.42;
+      const x0 = fb.x0 - px, x1 = fb.x1 + px, y0 = fb.y0 - py, y1 = fb.y1 + py;
+      const lw = Math.max(1.5, size * 0.035);
+      const path = [];
+      if (Pm.frame === 'under') path.push([[x0 + px * 0.5, y1], [x1 - px * 0.5, y1]]);
+      else if (Pm.frame === 'bracket') { const c = size * 0.5; path.push([[x0, y0 + c], [x0, y0], [x0 + c, y0]], [[x1 - c, y0], [x1, y0], [x1, y0 + c]], [[x1, y1 - c], [x1, y1], [x1 - c, y1]], [[x0 + c, y1], [x0, y1], [x0, y1 - c]]); }
+      if (env.pass === 'main') {
+        ctx.save(); ctx.shadowColor = glow.color; ctx.shadowBlur = glow.blur * 0.8 * env.scale; ctx.lineCap = 'round';
+        if (Pm.frame === 'box') env.rrect(x0, y0, x1 - x0, y1 - y0, size * 0.3, null, fk, false, tube, lw);
+        else path.forEach(p => env.line(p, tube, lw, fk, false));
+        ctx.restore();
+        if (Pm.frame === 'box') env.rrect(x0, y0, x1 - x0, y1 - y0, size * 0.3, null, fk, false, core, lw * 0.35);
+        else path.forEach(p => env.line(p, core, lw * 0.35, fk, false));
+      } else {
+        if (Pm.frame === 'box') env.rrect(x0, y0, x1 - x0, y1 - y0, size * 0.3, null, fk, true, tube, lw);
+        else path.forEach(p => env.line(p, tube, lw, fk, true));
+      }
+      if (Pm.sub && env.pass === 'main') {
+        const rom = romaOf(cut.text);
+        const st = rom || (cut.lineText !== cut.text ? cut.lineText : null);
+        if (st) {
+          const fs = J.clamp(size * 0.2, 12, 34);
+          const c2 = [sc.accent2, sc.fg, sc.sub].find(c => c && c !== tube && J.contrast(c, sc.bg) >= 2) || sc.sub;
+          ctx.save(); ctx.shadowColor = J.rgba(c2, 0.9); ctx.shadowBlur = fs * 0.6 * env.scale;
+          env.draw({ text: st, font: monoF(env), size: fs, track: 0.3, x: (x0 + x1) / 2, y: y1 + fs * 1.6, color: c2, alpha: fk * on(98, 0.4), ghost: false });
+          ctx.restore();
+        }
+      }
+    }
+    return bb;
+  },
+}, P);
+
+/* rows of equal cells for per-glyph layouts: returns [{i, ch, x, y}] and the cell size */
+const cellRows = (chs, W, H, maxPerRow, cellAsp, maxK, gapK = 0.14, stagger = false) => {
+  const n = chs.length, rows = Math.ceil(n / maxPerRow), per = Math.ceil(n / rows);
+  const wk = per + (per - 1) * gapK + (stagger && rows > 1 ? 0.5 : 0);
+  const hk = rows * cellAsp + (rows - 1) * gapK * 1.6;
+  const k = Math.min(W * 0.86 / wk, H * 0.7 / hk, maxK);
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const r = Math.floor(i / per), j = i - r * per, cnt = Math.min(per, n - r * per);
+    const x = W / 2 + (j - (cnt - 1) / 2) * k * (1 + gapK) + (stagger && rows > 1 ? (r % 2 ? 0.25 : -0.25) * k : 0);
+    const y = H / 2 + (r - (rows - 1) / 2) * k * (cellAsp + gapK * 1.6);
+    out.push({ i, ch: chs[i], x, y, r, j });
+  }
+  return { cells: out, k, rows };
+};
+
+/* ================================================================== 11 keycaps — キーキャップ */
+J.register('layout', 'keycaps', {
+  name: 'キーキャップ', tags: ['pop', 'graphic'], w: 0.6, treat: 'safe', fits: n => n >= 1 && n <= 10,
+  enterBias: { cut: 2.5, pop: 1.2, blur: 0.6, slice: 0.3, wipe: 0.3, stretch: 0.3, assemble: 0.3 },
+  plan(rng, cut, st) {
+    return {
+      font: rng.pick(fontsOf(st, ['display', 'body'])), style: rng.pick(['light', 'light', 'dark']), stagger: rng.chance(0.6),
+      accent: rng.int(0, 20), legend: rng.chance(0.7), plate: rng.chance(0.45),
+    };
+  },
+  render(env) {
+    const { W, H, sc, ctx } = env, cut = env.cut, Pm = cut.params, s = cut.seed, M = Math.min(W, H), lt = env.lt;
+    const chs = slotsOf(cut.text), n = chs.length;
+    if (!n) return null;
+    const port = W < H;
+    const { cells, k, rows } = cellRows(chs, W, H, port ? 4 : (n > 8 ? 5 : 10), 1.06, M * 0.26, 0.16, Pm.stagger);
+    const lightC = J.lum(sc.fg) > J.lum(sc.bg) ? sc.fg : sc.bg, darkC = lightC === sc.fg ? sc.bg : sc.fg;
+    const d = k * 0.15, rr = k * 0.16;
+    const out = outK(env);
+    const gap = J.clamp(cut.dur * 0.38 / n, 0.05, 0.13);
+    const acc = n > 2 ? Pm.accent % n : -1;
+    let bb = null;
+    if (Pm.plate) {
+      const e = inE(env, 0.35) * out;
+      let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
+      for (const c of cells) { x0 = Math.min(x0, c.x - k / 2); x1 = Math.max(x1, c.x + k / 2); y0 = Math.min(y0, c.y - k / 2); y1 = Math.max(y1, c.y + k / 2 + d); }
+      const p = k * 0.22;
+      env.rrect(x0 - p, y0 - p, x1 - x0 + p * 2, (y1 - y0 + p * 2) * e, rr * 1.4, J.mix(sc.bg, darkC === sc.bg ? lightC : darkC, 0.1), 1, false, sc.sub, 1);
+    }
+    for (const c of cells) {
+      if (c.ch === ' ') continue;
+      const ti = 0.14 + c.i * gap;
+      const q = E.outBack(J.clamp((lt - c.i * 0.025) / 0.2), 1.6);
+      if (q <= 0 || out <= 0) continue;
+      const gh = gIn(env);
+      // press: first when typed, then an occasional re-press
+      let pr = 0;
+      const press = (t) => (t < 0 ? 0 : t < 0.05 ? t / 0.05 : t < 0.09 ? 1 : t < 0.22 ? 1 - (t - 0.09) / 0.13 : 0);
+      pr = press(lt - ti);
+      const re = lt - (0.14 + n * gap + 0.3);
+      if (re > 0) {
+        if (env.beat && env.beat.len > 0.2) { if (J.h(s, env.beat.index, 3) % n === c.i) pr = Math.max(pr, press(env.beat.since)); }
+        else { const P0 = 0.55, kk = Math.floor(re / P0); if (J.h(s, kk, 3) % n === c.i) pr = Math.max(pr, press(re - kk * P0)); }
+      }
+      const isA = c.i === acc;
+      let top, side, leg;
+      if (isA) { top = plateCol(sc, [sc.accent, sc.ink]); side = J.mix(top, darkC, 0.4); leg = onCol(sc, top); }
+      else if (Pm.style === 'light') { top = lightC; side = J.mix(lightC, darkC, 0.32); leg = darkC; }
+      else { top = J.mix(darkC, lightC, 0.16); side = J.mix(darkC, lightC, 0.06); leg = lightC; }
+      ctx.save(); ctx.translate(c.x, c.y); ctx.scale(q, q);
+      const dy = pr * d * 0.75;
+      env.rrect(-k / 2, -k / 2 + d * 0.35, k, k + d * 0.65, rr, side, out, gh);
+      const ins = k * 0.09;
+      env.rrect(-k / 2 + ins * 0.5, -k / 2 + dy, k - ins, k - ins * 0.9, rr * 0.85, J.mix(top, side, 0.35), out, false);
+      env.rrect(-k / 2 + ins, -k / 2 + dy + ins * 0.35, k - ins * 2, k - ins * 2.1, rr * 0.7, top, out, false, Pm.style === 'dark' && !isA ? sc.sub : null, 1);
+      if (Pm.legend && lt > ti) {
+        const rom = J.romaji(c.ch);
+        if (rom) env.draw({ text: rom.toUpperCase(), font: monoF(env), size: k * 0.13, align: 'left', x: -k / 2 + ins * 1.9, y: -k / 2 + dy + ins * 1.7, color: leg, alpha: 0.7 * out, ghost: false });
+      }
+      ctx.restore();
+      const it = { text: c.ch, font: Pm.font, size: k * 0.52, x: c.x, y: c.y - k * 0.03 + dy * q, color: leg, noHold: plateHold(env), mi: miAt(env, ti) };
+      if (q < 1) { it.size *= q; it.x = c.x; it.y = c.y + (it.y - c.y) * q; }
+      bb = U(bb, J.mainDraw(env, it));
+    }
+    return bb;
+  },
+}, P);
+
+/* ================================================================== 12 bubbles — 泡 */
+J.register('layout', 'bubbles', {
+  name: '泡', tags: ['pop', 'calm'], w: 0.8, treat: 'safe', fits: n => n >= 1 && n <= 12,
+  enterBias: { pop: 1.6, cut: 1.5, blur: 1.2, slice: 0.3, wipe: 0.3, stretch: 0.3 },
+  plan(rng, cut, st) {
+    return { font: rng.pick(fontsOf(st, ['display', 'body'])), style: rng.pick(['soap', 'soap', 'solid', 'mixed']), rise: rng.range(0.018, 0.035), wob: rng.range(0.6, 1.2), motes: rng.chance(0.75) };
+  },
+  render(env) {
+    const { W, H, sc, ctx } = env, cut = env.cut, Pm = cut.params, s = cut.seed, M = Math.min(W, H), lt = env.lt;
+    const chs = slotsOf(cut.text), n = chs.length;
+    if (!n) return null;
+    const port = W < H;
+    const { cells, k } = cellRows(chs, W, H, port ? 4 : 7, 1.1, M * 0.3, 0.12, true);
+    const out = outK(env), popK = 1 + 0.35 * E.outCubic(env.pOut);
+    const lift = -H * Pm.rise * env.ltb;
+    // background motes rising
+    if (Pm.motes) {
+      for (let m = 0; m < 14; m++) {
+        const sp = J.rr(0.05, 0.12, s, m, 1) * H, per = H * 1.2 / sp;
+        const t = (env.ltb + J.r(s, m, 2) * per) % per;
+        const y = H * 1.08 - t * sp, x = J.rr(0.04, 0.96, s, m, 3) * W + Math.sin(env.ltb * 1.7 + m) * M * 0.012;
+        const r = J.rr(0.006, 0.02, s, m, 4) * M;
+        env.circle(x, y, r, null, sc.sub, Math.max(1, r * 0.12), 0.45 * out * inE(env, 0.5), false);
+      }
+    }
+    let bb = null;
+    for (const c of cells) {
+      if (c.ch === ' ') continue;
+      const kind = J.isKanji(c.ch) ? 1 : J.isSmallKana(c.ch) || J.isPunct(c.ch) ? 0.7 : 0.86;
+      const R = k * 0.5 * kind * (0.94 + 0.12 * J.r(s, c.i, 5));
+      const t0 = 0.04 + c.i * 0.05 + J.r(s, c.i, 6) * 0.08;
+      const q0 = J.clamp((lt - t0) / 0.3);
+      if (q0 <= 0) continue;
+      const q = E.outBack(q0, 2.2);
+      const ph = J.r(s, c.i, 7) * J.TAU;
+      const x = c.x + Math.sin(env.ltb * 1.6 * Pm.wob + ph) * R * 0.1 + J.rs(s, c.i, 8) * k * 0.1;
+      const y = c.y + lift * (0.7 + 0.6 * J.r(s, c.i, 9)) + Math.cos(env.ltb * 1.2 + ph) * R * 0.06 + J.rs(s, c.i, 10) * k * 0.14;
+      const solid = Pm.style === 'solid' || (Pm.style === 'mixed' && J.r(s, c.i, 11) < 0.4);
+      const Rr = R * q * popK;
+      let tc = sc.fg;
+      if (solid) {
+        const f = c.i % 3 === 1 ? plateCol(sc, [sc.accent, sc.ink]) : plateCol(sc, [sc.ink, sc.accent]);
+        env.circle(x, y, Rr, f, null, 0, out, gIn(env));
+        tc = onCol(sc, f);
+      } else {
+        env.circle(x, y, Rr, sc.fg, null, 0, 0.07 * out, false);
+        env.circle(x, y, Rr, null, sc.fg, Math.max(1.2, R * 0.035), 0.85 * out, gIn(env));
+        env.arc(x, y, Rr * 0.78, 200, 245, sc.fg, Math.max(1.5, R * 0.07), 0.9 * out, false);
+        env.circle(x + Rr * 0.52, y - Rr * 0.52, Math.max(1.5, R * 0.05), sc.fg, null, 0, 0.9 * out, false);
+      }
+      bb = U(bb, J.mainDraw(env, { text: c.ch, font: Pm.font, size: R * 1.05 * Math.min(1, q), x, y, color: tc, noHold: plateHold(env), mi: miAt(env, t0) }));
+    }
+    return bb;
+  },
+}, P);
+
+/* ================================================================== 13 slotMachine — スロット */
+J.register('layout', 'slotMachine', {
+  name: 'スロット', tags: ['pop', 'glitch'], w: 0.6, treat: 'safe', fits: n => n >= 1 && n <= 10,
+  enterBias: { cut: 3, flicker: 0.6, blur: 0.5, slice: 0.2, wipe: 0.2, assemble: 0.2, type: 0.2 },
+  plan(rng, cut, st) {
+    return { font: rng.pick(fontsOf(st, ['display'])), style: rng.pick(['cabinet', 'window', 'cabinet']), v: rng.range(13, 18), line: rng.chance(0.7) };
+  },
+  render(env) {
+    const { W, H, sc, ctx } = env, cut = env.cut, Pm = cut.params, s = cut.seed, M = Math.min(W, H), lt = env.lt;
+    const chs = slotsOf(cut.text), n = chs.length;
+    if (!n) return null;
+    const port = W < H;
+    const { cells, k } = cellRows(chs, W, H, port ? 5 : 10, 1.34, M * 0.24, 0.1);
+    const w = k, h = k * 1.34, step = k * 0.92, gsz = k * 0.7;
+    const pool = poolOf(cut), NP = pool.length;
+    const out = outK(env), inA = inE(env, 0.25);
+    const gap = J.clamp(cut.dur * 0.3 / n, 0.08, 0.2);
+    const t1 = J.clamp(cut.dur * 0.16, 0.2, 0.45);
+    const cab = Pm.style === 'cabinet';
+    const panel = plateCol(sc, [sc.ink, sc.fg]);
+    const winC = cab ? onCol(sc, panel) === sc.bg ? sc.bg : J.mix(sc.bg, sc.fg, 0.06) : sc.bg;
+    const glyC = J.contrast(sc.fg, winC) > 2.5 ? sc.fg : onCol(sc, winC);
+    let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
+    for (const c of cells) { x0 = Math.min(x0, c.x - w / 2); x1 = Math.max(x1, c.x + w / 2); y0 = Math.min(y0, c.y - h / 2); y1 = Math.max(y1, c.y + h / 2); }
+    if (cab) { const p = k * 0.22; env.rrect(x0 - p, y0 - p, x1 - x0 + p * 2, y1 - y0 + p * 2, p * 1.2, panel, out * inA, gIn(env)); }
+    let bb = null;
+    for (const c of cells) {
+      if (c.ch === ' ') continue;
+      const ts = t1 + c.i * gap;
+      const tau = ts - lt;
+      const FIN = 1000;
+      let p = tau > 0 ? FIN - Pm.v * tau : FIN + 0.22 * Math.sin(-tau * 30) * Math.exp(tau / 0.08);
+      const wx = c.x - w / 2, wy = c.y - h / 2;
+      env.rect(wx, wy, w, h * inA, winC, out, false);
+      ctx.save(); ctx.beginPath(); ctx.rect(wx, wy, w, h); ctx.clip();
+      const fast = tau > 0.05;
+      const j0 = Math.floor(p) - 1, j1 = Math.ceil(p) + 1;
+      for (let j = j0; j <= j1; j++) {
+        const y = c.y + (j - p) * step;
+        if (j === FIN && tau <= 0) continue;
+        const ch = j === FIN ? c.ch : pool[J.h(s, c.i, j) % NP];
+        if (fast) {                   // cheap motion blur: the same (cached) glyph smeared along the reel
+          for (const o of [-0.16, 0.16]) env.draw({ text: ch, font: Pm.font, size: gsz, x: c.x, y: y + o * step, color: glyC, alpha: 0.22 * out, ghost: false });
+          env.draw({ text: ch, font: Pm.font, size: gsz, x: c.x, y, color: glyC, alpha: 0.5 * out, ghost: false });
+        } else env.draw({ text: ch, font: Pm.font, size: gsz, x: c.x, y, color: glyC, alpha: 0.9 * out, ghost: false });
+      }
+      if (tau <= 0) bb = U(bb, J.mainDraw(env, { text: c.ch, font: Pm.font, size: gsz, x: c.x, y: c.y + (FIN - p) * step, color: glyC, noHold: plateHold(env), mi: miAt(env, ts) }));
+      ctx.restore();
+      if (env.pass === 'main') {       // cylinder shading
+        const g = ctx.createLinearGradient(0, wy, 0, wy + h);
+        g.addColorStop(0, J.rgba(winC, 0.95)); g.addColorStop(0.3, J.rgba(winC, 0)); g.addColorStop(0.7, J.rgba(winC, 0)); g.addColorStop(1, J.rgba(winC, 0.95));
+        ctx.save(); ctx.globalAlpha = out; ctx.fillStyle = g; ctx.fillRect(wx, wy, w, h); ctx.restore();
+      }
+      env.rrect(wx, wy, w, h, k * 0.06, null, out * inA, false, cab ? J.mix(panel, winC, 0.5) : sc.fg, Math.max(1.5, k * 0.02));
+    }
+    if (Pm.line) {
+      const rowsY = [...new Set(cells.map(c => c.y))];
+      for (const y of rowsY) {
+        const tri = k * 0.1, xa = x0 - k * 0.12, xb = x1 + k * 0.12;
+        env.line([[xa, y], [J.lerp(xa, xb, inA), y]], sc.accent, Math.max(1.2, k * 0.012), 0.7 * out, false);
+        env.poly([[xa - tri * 1.6, y - tri], [xa, y], [xa - tri * 1.6, y + tri]], sc.accent, out * inA, false);
+        env.poly([[xb + tri * 1.6, y - tri], [xb, y], [xb + tri * 1.6, y + tri]], sc.accent, out * inA, false);
+      }
+    }
+    return bb || bbRect(x0, y0, x1, y1);
+  },
+}, P);
+
+/* ================================================================== 14 flipBoard — パタパタ */
+J.register('layout', 'flipBoard', {
+  name: 'パタパタ', tags: ['graphic', 'editorial'], w: 0.7, treat: 'safe', fits: n => n >= 1 && n <= 12,
+  enterBias: { cut: 3, flicker: 0.5, blur: 0.4, slice: 0.2, wipe: 0.3, assemble: 0.2, type: 0.3 },
+  plan(rng, cut, st) {
+    return { font: rng.pick(fontsOf(st, ['display', 'body'])), header: rng.chance(0.65), flips: rng.int(3, 5), style: rng.pick(['ink', 'ink', 'fg']) };
+  },
+  render(env) {
+    const { W, H, sc, ctx } = env, cut = env.cut, Pm = cut.params, s = cut.seed, M = Math.min(W, H), lt = env.lt;
+    const chs = [...String(cut.text).trim()].filter(c => c !== '　'), n = chs.length;
+    if (!n) return null;
+    const port = W < H;
+    const { cells, k, rows } = cellRows(chs, W, H, port ? 5 : 12, 1.32, M * 0.24, 0.08);
+    const w = k, h = k * 1.32, gsz = k * 0.78;
+    const panel = plateCol(sc, Pm.style === 'fg' ? [sc.fg, sc.ink] : [sc.ink, sc.fg]);
+    const flap = J.mix(panel, sc.bg, 0.08), gc = onCol(sc, panel);
+    const pool = poolOf(cut), NP = pool.length;
+    const fd = 0.065, t0 = 0.06;
+    const out = outK(env), inA = inE(env, 0.2);
+    const lw = Math.max(1.5, k * 0.018);
+    let bb = null;
+    let x0 = 1e9, x1 = -1e9, y0 = 1e9;
+    for (const c of cells) {
+      x0 = Math.min(x0, c.x - w / 2); x1 = Math.max(x1, c.x + w / 2); y0 = Math.min(y0, c.y - h / 2);
+      const q = E.outCubic(J.clamp((lt - c.i * 0.02) / 0.18)) * out;
+      if (q <= 0) continue;
+      const wx = c.x - w / 2, wy = c.y - h / 2;
+      env.rrect(wx, wy, w, h, k * 0.07, panel, q, gIn(env));
+      const F = Pm.flips + c.i % 3 + Math.floor(c.i * 0.7);
+      const settle = t0 + F * fd;
+      const space = c.ch === ' ';
+      const chAt = (m) => (m <= 0 ? '' : m >= F ? c.ch : pool[J.h(s, c.i, m) % NP]);
+      const u = (lt - t0) / fd;
+      const g = { font: Pm.font, size: gsz, x: c.x, y: c.y, color: gc, ghost: false, alpha: q };
+      const half = (ch, top, sy) => { if (!ch || ch === ' ' || sy <= 0.01) return; env.draw(Object.assign({}, g, { text: ch, charFn: () => ({ clipY: top ? [-0.75, 0] : [0, 0.75], sy }) })); };
+      if (lt >= settle) {
+        if (!space) bb = U(bb, J.mainDraw(env, { text: c.ch, font: Pm.font, size: gsz, x: c.x, y: c.y, color: gc, alpha: q, noHold: plateHold(env), mi: miAt(env, settle) }));
+      } else if (u > 0) {
+        const m = Math.floor(u), f = u - m;
+        const A = chAt(m), B = chAt(m + 1);
+        half(B, true, 1); half(A, false, 1);
+        // the falling flap
+        const sy = Math.round(Math.abs(Math.cos(f * Math.PI)) * 6) / 6;     // quantised so the squashed glyphs stay cached
+        ctx.save();
+        if (f < 0.5) { env.rect(wx, c.y - h / 2 * sy, w, h / 2 * sy, flap, q, false); half(A, true, sy); env.rect(wx, c.y - h / 2 * sy, w, h / 2 * sy, sc.bg, q * f * 0.5, false); }
+        else { env.rect(wx, c.y, w, h / 2 * sy, flap, q, false); half(B, false, sy); env.rect(wx, c.y, w, h / 2 * sy, sc.bg, q * (1 - f) * 0.5, false); }
+        ctx.restore();
+      }
+      env.rect(wx, c.y - lw / 2, w, lw, sc.bg, q, false);
+      env.rect(wx - lw * 0.6, c.y - h * 0.07, lw * 1.2, h * 0.14, J.mix(panel, sc.bg, 0.5), q, false);
+      env.rect(wx + w - lw * 0.6, c.y - h * 0.07, lw * 1.2, h * 0.14, J.mix(panel, sc.bg, 0.5), q, false);
+    }
+    if (Pm.header) {
+      const fs = J.clamp(k * 0.2, 12, 30);
+      const lab = `LINE ${String((cut.line | 0) + 1).padStart(2, '0')}`, tm = J.fmtTime(cut.start);
+      const a = inA * out;
+      env.draw({ text: lab, font: monoF(env), size: fs, track: 0.2, align: 'left', x: x0, y: y0 - fs * 1.4, color: sc.sub, alpha: a, ghost: false });
+      env.draw({ text: tm, font: monoF(env), size: fs, track: 0.2, align: 'right', x: x1, y: y0 - fs * 1.4, color: sc.accent, alpha: a, ghost: false });
+    }
+    return bb;
+  },
+}, P);
+
+/* ================================================================== 15 credits — エンドロール */
+J.register('layout', 'credits', {
+  name: 'エンドロール', tags: ['calm', 'editorial', 'emotional'], w: 1, fits: n => n >= 1 && n <= 16,
+  plan(rng, cut, st) {
+    return { font: rng.pick(fontsOf(st, ['serif', 'display'])), fc: rng.pick(fontsOf(st, ['serif', 'body'])), variant: rng.pick(['center', 'center', 'side', 'single']), speed: rng.range(0.035, 0.06), off: rng.range(0, 10) };
+  },
+  render(env) {
+    const { W, H, sc } = env, cut = env.cut, Pm = cut.params, s = cut.seed, M = Math.min(W, H);
+    const port = W < H;
+    const variant = port && Pm.variant === 'side' ? 'center' : Pm.variant;
+    const side = variant === 'side';
+    const mt = mainLines(cut.text, W, H, side ? 6 : 10, 5);
+    const size = Math.min(J.fitSize(mt, Pm.font, side ? W * 0.44 : W * 0.72, H * 0.26, { track: 0.06, lead: 1.2 }), H * 0.16);
+    const mx = side ? W * 0.3 : W / 2;
+    // credit rows
+    const txt = clean(cut.text), rom = romaOf(txt);
+    const vals = [], seen = new Set();
+    const add = (r, v) => { v = String(v || '').trim(); if (v && !seen.has(v)) { seen.add(v); vals.push([r, v]); } };
+    const line = cut.lineText || cut.text;
+    add('詞', line);
+    J.chunkText(line).forEach((c, i) => add(i === 0 ? '語' : '', c));
+    (J.segments(line) || []).forEach(g => { if (J.glyphCount(g) >= 2) add('', g); });
+    if (rom) add('READING', rom);
+    if (cut.note) add('NOTE', cut.note);
+    add('LINE', String((cut.line | 0) + 1).padStart(2, '0'));
+    add('TIME', J.fmtTime(cut.start));
+    const fs = J.clamp(M * 0.026, 14, 36), rowH = fs * 2.3, block = vals.length * rowH + rowH * 2;
+    const scroll = (env.ltb + Pm.off) * Pm.speed * H;
+    const a0 = inE(env, 0.6) * outK(env);
+    const cx = side ? W * 0.74 : W / 2;
+    const bandH = side ? 0 : size * mt.split('\n').length * 1.25 / 2 + fs * 2.2;
+    const lw = Math.max(1, M * 0.0012);
+    for (let y = H * 1.05 - (scroll % block) - block * Math.ceil(H * 1.1 / block), rep = 0; y < H * 1.05 && rep < 12; y += block, rep++) {
+      vals.forEach(([r, v], i) => {
+        const yy = y + i * rowH;
+        if (yy < -rowH || yy > H + rowH) return;
+        const edge = J.smooth(H * 0.02, H * 0.14, yy) * J.smooth(H * 0.98, H * 0.86, yy);
+        const band = side ? 1 : J.smooth(bandH, bandH + fs * 2, Math.abs(yy - H / 2));
+        const a = a0 * edge * band;
+        if (a < 0.01) return;
+        if (variant === 'single') {
+          if (r) env.draw({ text: r, font: monoF(env), size: fs * 0.62, track: 0.3, x: cx, y: yy - fs * 0.95, color: sc.sub, alpha: a * 0.8, ghost: false });
+          env.draw({ text: v, font: Pm.fc, size: fs, track: 0.12, x: cx, y: yy, color: sc.fg, alpha: a * 0.85, ghost: false });
+        } else {
+          const g = fs * 0.9;
+          if (r) env.draw({ text: r, font: /[A-Z]/.test(r) ? monoF(env) : Pm.fc, size: fs * 0.72, track: 0.25, align: 'right', x: cx - g, y: yy, color: sc.sub, alpha: a * 0.85, ghost: false });
+          env.draw({ text: v, font: Pm.fc, size: fs, track: 0.1, align: 'left', x: cx + g, y: yy, color: sc.fg, alpha: a * 0.85, ghost: false });
+        }
+      });
+    }
+    if (side) env.line([[W * 0.52, H * 0.2], [W * 0.52, H * 0.2 + H * 0.6 * inE(env, 0.8)]], sc.sub, lw, 0.5 * outK(env), false);
+    return J.mainDraw(env, { text: mt, font: Pm.font, size, x: mx, y: H / 2, track: 0.06, lead: 1.2, color: sc.fg });
+  },
+}, P);
+
+/* ================================================================== 16 zoomRepeat — 連続拡大 */
+J.register('layout', 'zoomRepeat', {
+  name: '連続拡大', tags: ['glitch', 'emotional', 'graphic'], w: 0.9, emph: 1.5, busy: true, fits: n => n >= 1 && n <= 12,
+  plan(rng, cut, st) {
+    return {
+      font: rng.pick(fontsOf(st, ['display', 'serif'])), dir: rng.pick([1, 1, -1]), style: rng.pick(['alt', 'alt', 'outline', 'fill']),
+      twist: rng.chance(0.35) ? rng.range(3, 7) * rng.pick([1, -1]) : 0, q: rng.range(1.38, 1.6), speed: rng.range(0.35, 0.6),
+    };
+  },
+  render(env) {
+    const { W, H, sc } = env, cut = env.cut, Pm = cut.params, M = Math.min(W, H);
+    const mt = mainLines(cut.text, W, H, 9, 5);
+    const size = Math.min(J.fitSize(mt, Pm.font, W * 0.64, H * 0.3, { track: 0.03, lead: 1.1 }), H * 0.2);
+    const mm = J.measure({ text: mt, font: Pm.font, size, track: 0.03, lead: 1.1 });
+    const q = Pm.q, Lmax = Math.log(Math.max(W / mm.w, H / mm.h) * 2.6) / Math.log(q);
+    const e = inE(env, 0.5), out = outK(env);
+    const ph0 = env.ltb * Pm.speed * Pm.dir + (1 - e) * 1.5 * Pm.dir;
+    const ph = ((ph0 % 1) + 1) % 1, base = Math.floor(ph0);
+    const K = Math.min(9, Math.ceil(Lmax) + 1);
+    for (let k = K; k >= 0; k--) {
+      const L = k + ph;
+      if (L < 0.3 || L > Lmax) continue;
+      const fs = size * Math.pow(q, L);
+      const a = J.smooth(0.3, 0.95, L) * (1 - J.smooth(Lmax * 0.35, Lmax, L)) * e * out * 0.7;
+      if (a < 0.02) continue;
+      const idx = k - base;
+      const outline = Pm.style === 'outline' || (Pm.style === 'alt' && ((idx % 2) + 2) % 2 === 0);
+      const it = { text: mt, font: Pm.font, size: fs, x: W / 2, y: H / 2, track: 0.03, lead: 1.1, rot: Pm.twist * L, ghost: false };
+      if (outline) Object.assign(it, { fill: false, stroke: Math.max(1.2, fs * 0.01), strokeColor: sc.sub, alpha: a * 0.75 });
+      else Object.assign(it, { color: J.mix(sc.bg, sc.sub, 0.16), alpha: a });
+      env.draw(it);
+    }
+    J.mainDraw(env, { text: mt, font: Pm.font, size, x: W / 2, y: H / 2, track: 0.03, lead: 1.1, fill: false, stroke: size * 0.2, strokeColor: sc.bg, ghost: false, plain: true });
+    return J.mainDraw(env, { text: mt, font: Pm.font, size, x: W / 2, y: H / 2, track: 0.03, lead: 1.1, color: sc.fg });
+  },
+}, P);
+
+/* ================================================================== 17 splitHalves — 上下割り */
+J.register('layout', 'splitHalves', {
+  name: '上下割り', tags: ['graphic', 'glitch', 'editorial'], w: 1, emph: 1.2, fits: n => n >= 1 && n <= 14,
+  enterBias: { cut: 1.8, slice: 0.3, wipe: 0.6 },
+  plan(rng, cut, st) {
+    return { font: rng.pick(fontsOf(st, ['display', 'serif'])), variant: rng.pick(['slide', 'slide', 'shear', 'duo']), dir: rng.pick([1, -1]), line: rng.pick(['full', 'short']), gap: rng.pick([0.07, 0.1, 0.13]) };
+  },
+  render(env) {
+    const { W, H, sc, ctx } = env, cut = env.cut, Pm = cut.params, M = Math.min(W, H), lt = env.lt;
+    const mt = mainLines(cut.text, W, H, 11, 5);
+    const lines = mt.split('\n');
+    const size = Math.min(J.fitSize(mt, Pm.font, W * 0.84, H * 0.5, { track: 0.04, lead: 1.3 }), H * 0.24);
+    const lead = size * 1.3 + (Pm.gap * size);
+    const D = W * 0.32;
+    const e = E.outExpo(J.clamp((lt - 0.04) / 0.7));
+    const ex = E.inExpo(env.pOut);
+    const lw = Math.max(1.5, size * 0.016);
+    let bb = null;
+    lines.forEach((ln, li) => {
+      const y = H / 2 + (li - (lines.length - 1) / 2) * lead;
+      const m = J.measure({ text: ln, font: Pm.font, size, track: 0.04 });
+      const dirL = Pm.dir * (li % 2 ? -1 : 1);
+      let off = D * (1 - e) + (Pm.variant === 'shear' ? size * 0.14 * e * (1 + 0.25 * Math.sin(env.ltb * 1.7)) : 0) + W * 0.4 * ex;
+      const g = Pm.gap * size / 2;
+      [0, 1].forEach(h => {
+        const dx = (h ? -1 : 1) * off * dirL;
+        ctx.save(); ctx.beginPath();
+        if (h === 0) ctx.rect(-W, y - size * 2 - g, W * 3, size * 2); else ctx.rect(-W, y + g, W * 3, size * 2);
+        ctx.clip();
+        const it = { text: ln, font: Pm.font, size, x: W / 2 + dx, y: y + (h ? g : -g), track: 0.04, color: sc.fg, mi: li * 2 + h };
+        if (Pm.variant === 'duo' && h) Object.assign(it, { color: sc.accent });
+        const r = J.mainDraw(env, it);
+        ctx.restore();
+        if (r) bb = U(bb, r);
+      });
+      // the cut line
+      const le = E.outExpo(J.clamp((lt - 0.1) / 0.6)) * (1 - E.inCubic(env.pOut));
+      if (le > 0) {
+        const half = Pm.line === 'full' ? W * 0.5 : m.w / 2 + size * 0.7;
+        env.line([[W / 2 - half * le, y], [W / 2 + half * le, y]], sc.accent, lw, 1, true);
+        if (Pm.line === 'short') { env.circle(W / 2 - half * le, y, lw * 1.6, sc.accent, null, 0, 1, false); env.circle(W / 2 + half * le, y, lw * 1.6, sc.accent, null, 0, 1, false); }
+      }
+    });
+    return bb;
+  },
+}, P);
+
+/* ================================================================== 18 columnsBig — 大小縦組 */
+J.register('layout', 'columnsBig', {
+  name: '大小縦組', tags: ['editorial', 'calm', 'emotional'], w: 1, portrait: 1.4, fits: n => n >= 1 && n <= 10,
+  plan(rng, cut, st) {
+    return { font: rng.pick(fontsOf(st, ['display', 'serif'])), fs: rng.pick(fontsOf(st, ['serif', 'body'])), side: rng.pick(['left', 'left', 'right']), rule: rng.chance(0.7), mark: rng.pick(['bar', 'dot', 'none']), off: rng.range(-0.05, 0.05) };
+  },
+  render(env) {
+    const { W, H, sc } = env, cut = env.cut, Pm = cut.params, M = Math.min(W, H), lt = env.lt;
+    const port = W < H;
+    const txt = String(cut.text).trim().replace(/[\s\u3000]+/g, ' '), n = J.glyphCount(txt);
+    const size = Math.min(J.fitSize(txt, Pm.font, port ? W * 0.44 : W * 0.3, H * 0.84, { vertical: true, track: 0.02 }), H * 0.42);
+    const colH = J.measure({ text: txt, font: Pm.font, size, vertical: true, track: 0.02 }).h;
+    const left = Pm.side === 'left';           // annotation columns on the left (read after the big column)
+    const hx = W * (port ? (left ? 0.62 : 0.38) : (left ? 0.58 : 0.4)) + Pm.off * W;
+    const top = H / 2 - colH / 2;
+    const bb = J.mainDraw(env, { text: txt, font: Pm.font, size, x: hx, y: H / 2, vertical: true, track: 0.02, color: sc.fg });
+    const fs = J.clamp(M * 0.031, 14, 44);
+    const perCol = Math.max(4, Math.floor(colH * 0.92 / (fs * 1.08)));
+    const line = String(cut.lineText || cut.text).replace(/\s+/g, '');
+    const lineT = splitL(line, perCol);
+    const rom = romaOf(txt);
+    const sub2 = rom ? rom : cut.note ? String(cut.note) : `No.${String((cut.line | 0) + 1).padStart(2, '0')} ${J.fmtTime(cut.start)}`;
+    const sgn = left ? -1 : 1;
+    const gap = size * 0.5 + fs * 1.9;
+    const x1 = hx + sgn * gap;
+    const nL = lineT.split('\n').length;
+    const x2 = x1 + sgn * (nL * fs * 1.7 + fs * 0.6);
+    const reveal = (t0, cnt) => { const k = Math.floor(J.clamp((lt - t0) / 0.7) * (cnt + 0.99)); return (i) => (i >= k ? { hide: true } : null); };
+    const out = outK(env);
+    const c1 = J.glyphCount(lineT);
+    // column block: multi-line vertical text grows right→left from its first column
+    env.draw({ text: lineT, font: Pm.fs, size: fs, vertical: true, align: 'left', lead: 1.7, track: 0.06, x: x1 + sgn * (nL - 1) * fs * 0.85, y: top, color: sc.fg, alpha: 0.9 * out, ghost: false, charFn: reveal(0.18, c1) });
+    env.draw({ text: sub2, font: rom ? monoF(env) : Pm.fs, size: fs * 0.72, vertical: true, align: 'left', track: 0.18, x: x2, y: top, color: sc.sub, alpha: 0.9 * out, ghost: false, charFn: reveal(0.35, J.glyphCount(sub2) + 2) });
+    const lw = Math.max(1, M * 0.0014);
+    if (Pm.rule) {
+      const rx = hx + sgn * (size * 0.5 + fs * 0.85);
+      env.line([[rx, top], [rx, top + colH * E.outCubic(J.clamp((lt - 0.1) / 0.6))]], sc.sub, lw, 0.7 * out, false);
+    }
+    if (Pm.mark !== 'none') {
+      const q = E.outBack(J.clamp((lt - 0.15) / 0.3), 2) * out;
+      if (Pm.mark === 'bar') env.rect(hx - size * 0.5, top - size * 0.28, size * q, Math.max(3, size * 0.06), sc.accent, 1, true);
+      else env.circle(hx + (size * 0.5 + fs * 0.85) * sgn, top - fs * 0.9, fs * 0.28 * q, sc.accent, null, 0, 1, true);
+    }
+    return bb;
+  },
+}, P);
+
+/* ================================================================== 19 circleWords — 同心円 */
+J.register('layout', 'circleWords', {
+  name: '同心円', tags: ['graphic', 'calm', 'editorial'], w: 1, fits: n => n >= 1 && n <= 14,
+  plan(rng, cut, st) {
+    return { font: rng.pick(fontsOf(st, ['display', 'serif'])), fr: rng.pick(fontsOf(st, ['body', 'serif'])), rings: rng.pick([2, 3, 3]), speed: rng.range(7, 13), dir: rng.pick([1, -1]), ticks: rng.chance(0.6), guides: rng.chance(0.7) };
+  },
+  render(env) {
+    const { W, H, sc } = env, cut = env.cut, Pm = cut.params, s = cut.seed, M = Math.min(W, H), lt = env.lt;
+    const cx = W / 2, cy = H / 2;
+    const Rmax = Math.min(W, H) * 0.46;
+    const gapR = M * 0.072;
+    const R0 = Rmax - gapR * (Pm.rings - 1);
+    const txt = String(cut.text).trim().replace(/[\s\u3000]+/g, ' '), n = J.glyphCount(txt);
+    const mt = n <= 4 ? txt : splitL(txt, Math.ceil(n / Math.ceil(n / 5)));
+    const size = Math.min(J.fitSize(mt, Pm.font, R0 * 1.45, R0 * 1.05, { track: 0.03, lead: 1.1 }), R0 * 0.55);
+    const rom = romaOf(txt);
+    const units = [
+      String(cut.lineText || cut.text).replace(/\s+/g, ' ').trim() + '　✦　',
+      (rom || (cut.words || []).join(' / ') || txt) + '  —  ',
+      clean(txt) + '・',
+    ];
+    const out = outK(env);
+    const lw = Math.max(1, M * 0.0014);
+    for (let k = 0; k < Pm.rings; k++) {
+      const e = E.outExpo(J.clamp((lt - k * 0.08) / 0.7));
+      if (e <= 0) continue;
+      const R = (R0 + k * gapR) * (0.9 + 0.1 * e);
+      const f = J.clamp(gapR * 0.46 * (k === 1 ? 0.8 : 1), 10, 52);
+      const font = k === 1 && rom ? monoF(env) : Pm.fr;
+      const unit = [...units[k % units.length]];
+      let uAdv = 0; for (const ch of unit) uAdv += J.metrics.adv(font, ch) * f * 1.08;
+      const reps = Math.max(1, Math.min(12, Math.round(J.TAU * R / Math.max(1, uAdv))));
+      const chars = []; for (let r = 0; r < reps; r++) chars.push(...unit);
+      if (chars.length > 160) chars.length = 160;
+      const tot = chars.reduce((a, ch) => a + J.metrics.adv(font, ch) * f * 1.08, 0);
+      const kk = J.TAU * R / Math.max(1, tot);
+      const a0 = (env.ltb * Pm.speed * (k % 2 ? -1 : 1) * Pm.dir + J.r(s, k, 3) * 360) * J.DEG;
+      let acc = 0;
+      const pos = chars.map(ch => { const ad = J.metrics.adv(font, ch) * f * 1.08 * kk; const a = a0 + (acc + ad / 2) / R; acc += ad; return a; });
+      const col = k === 0 ? sc.fg : sc.sub;
+      pathText(env, chars, font, f, (i) => { const a = pos[i]; return { x: cx + Math.sin(a) * R, y: cy - Math.cos(a) * R, rot: a / J.DEG, a: 0.9 * e * out, color: chars[i] === '✦' ? sc.accent : col }; });
+      if (Pm.guides) env.circle(cx, cy, R + gapR * 0.5, null, sc.sub, lw, 0.35 * e * out, false);
+      if (k === 0 && Pm.guides) env.circle(cx, cy, R - gapR * 0.5, null, sc.sub, lw, 0.35 * e * out, false);
+    }
+    if (Pm.ticks) {
+      const Rt = R0 + (Pm.rings - 1) * gapR + gapR * 0.5;
+      const e = inE(env, 0.9) * out, m = 72;
+      for (let i = 0; i < m; i++) {
+        if (i / m > e) break;
+        const a = (i / m * 360 - env.ltb * Pm.speed * 0.5 * Pm.dir) * J.DEG, L = i % 6 === 0 ? gapR * 0.3 : gapR * 0.14;
+        env.line([[cx + Math.sin(a) * Rt, cy - Math.cos(a) * Rt], [cx + Math.sin(a) * (Rt + L), cy - Math.cos(a) * (Rt + L)]], i % 18 === 0 ? sc.accent : sc.sub, lw, 0.6, false);
+      }
+    }
+    return J.mainDraw(env, { text: mt, font: Pm.font, size, x: cx, y: cy, track: 0.03, lead: 1.1, color: sc.fg });
+  },
+}, P);
+
+/* ================================================================== 20 dotMatrix — ドット表示 */
+const _dm = new Map(), _dmGrid = new Map();
+let _dmCv = null;
+/* the unlit LED grid: one cached dot tile per colour/shape, laid down as a pattern aligned to the grid */
+const dotTile = (col, shape) => {
+  const key = col + '|' + shape;
+  let t = _dmGrid.get(key);
+  if (t) return t;
+  const T = 64, cv = document.createElement('canvas'); cv.width = cv.height = T;
+  const x = cv.getContext('2d'); x.fillStyle = col; x.beginPath();
+  const rr = T * (shape === 'round' ? 0.38 : 0.4);
+  if (shape === 'round') x.arc(T / 2, T / 2, rr, 0, J.TAU); else x.rect(T / 2 - rr, T / 2 - rr, rr * 2, rr * 2);
+  x.fill();
+  if (_dmGrid.size > 24) _dmGrid.clear();
+  t = { cv, T }; _dmGrid.set(key, t);
+  return t;
+};
+const dotSample = (mt, font, D, lead) => {
+  const key = mt + '|' + font + '|' + D + '|' + lead;
+  let r = _dm.get(key);
+  if (r) return r;
+  const SS = 4, fpx = D * SS * 0.94;
+  const lay = J.layoutText({ text: mt, font, size: fpx, lead });
+  const cols = Math.ceil(lay.W / SS) + 2, rows = Math.ceil(lay.H / SS) + 2;
+  const cw = cols * SS, ch = rows * SS;
+  if (!_dmCv) _dmCv = document.createElement('canvas');
+  const cv = _dmCv; cv.width = cw; cv.height = ch;
+  const x = cv.getContext('2d', { willReadFrequently: true });
+  x.clearRect(0, 0, cw, ch);
+  x.font = J.fontCSS(font, fpx); x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillStyle = '#fff';
+  for (const g of lay) { if (g.ch !== ' ' && g.ch !== '　') x.fillText(g.ch, cw / 2 + g.x, ch / 2 + g.y); }
+  const id = x.getImageData(0, 0, cw, ch).data;
+  const lit = [];
+  for (let r0 = 0; r0 < rows; r0++) for (let c0 = 0; c0 < cols; c0++) {
+    let a = 0;
+    for (let yy = 0; yy < SS; yy++) for (let xx = 0; xx < SS; xx++) a += id[((r0 * SS + yy) * cw + c0 * SS + xx) * 4 + 3];
+    if (a / (SS * SS * 255) > 0.38) lit.push(c0, r0);
+  }
+  r = { cols, rows, lit, fscale: 0.94 * D, D };
+  if (_dm.size > 40) _dm.clear();
+  _dm.set(key, r);
+  return r;
+};
+J.register('layout', 'dotMatrix', {
+  name: 'ドット表示', tags: ['graphic', 'glitch', 'pop'], w: 0.7, treat: false, fits: n => n >= 1 && n <= 12,
+  enterBias: { cut: 2.5, flicker: 1.6, scramble: 0.2, assemble: 0.2, type: 1.2 },
+  plan(rng, cut, st) {
+    return { font: rng.pick(['dot', 'gothic_black', 'dot']), reveal: rng.pick(['sweep', 'sweep', 'scroll', 'random']), panel: rng.chance(0.7), col: rng.pick(['accent', 'accent', 'fg']), shape: rng.pick(['round', 'round', 'square']) };
+  },
+  render(env) {
+    const { W, H, sc, ctx } = env, cut = env.cut, Pm = cut.params, s = cut.seed, M = Math.min(W, H), lt = env.lt;
+    const mt = mainLines(cut.text, W, H, 8, 4);
+    const lines = mt.split('\n'), maxL = Math.max(...lines.map(l => J.glyphCount(l) || 1));
+    const D = J.clamp(Math.floor(W * 0.86 / (maxL * M * 0.011)), 10, 16);
+    const lead = 1.3;
+    const smp = dotSample(mt, Pm.font, D, lead);
+    const p = Math.min(W * 0.88 / smp.cols, H * 0.62 / smp.rows);
+    const gw = smp.cols * p, gh = smp.rows * p, gx = W / 2 - gw / 2, gy = H / 2 - gh / 2;
+    const dark = J.lum(sc.bg) < 0.45;
+    const panel = Pm.panel ? (dark ? J.mix(sc.bg, sc.fg, 0.05) : (J.lum(sc.fg) < J.lum(sc.ink) ? sc.fg : sc.ink)) : sc.bg;
+    const litC = [Pm.col === 'accent' ? sc.accent : sc.fg, sc.accent, sc.fg, sc.accent2, sc.bg].find(c => c && J.contrast(c, panel) >= 2.5) || onCol(sc, panel);
+    const offC = J.mix(panel, litC, 0.13);
+    const out = outK(env), inA = inE(env, 0.3);
+    const rr = p * (Pm.shape === 'round' ? 0.38 : 0.4);
+    const dot = (x, y) => { if (Pm.shape === 'round') { ctx.moveTo(x + rr, y); ctx.arc(x, y, rr, 0, J.TAU); } else ctx.rect(x - rr, y - rr, rr * 2, rr * 2); };
+    if (env.pass !== 'main') return null;          // the LED panel carries no chromatic ghosts (and it keeps the clip cheap)
+    if (out > 0) {
+      if (Pm.panel) { const pd = p * 1.2; env.rrect(gx - pd, gy - pd, gw + pd * 2, gh + pd * 2, p * 1.2, panel, inA * out, false, J.mix(panel, litC, 0.3), Math.max(1, p * 0.12)); }
+      const tile = dotTile(offC, Pm.shape), fr = J.clamp(lt / 0.3);
+      if (fr > 0) {
+        const pat = ctx.createPattern(tile.cv, 'repeat');
+        let ok = true;
+        try { pat.setTransform(new DOMMatrix().translate(gx, gy).scale(p / tile.T)); } catch (e) { ok = false; }
+        if (ok) { ctx.save(); ctx.globalAlpha = inA * out; ctx.fillStyle = pat; ctx.fillRect(gx, gy, gw * fr, gh); ctx.restore(); }
+      }
+    }
+    // lit dots: the lyric drawn through a stencil of its own sampled dot pattern
+    const T = J.clamp(cut.dur * 0.3, 0.25, 0.7), t0 = 0.12;
+    const u = J.clamp((lt - t0) / T);
+    let shift = 0;
+    if (Pm.reveal === 'scroll') shift = Math.round((1 - E.outCubic(u)) * smp.cols);
+    const front = Pm.reveal === 'sweep' ? u * (smp.cols + 4) - 2 : 1e9;
+    const L = smp.lit;
+    ctx.save(); ctx.beginPath();
+    let any = false;
+    for (let k = 0; k < L.length; k += 2) {
+      const c = L[k] + shift, r = L[k + 1];
+      if (c >= smp.cols || c > front) continue;
+      if (Pm.reveal === 'random' && J.r(s, L[k], r, 7) > u * 1.05) continue;
+      dot(gx + (c + 0.5) * p, gy + (r + 0.5) * p); any = true;
+    }
+    if (!any) ctx.rect(-10, -10, 1, 1);
+    ctx.clip();
+    const fsz = smp.fscale * p;
+    const bb = J.mainDraw(env, { text: mt, font: Pm.font, size: fsz, x: W / 2 + shift * p, y: H / 2, lead, color: litC, stroke: p * 0.9, strokeColor: litC, strokeUnder: true, noHold: true, ghost: false, mi: miAt(env, t0) });
+    ctx.restore();
+    // bright scan column at the sweep front
+    if (Pm.reveal === 'sweep' && u > 0 && u < 1) {
+      const fc = Math.floor(front);
+      ctx.save(); ctx.globalAlpha = 0.9 * out; ctx.fillStyle = sc.fg; ctx.beginPath();
+      for (let k = 0; k < L.length; k += 2) if (L[k] === fc) dot(gx + (L[k] + 0.5) * p, gy + (L[k + 1] + 0.5) * p);
+      ctx.fill(); ctx.restore();
+    }
+    return bb ? bbRect(gx, gy, gx + gw, gy + gh) : null;
+  },
+}, P);
+
+/* ================================================================== 21 depthStack — 奥行き重ね */
+J.register('layout', 'depthStack', {
+  name: '奥行き重ね', tags: ['graphic', 'emotional', 'glitch'], w: 1, emph: 1.3, fits: n => n >= 1 && n <= 12,
+  plan(rng, cut, st) {
+    const a = rng.pick([-150, -120, -60, -30, 30, 60, 120, 150, -90, 90]) + rng.range(-12, 12);
+    return { font: rng.pick(fontsOf(st, ['display', 'serif'])), ang: a, copies: rng.int(5, 8), dist: rng.range(0.42, 0.62), style: rng.pick(['outline', 'outline', 'dim', 'lines']), sway: rng.chance(0.7) };
+  },
+  render(env) {
+    const { W, H, sc } = env, cut = env.cut, Pm = cut.params, M = Math.min(W, H), lt = env.lt;
+    const mt = mainLines(cut.text, W, H, 9, 5);
+    const size = Math.min(J.fitSize(mt, Pm.font, W * 0.66, H * 0.3, { track: 0.03, lead: 1.1 }), H * 0.2);
+    const a = Pm.ang * J.DEG, dx = Math.cos(a), dy = Math.sin(a);
+    const cx = W / 2 - dx * M * 0.05, cy = H / 2 - dy * M * 0.05;
+    let vx = cx + dx * M * Pm.dist, vy = cy + dy * M * Pm.dist;
+    if (Pm.sway) { vx += Math.sin(env.ltb * 0.7) * M * 0.05; vy += Math.cos(env.ltb * 0.55) * M * 0.035; }
+    const N = Pm.copies, e = E.outCubic(J.clamp(lt / 0.7)), out = 1 - E.inCubic(env.pOut);
+    const depth = e * out;
+    const mm = J.measure({ text: mt, font: Pm.font, size, track: 0.03, lead: 1.1 });
+    if (Pm.style === 'lines' && depth > 0.01) {
+      const sN = 1 / (1 + N * 0.26 * depth);
+      for (const [ox, oy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+        const x0 = cx + ox * mm.w / 2, y0 = cy + oy * mm.h / 2;
+        const x1 = J.lerp(cx, vx, 1 - sN) + ox * mm.w / 2 * sN, y1 = J.lerp(cy, vy, 1 - sN) + oy * mm.h / 2 * sN;
+        env.line([[x0, y0], [x1, y1]], sc.sub, Math.max(1, M * 0.0013), 0.5 * out, false);
+      }
+    }
+    for (let k = N; k >= 1; k--) {
+      const s1 = 1 / (1 + k * 0.26 * depth);
+      if (depth <= 0.001) break;
+      const x = J.lerp(cx, vx, 1 - s1), y = J.lerp(cy, vy, 1 - s1);
+      const f = k / N;
+      const it = { text: mt, font: Pm.font, size: size * s1, x, y, track: 0.03, lead: 1.1, ghost: false };
+      if (Pm.style === 'dim') Object.assign(it, { color: J.mix(sc.bg, sc.sub, 0.55 - 0.4 * f), alpha: out });
+      else Object.assign(it, { fill: false, stroke: Math.max(1, size * s1 * 0.014), strokeColor: k === 1 ? sc.accent : sc.sub, alpha: (0.85 - 0.6 * f) * out });
+      env.draw(it);
+    }
+    return J.mainDraw(env, { text: mt, font: Pm.font, size, x: cx, y: cy, track: 0.03, lead: 1.1, color: sc.fg });
+  },
+}, P);
+
+/* ================================================================== 22 typeSpecimen — 書体見本 */
+const SPEC_FONTS = ['gothic_black', 'mincho', 'round', 'dot', 'brush', 'pop', 'dela', 'tokumin', 'zenkaku', 'gothic_light', 'mincho_black', 'sansui', 'mincho_light'];
+J.register('layout', 'typeSpecimen', {
+  name: '書体見本', tags: ['editorial', 'graphic'], w: 0.8, fits: n => n >= 1 && n <= 8,
+  plan(rng, cut, st) {
+    const main = rng.pick(fontsOf(st, ['display', 'serif']));
+    const pool = SPEC_FONTS.filter(k => k !== main && J.FONTS[k]);
+    for (let i = pool.length - 1; i > 0; i--) { const j = rng.int(0, i); [pool[i], pool[j]] = [pool[j], pool[i]]; }
+    const port = cut.H > cut.W;
+    return { main, fonts: pool.slice(0, 6), grid: port ? 'list' : rng.pick(['g2', 'g3', 'list']), num: rng.int(1, 30) };
+  },
+  render(env) {
+    const { W, H, sc, ctx } = env, cut = env.cut, Pm = cut.params, M = Math.min(W, H), lt = env.lt;
+    const txt = String(cut.text).trim();
+    const out = outK(env);
+    const lw = Math.max(1, M * 0.0014);
+    const cap = J.clamp(M * 0.017, 11, 24);
+    const mono = monoF(env);
+    const cells = [];                 // {x, y, w, h, font, main}
+    const mx = W * 0.07, my = H * 0.1, gw = W - mx * 2, gh = H - my * 2;
+    if (Pm.grid === 'g2') {
+      const g = M * 0.02, cw = (gw - g) / 2, ch = (gh - g) / 2;
+      for (let i = 0; i < 4; i++) cells.push({ x: mx + (i % 2) * (cw + g), y: my + Math.floor(i / 2) * (ch + g), w: cw, h: ch, font: i === 0 ? Pm.main : Pm.fonts[i - 1], main: i === 0 });
+    } else if (Pm.grid === 'g3') {
+      const g = M * 0.018, cw = (gw - g * 2) / 3, ch = (gh - g * 2) / 3;
+      cells.push({ x: mx, y: my, w: cw * 2 + g, h: ch * 2 + g, font: Pm.main, main: true });
+      const rest = [[2, 0], [2, 1], [0, 2], [1, 2], [2, 2]];
+      rest.forEach(([c, r], i) => cells.push({ x: mx + c * (cw + g), y: my + r * (ch + g), w: cw, h: ch, font: Pm.fonts[i], main: false }));
+    } else {
+      const rowsN = W < H ? 5 : 4;
+      const hs = [2.2]; for (let i = 1; i < rowsN; i++) hs.push(1);
+      const tot = hs.reduce((a2, b) => a2 + b, 0);
+      let y = my;
+      hs.forEach((hh, i) => { const h = gh * hh / tot; cells.push({ x: mx, y, w: gw, h, font: i === 0 ? Pm.main : Pm.fonts[i - 1], main: i === 0 }); y += h; });
+    }
+    let bb = null;
+    cells.forEach((c, i) => {
+      const d = 0.06 + i * 0.07;
+      const e = E.outCubic(J.clamp((lt - d) / 0.4)) * out;
+      if (e <= 0) return;
+      // rule on top of each cell + caption
+      env.line([[c.x, c.y], [c.x + c.w * E.outExpo(J.clamp((lt - d) / 0.5)), c.y]], c.main ? sc.accent : sc.sub, c.main ? lw * 3 : lw, (c.main ? 1 : 0.6) * out, false);
+      const F = (J.FONTS[c.font] && J.faceOf ? J.faceOf(c.font) : J.FONTS[c.font]) || {};   // the face actually drawn (lyric language)
+      const label = `${String(Pm.num + i).padStart(2, '0')}  ${(F.name || F.label || c.font).toUpperCase()}  ${F.weight || ''}`;
+      env.draw({ text: label, font: mono, size: cap, align: 'left', track: 0.08, x: c.x, y: c.y + cap * 1.1, color: c.main ? sc.accent : sc.sub, alpha: e, ghost: false });
+      const list = Pm.grid === 'list';
+      const tw = list ? c.w * (c.main ? 1 : 0.8) : c.w * 0.9, th = c.h - cap * (list ? 1.8 : 2.8);
+      const fsz = Math.min(J.fitSize(txt, c.font, tw, th * (list ? 0.78 : 0.7), { track: 0.02 }), c.main ? H * 0.3 : H * 0.14);
+      const it = { text: txt, font: c.font, size: fsz, track: 0.02, x: list ? c.x : c.x + c.w / 2, y: c.y + cap * (list ? 1.8 : 2.2) + th / 2, align: list ? 'left' : 'center', color: sc.fg };
+      if (list && !c.main) { it.x = c.x + c.w * 0.2; it.y = c.y + c.h / 2 + cap * 0.3; }
+      if (c.main) bb = J.mainDraw(env, it);
+      else env.draw(Object.assign(it, { color: sc.sub, alpha: e * 0.9, y: it.y + (1 - e) * cap * 1.5, ghost: false }));
+    });
+    return bb;
+  },
+}, P);
+
+/* ================================================================== 23 kanjiFocus — 一字強調 */
+J.register('layout', 'kanjiFocus', {
+  name: '一字強調', tags: ['emotional', 'editorial', 'calm'], w: 1, emph: 1.6, fits: n => n >= 2 && n <= 16,
+  plan(rng, cut, st) {
+    return { font: rng.pick(fontsOf(st, ['display', 'serif'])), fs: rng.pick(fontsOf(st, ['serif', 'display', 'body'])), mode: rng.pick(['dim', 'outline', 'tint']), pos: rng.pick(['center', 'side', 'side']), low: rng.chance(0.45), dots: rng.chance(0.7), dir: rng.pick([1, -1]) };
+  },
+  render(env) {
+    const { W, H, sc } = env, cut = env.cut, Pm = cut.params, M = Math.min(W, H), lt = env.lt;
+    const port = W < H;
+    const raw = String(cut.text).trim();
+    const chs = [...raw];
+    let fi = chs.findIndex(c => J.isKanji(c));
+    if (fi < 0) fi = chs.findIndex(c => c.trim() && !J.isPunct(c) && !J.isSmallKana(c));
+    if (fi < 0) fi = 0;
+    const fch = chs[fi];
+    // the huge background glyph
+    const big = port ? W * 1.05 : H * 1.02;
+    const side = !port && Pm.pos === 'side';
+    const bx = side ? W / 2 + Pm.dir * W * 0.2 : W / 2, by = H / 2;
+    const u = J.clamp(lt / Math.max(0.5, cut.dur));
+    const e = E.outCubic(J.clamp(lt / 0.8)), out = outK(env);
+    const sz = big * (1.08 - 0.08 * E.outCubic(u)) * (1 + 0.04 * E.inCubic(env.pOut));
+    const bi = { text: fch, font: Pm.font, size: sz, x: bx, y: by, ghost: false, alpha: e * out };
+    if (Pm.mode === 'dim') bi.color = J.mix(sc.bg, sc.fg, 0.13);
+    else if (Pm.mode === 'tint') bi.color = J.mix(sc.bg, sc.accent, 0.22);
+    else Object.assign(bi, { fill: false, stroke: Math.max(1.2, sz * 0.004), strokeColor: sc.sub, alpha: e * out * 0.7 });
+    env.draw(bi);
+    // the full lyric, small, over it
+    const mt = mainLines(raw, W, H, 16, 8);
+    const base = { text: mt, font: Pm.fs, x: side ? W / 2 - Pm.dir * W * 0.12 : W / 2, y: Pm.low ? H * 0.74 : H / 2, track: 0.14, lead: 1.5 };
+    base.size = Math.min(J.fitSize(mt, Pm.fs, side ? W * 0.44 : W * 0.7, H * 0.2, base), M * 0.075);
+    const gl = glyphPts(base);
+    let bb = null;
+    let k = 0;
+    gl.forEach((g, i) => {
+      const isF = i === fi - [...raw.slice(0, fi)].filter(c => c === ' ' || c === '　').length;
+      bb = U(bb, J.mainDraw(env, { text: g.ch, font: Pm.fs, size: base.size, x: g.x, y: g.y, color: isF ? sc.accent : sc.fg, mi: i * 0.6 }));
+      if (isF && Pm.dots) {
+        const q = E.outBack(J.clamp((lt - 0.35) / 0.25), 2) * out;
+        env.circle(g.x, g.y - base.size * 0.78, base.size * 0.075 * q, sc.accent, null, 0, 1, true);
+      }
+      k++;
+    });
+    if (bb) {
+      const le = E.outExpo(J.clamp((lt - 0.2) / 0.6)) * out;
+      const y = bb.y1 + base.size * 0.7, x0 = bb.x0, x1 = bb.x1;
+      env.line([[x0, y], [J.lerp(x0, x1, le), y]], sc.sub, Math.max(1, M * 0.0013), 0.6, false);
+    }
+    return bb;
+  },
+}, P);
+
+/* ================================================================== 24 halfVertical — 縦横混植 */
+J.register('layout', 'halfVertical', {
+  name: '縦横混植', tags: ['editorial', 'graphic'], w: 1, fits: n => n >= 3 && n <= 14,
+  plan(rng, cut, st) {
+    return { font: rng.pick(fontsOf(st, ['display', 'serif'])), shape: rng.pick(['rowCol', 'rowCol', 'colRow']), guide: rng.pick(['bracket', 'tick', 'bracket']) };
+  },
+  render(env) {
+    const { W, H, sc } = env, cut = env.cut, Pm = cut.params, M = Math.min(W, H), lt = env.lt;
+    const txt = String(cut.text).trim().replace(/[\s\u3000]+/g, ' '), arr = [...txt], n = arr.length;
+    const rowCol = Pm.shape === 'rowCol', port = W < H;
+    // the arm that runs along the long side of the frame gets more glyphs; break at a natural boundary near that point
+    const tgt = n * (port ? (rowCol ? 0.38 : 0.62) : (rowCol ? 0.6 : 0.4));
+    const segB = new Set(); let acc = 0;
+    for (const g of (J.segments(txt) || [])) { acc += [...g].length; segB.add(acc); }
+    let cutAt = Math.max(1, Math.round(tgt)), bs = -1e9;
+    for (let k = 1; k < n; k++) {
+      const pa = arr[k - 1], pb = arr[k];
+      let sc0 = -Math.abs(k - tgt) * 1.2;
+      if (segB.has(k)) sc0 += 2;
+      if (pa === ' ' || pb === ' ') sc0 += 3;
+      if (J.isSmallKana(pb) || J.isPunct(pb) || pb === 'ー') sc0 -= 8;
+      if (J.isSmallKana(pa)) sc0 -= 3;
+      if (J.isHira(pa) && !J.isHira(pb)) sc0 += 1.5;
+      if (sc0 > bs) { bs = sc0; cutAt = k; }
+    }
+    const A = arr.slice(0, cutAt).join('').trim() || arr[0], B = arr.slice(cutAt).join('').trim() || '';
+    const tr = 0.06;
+    const mA = J.measure({ text: A, font: Pm.font, size: 100, track: tr, vertical: !rowCol });
+    const mB = J.measure({ text: B, font: Pm.font, size: 100, track: tr, vertical: rowCol });
+    // extent in 'size' units
+    const wU = rowCol ? mA.w / 100 : 1.25 + mB.w / 100;
+    const hU = rowCol ? 1.25 + mB.h / 100 : mA.h / 100;
+    const size = Math.min(W * 0.82 / wU, H * 0.8 / hU, M * 0.26);
+    const x0 = W / 2 - wU * size / 2, y0 = H / 2 - hU * size / 2;
+    let bb = null;
+    const out = outK(env);
+    let corner;
+    if (rowCol) {
+      const itA = { text: A, font: Pm.font, size, x: x0, y: y0 + size / 2, align: 'left', track: tr, color: sc.fg, mi: 0 };
+      const gA = glyphPts(itA), last = gA[gA.length - 1] || { x: x0 + size / 2 };
+      bb = U(bb, J.mainDraw(env, itA));
+      if (B) bb = U(bb, J.mainDraw(env, { text: B, font: Pm.font, size, x: last.x, y: y0 + size * 1.25, vertical: true, align: 'left', track: tr, color: sc.fg, mi: 3 }));
+      corner = [last.x, y0 + size / 2];
+    } else {
+      const itA = { text: A, font: Pm.font, size, x: x0 + size / 2, y: y0, vertical: true, align: 'left', track: tr, color: sc.fg, mi: 0 };
+      const gA = glyphPts(itA), last = gA[gA.length - 1] || { y: y0 + size / 2 };
+      bb = U(bb, J.mainDraw(env, itA));
+      if (B) bb = U(bb, J.mainDraw(env, { text: B, font: Pm.font, size, x: x0 + size * 1.25, y: last.y, align: 'left', track: tr, color: sc.fg, mi: 3 }));
+      corner = [x0 + size / 2, last.y];
+    }
+    // thin guide hugging the outside of the corner
+    const g = size * 0.42, lw = Math.max(1.2, M * 0.0016);
+    const le = E.outCubic(J.clamp((lt - 0.15) / 0.7)) * out;
+    if (Pm.guide === 'bracket' && le > 0) {
+      const pts = rowCol
+        ? [[x0 - g * 0.3, y0 - g * 0.55], [corner[0] + size / 2 + g * 0.55, y0 - g * 0.55], [corner[0] + size / 2 + g * 0.55, y0 + hU * size + g * 0.3]]
+        : [[x0 - g * 0.55, y0 - g * 0.3], [x0 - g * 0.55, corner[1] + size / 2 + g * 0.55], [x0 + wU * size + g * 0.3, corner[1] + size / 2 + g * 0.55]];
+      env.polyPartial(pts, le, sc.sub, lw, 0.8, false);
+    }
+    const q = E.outBack(J.clamp((lt - 0.3) / 0.25), 2) * out;
+    if (q > 0) {
+      const cs = size * 0.12;
+      const px = rowCol ? corner[0] + size / 2 + g * 0.55 : x0 - g * 0.55, py = rowCol ? y0 - g * 0.55 : corner[1] + size / 2 + g * 0.55;
+      env.rect(px - cs / 2 * q, py - cs / 2 * q, cs * q, cs * q, sc.accent, 1, true);
+    }
+    return bb;
+  },
+}, P);
+
+/* ================================================================== 25 curtain — 幕 */
+J.register('layout', 'curtain', {
+  name: '幕', tags: ['emotional', 'pop', 'graphic'], w: 0.9, emph: 1.4, fits: n => n >= 1 && n <= 16,
+  plan(rng, cut, st) {
+    return { font: rng.pick(fontsOf(st, ['display', 'serif'])), variant: rng.pick(['side', 'side', 'shutter', 'rise']), col: rng.pick(['velvet', 'velvet', 'accent', 'ink']), drape: rng.chance(0.7), pleats: rng.chance(0.75) };
+  },
+  render(env) {
+    const { W, H, sc, ctx } = env, cut = env.cut, Pm = cut.params, M = Math.min(W, H), lt = env.lt;
+    const mt = mainLines(cut.text, W, H, 10, 5);
+    const size = Math.min(J.fitSize(mt, Pm.font, W * (Pm.drape && Pm.variant === 'side' ? 0.7 : 0.8), H * (Pm.variant === 'shutter' ? 0.34 : 0.44), { track: 0.05, lead: 1.15 }), H * 0.2);
+    const t0 = 0.02, T = J.clamp(cut.dur * 0.16, 0.22, 0.48);
+    const bb = J.mainDraw(env, { text: mt, font: Pm.font, size, x: W / 2, y: H / 2, track: 0.05, lead: 1.15, color: sc.fg, mi: miAt(env, t0 + T * 0.25) });
+    const open = E.inOutCubic(J.clamp((lt - t0) / T)) * (1 - E.inOutCubic(env.pOut));
+    const dark = J.lum(sc.bg) < 0.45;
+    const panel = Pm.col === 'velvet' ? J.mix(sc.bg, sc.accent, dark ? 0.38 : 0.6) : plateCol(sc, Pm.col === 'accent' ? [sc.accent, sc.ink] : [sc.ink, sc.accent]);
+    const shade = J.mix(panel, sc.bg, 0.22), lite = J.mix(panel, onCol(sc, panel), 0.12);
+    const moving = false;              // big moving panels: no chromatic ghosts
+    const lw = Math.max(1, M * 0.002);
+    const pleat = (x0, x1, y0, y1, k) => {       // vertical folds, compressing with the panel width
+      if (!Pm.pleats || env.pass !== 'main') return;
+      const m = 7, w = x1 - x0;
+      if (w < 4) return;
+      for (let i = 1; i < m; i++) { const x = x0 + w * i / m; env.rect(x - lw * 1.5, y0, lw * 3, y1 - y0, i % 2 ? shade : lite, 0.55 * k, false); }
+    };
+    if (Pm.variant === 'side') {
+      const rest = Pm.drape ? W * 0.075 : -W * 0.02;
+      const xl = J.lerp(W / 2, rest, open), xr = J.lerp(W / 2, W - rest, open);
+      const bulge = Math.sin(Math.PI * J.clamp(open)) * W * 0.02;
+      const L = [[-5, -5], [xl, -5], [xl + bulge, H * 0.5], [xl, H + 5], [-5, H + 5]];
+      const R = [[W + 5, -5], [xr, -5], [xr - bulge, H * 0.5], [xr, H + 5], [W + 5, H + 5]];
+      env.poly(L, panel, 1, moving); env.poly(R, panel, 1, moving);
+      pleat(0, xl, 0, H, 1); pleat(xr, W, 0, H, 1);
+      if (Pm.drape && open > 0.5) {         // tie-backs
+        const q = J.clamp((open - 0.5) * 2);
+        env.rect(xl - W * 0.012, H * 0.62, W * 0.012 + 2, H * 0.018, sc.accent === panel ? sc.fg : sc.accent, q, false);
+        env.rect(xr - 2, H * 0.62, W * 0.012 + 2, H * 0.018, sc.accent === panel ? sc.fg : sc.accent, q, false);
+      }
+    } else if (Pm.variant === 'shutter') {
+      const rest = Pm.drape ? H * 0.12 : -H * 0.02;
+      const yt = J.lerp(H / 2, rest, open), yb = J.lerp(H / 2, H - rest, open);
+      env.rect(-5, -5, W + 10, yt + 5, panel, 1, moving);
+      env.rect(-5, yb, W + 10, H - yb + 5, panel, 1, moving);
+      if (Pm.drape && open > 0.9) {
+        const fs = J.clamp(H * 0.018, 11, 22), a = J.clamp((open - 0.9) * 10);
+        env.draw({ text: `${String((cut.line | 0) + 1).padStart(2, '0')} ／ ${J.fmtTime(cut.start)}`, font: monoF(env), size: fs, track: 0.3, align: 'left', x: W * 0.05, y: yt / 2, color: onCol(sc, panel), alpha: a, ghost: false });
+      }
+    } else {
+      // theatre curtain rising, leaving a scalloped valance
+      const rest = Pm.drape ? H * 0.1 : -H * 0.05;
+      const yb = J.lerp(H + 5, rest, open);
+      const m = 9, sw = W / m, dip = Math.min(H * 0.035, Math.max(0, yb) * 0.5);
+      const pts = [[-5, -5], [W + 5, -5], [W + 5, yb]];
+      for (let i = m; i >= 0; i--) { pts.push([i * sw, yb]); if (i > 0) pts.push([i * sw - sw / 2, yb + dip]); }
+      env.blob ? env.poly(pts, panel, 1, moving) : null;
+      pleat(0, W, 0, Math.max(0, yb), 1);
+    }
+    return bb;
+  },
+}, P);
+
+/* ================================================================== 26 equalizer — イコライザー */
+J.register('layout', 'equalizer', {
+  name: 'イコライザー', tags: ['pop', 'graphic', 'glitch'], w: 0.8, portrait: 0.9, fits: n => n >= 1 && n <= 12,
+  enterBias: { cut: 1.5, pop: 1.3, drop: 1.2, slice: 0.4, wipe: 0.5 },
+  plan(rng, cut, st) {
+    return { font: rng.pick(fontsOf(st, ['display'])), style: rng.pick(['bars', 'blocks', 'blocks', 'mirror']), thin: rng.pick([0, 2, 3]), peaks: rng.chance(0.7), col: rng.pick(['accent', 'accent', 'duo', 'fg']), tempo: rng.range(0.42, 0.55) };
+  },
+  render(env) {
+    const { W, H, sc } = env, cut = env.cut, Pm = cut.params, s = cut.seed, M = Math.min(W, H), lt = env.lt;
+    const chs = slotsOf(cut.text), n = chs.length;
+    if (!n) return null;
+    const port = W < H;
+    const rows = port && n > 6 ? 2 : 1, per = Math.ceil(n / rows);
+    const sw = W * 0.86 / per;
+    const size = Math.min(sw * 0.78, H * (rows > 1 ? 0.1 : 0.14));
+    const bw = Math.min(sw * 0.6, size * 1.15);
+    const e = inE(env, 0.45), out = outK(env);
+    const colA = plateCol(sc, [sc.accent, sc.fg]), colB = plateCol(sc, [sc.accent2, sc.sub, sc.fg]);
+    // level of band x (continuous index) at time t
+    const level = (x, t) => {
+      let v = 0.5 + 0.5 * J.noise1(t * 3.1 + x * 0.83, s);
+      v = 0.25 + 0.6 * v;
+      let pulse;
+      if (env.beat && env.beat.len > 0.2) pulse = Math.exp(-env.beat.since * 7) * (0.4 + 0.6 * J.r(s, env.beat.index, Math.round(x * 3)));
+      else { const k = Math.floor(t / Pm.tempo), ph = t - k * Pm.tempo; pulse = Math.exp(-ph * 7) * (0.3 + 0.7 * J.r(s, k, Math.round(x * 3))); }
+      v = v * 0.75 + pulse * 0.45;
+      if (env.energy != null) v = v * (0.45 + 0.75 * env.energy);
+      return J.clamp(v, 0.06, 1);
+    };
+    const lw = Math.max(1, M * 0.0016);
+    let bb = null;
+    for (let r = 0; r < rows; r++) {
+      const cnt = Math.min(per, n - r * per);
+      const yb = rows > 1 ? (r ? H * 0.84 : H * 0.47) : H * 0.74;
+      const hmax = (rows > 1 ? H * 0.26 : H * 0.44) - size * 0.4;
+      const x0 = W / 2 - cnt * sw / 2;
+      env.line([[x0 - sw * 0.2, yb], [x0 - sw * 0.2 + (cnt * sw + sw * 0.4) * e, yb]], sc.sub, lw, 0.7 * out, false);
+      const drawBar = (x, w, h, col, a) => {
+        if (h <= 0.5) return;
+        if (Pm.style === 'blocks') {
+          const seg = Math.max(4, sw * 0.14), gap = seg * 0.28, m = Math.floor(h / seg);
+          for (let k = 0; k < m; k++) env.rect(x - w / 2, yb - (k + 1) * seg + gap / 2, w, seg - gap, k > hmax / seg * 0.72 ? colB : col, a, false);
+        } else env.rect(x - w / 2, yb - h, w, h, col, a, false);
+        if (Pm.style === 'mirror') env.rect(x - w / 2, yb + lw * 2, w, h * 0.35, col, a * 0.22, false);
+      };
+      // thin spectrum bars between the lettered ones
+      if (Pm.thin) for (let j = 0; j <= cnt; j++) for (let q = 1; q <= Pm.thin; q++) {
+        if (j === cnt && q > 0) break;
+        const xi = j + q / (Pm.thin + 1);
+        const x = x0 + xi * sw;
+        drawBar(x, sw * 0.06, hmax * 0.8 * level(xi + r * 7 + 0.5, env.ltb) * e * out, sc.sub, 0.55);
+      }
+      for (let j = 0; j < cnt; j++) {
+        const i = r * per + j;
+        if (chs[i] === ' ') continue;
+        const x = x0 + (j + 0.5) * sw;
+        const lv = level(j + 0.5 + r * 7, env.ltb);
+        const h = hmax * lv * e * out;
+        const col = Pm.col === 'duo' ? (j % 2 ? colB : colA) : Pm.col === 'fg' ? sc.fg : colA;
+        drawBar(x, bw, h, col, Pm.col === 'fg' ? 0.35 : 0.9);
+        if (Pm.peaks) {
+          let pk = 0;
+          for (let k = 0; k < 6; k++) { const tau = k * 0.1; pk = Math.max(pk, level(j + 0.5 + r * 7, env.ltb - tau) - tau * 0.55); }
+          const ph = hmax * pk * e * out;
+          env.rect(x - bw / 2, yb - ph - Math.max(3, sw * 0.05) - sw * 0.04, bw, Math.max(3, sw * 0.05), sc.fg, 0.9 * out * e, false);
+        }
+        bb = U(bb, J.mainDraw(env, { text: chs[i], font: Pm.font, size, x, y: yb - h - size * 0.62 - (Pm.peaks ? sw * 0.1 : 0), color: sc.fg, mi: i }));
+      }
+    }
+    return bb;
+  },
+}, P);
+
+/* ================================================================== 27 tape — テープ */
+const tapePath = (ctx, L, h, seed, k) => {       // strip from x=0..L with torn ends
+  const m = 7, tooth = h * 0.09;
+  ctx.beginPath(); ctx.moveTo(0, -h / 2);
+  ctx.lineTo(L, -h / 2);
+  for (let i = 1; i <= m; i++) ctx.lineTo(L + (i % 2 ? tooth : -tooth * 0.3) * (0.6 + 0.8 * J.r(seed, k, i, 1)), -h / 2 + h * i / m);
+  ctx.lineTo(0, h / 2);
+  for (let i = m - 1; i >= 1; i--) ctx.lineTo((i % 2 ? -tooth : tooth * 0.3) * (0.6 + 0.8 * J.r(seed, k, i, 2)), -h / 2 + h * i / m);
+  ctx.closePath();
+};
+J.register('layout', 'tape', {
+  name: 'テープ', tags: ['pop', 'editorial', 'graphic'], w: 1, treat: 'safe', fits: n => n >= 1 && n <= 16,
+  plan(rng, cut, st) {
+    const n = cut.n, port = cut.H > cut.W;
+    return {
+      font: rng.pick(fontsOf(st, ['display', 'body'])), fs: rng.pick(fontsOf(st, ['body', 'serif'])),
+      variant: n > 9 || (port && n > 5) ? rng.pick(['stack', 'stack', 'single']) : rng.pick(['single', 'cross', 'stack']),
+      ang: rng.range(4, 11) * rng.pick([1, -1]), col: rng.pick(['accent', 'ink', 'accent']), piece: rng.chance(0.75), lines: rng.chance(0.6),
+    };
+  },
+  render(env) {
+    const { W, H, sc, ctx } = env, cut = env.cut, Pm = cut.params, s = cut.seed, M = Math.min(W, H), lt = env.lt;
+    const port = W < H, out = outK(env);
+    const dark = J.lum(sc.bg) < 0.45;
+    const tapeC = plateCol(sc, Pm.col === 'accent' ? [sc.accent, sc.ink] : [sc.ink, sc.accent]);
+    const tapeC2 = Pm.col === 'accent' ? plateCol(sc, [sc.ink, sc.fg]) : plateCol(sc, [sc.accent, sc.fg]);
+    const txtC = onCol(sc, tapeC);
+    const strip = (x, y, ang, L, h, col, k, t0, dur, content) => {
+      const u = E.outCubic(J.clamp((lt - t0) / dur));
+      if (u <= 0) return null;
+      const vis = L * u;
+      ctx.save(); ctx.translate(x, y); ctx.rotate(ang * J.DEG); ctx.translate(-L / 2, 0);
+      if (env.pass === 'main') {
+        ctx.save(); ctx.beginPath(); ctx.rect(-h, -h, vis + h * (u >= 1 ? 2 : 0), h * 2); ctx.clip();
+        tapePath(ctx, L, h, s, k);
+        ctx.globalAlpha = 0.9 * out; ctx.fillStyle = col; ctx.fill();
+        if (Pm.lines) { ctx.globalAlpha = 0.07 * out; ctx.fillStyle = onCol(sc, col); for (let j = 1; j < 6; j++) ctx.fillRect(0, -h / 2 + h * j / 6, L, Math.max(1, h * 0.012)); }
+        ctx.globalAlpha = 0.12 * out; ctx.fillStyle = dark ? '#000000' : '#FFFFFF'; ctx.fillRect(0, -h / 2, L, h * 0.08); ctx.fillRect(0, h / 2 - h * 0.08, L, h * 0.08);
+        ctx.restore();
+      }
+      let r = null;
+      if (content) {
+        ctx.save(); ctx.beginPath(); ctx.rect(-h, -h * 2, vis + h * (u >= 1 ? 2 : 0), h * 4); ctx.clip();
+        r = content(L / 2, 0);
+        ctx.restore();
+      }
+      ctx.restore();
+      return r;
+    };
+    let bb = null;
+    const txt = String(cut.text).trim();
+    if (Pm.variant === 'stack') {
+      let parts = (cut.words && cut.words.length > 1 ? cut.words : [txt]).map(p => p.trim()).filter(Boolean);
+      if (parts.length > 4) { const k = Math.ceil(parts.length / 4); const q = []; for (let i = 0; i < parts.length; i += k) q.push(parts.slice(i, i + k).join('')); parts = q; }
+      if (parts.length === 1 && J.glyphCount(txt) > (port ? 5 : 9)) parts = J.splitLines(txt, Math.ceil(J.glyphCount(txt) / 2)).split('\n');
+      const np = parts.length;
+      const longest = parts.reduce((a, p) => Math.max(a, J.measure({ text: p, font: Pm.font, size: 100, track: 0.05 }).w / 100), 1);
+      const size = Math.min(W * 0.72 / longest, H * 0.62 / (np * 1.75), M * 0.17);
+      const h = size * 1.5;
+      parts.forEach((p, i) => {
+        const m = J.measure({ text: p, font: Pm.font, size, track: 0.05 });
+        const L = m.w + size * 1.2;
+        const y = H / 2 + (i - (np - 1) / 2) * h * 1.12;
+        const x = W / 2 + J.rs(s, i, 3) * W * 0.05;
+        const ang = (i % 2 ? -1 : 1) * Math.abs(Pm.ang) * 0.45 + J.rs(s, i, 4) * 1.5;
+        const r = strip(x, y, ang, L, h, i % 3 === 1 ? tapeC2 : tapeC, i, 0.03 + i * 0.12, 0.3, (cx2, cy2) => J.mainDraw(env, { text: p, font: Pm.font, size, x: cx2, y: cy2, track: 0.05, color: onCol(sc, i % 3 === 1 ? tapeC2 : tapeC), noHold: plateHold(env), mi: miAt(env, 0.05 + i * 0.12) }));
+        if (r) bb = U(bb, bbRect(x - L / 2, y - h / 2, x + L / 2, y + h / 2));
+      });
+      return bb;
+    }
+    const mt = mainLines(txt, W, H, 11, 6);
+    const size = Math.min(J.fitSize(mt, Pm.font, W * 0.7, H * 0.3, { track: 0.05, lead: 1.15 }), H * 0.17);
+    const mm = J.measure({ text: mt, font: Pm.font, size, track: 0.05, lead: 1.15 });
+    const L = mm.w + size * 1.6, h = mm.h + size * 0.75;
+    if (Pm.variant === 'cross') {
+      const unit = String(cut.lineText || cut.text).replace(/\s+/g, ' ').trim();
+      const fs = h * 0.26;
+      const L2 = Math.min(Math.hypot(W, H) * 0.9, J.measure({ text: unit, font: Pm.fs, size: fs, track: 0.1 }).w * 1.3 + fs * 6);
+      strip(W / 2 + L * 0.15, H / 2 + h * 0.1, -Pm.ang * 2.4, L2, h * 0.5, tapeC2, 9, 0.0, 0.4, (cx2, cy2) => env.draw({ text: unit, font: Pm.fs, size: fs, track: 0.1, x: cx2, y: cy2, color: onCol(sc, tapeC2), alpha: out, ghost: false }));
+    }
+    const r = strip(W / 2, H / 2, Pm.ang, L, h, tapeC, 0, 0.06, 0.34, (cx2, cy2) => J.mainDraw(env, { text: mt, font: Pm.font, size, x: cx2, y: cy2, track: 0.05, lead: 1.15, color: txtC, noHold: plateHold(env), mi: miAt(env, 0.1) }));
+    if (Pm.piece) {
+      const ph = h * 0.42, pl = ph * 2.6;
+      const ex = W / 2 + Math.cos(Pm.ang * J.DEG) * L * 0.5, ey = H / 2 + Math.sin(Pm.ang * J.DEG) * L * 0.5;
+      const rom = romaOf(txt);
+      const lab = rom ? rom.slice(0, 12) : 'No.' + String((cut.line | 0) + 1).padStart(2, '0');
+      strip(ex - ph * 0.3, ey - ph * 0.4, Pm.ang - 38 * Math.sign(Pm.ang || 1), pl, ph, tapeC2, 5, 0.32, 0.18, (cx2, cy2) => env.draw({ text: lab, font: monoF(env), size: Math.min(ph * 0.34, pl * 0.7 / Math.max(3, lab.length) * 1.6), track: 0.12, x: cx2, y: cy2, color: onCol(sc, tapeC2), alpha: out, ghost: false }));
+    }
+    return r ? bbRect(W / 2 - L / 2, H / 2 - h / 2, W / 2 + L / 2, H / 2 + h / 2) : null;
+  },
+}, P);
+
+})();
+
+// src/11p_looks.js
+/* JIZURA pack: looks — text treatments, background graphics, camera moves and post / transition effects */
+(() => {
+'use strict';
+const E = J.E;
+const PK = 'looks';
+const reg = (g, k, d) => J.register(g, k, d, PK);
+const DEG = J.DEG, TAU = J.TAU, clamp = J.clamp;
+
+/* ================= colour helpers ================= */
+const ctr = (a, b) => J.contrast(a, b);
+const isDark = c => J.lum(c) < 0.45;
+const firstOK = (list, test, fb) => { for (const c of list) if (c && test(c)) return c; return fb; };
+const best = (list, against) => { let b = list[0], bv = -1; for (const c of list) { if (!c) continue; const v = ctr(c, against); if (v > bv) { bv = v; b = c; } } return b; };
+// an accent that differs from colour `col` and still reads on the scheme background
+const accentFor = (sc, col, min = 1.6) => firstOK([sc.accent, sc.accent2, sc.ghostA, sc.ghostB], c => ctr(c, col) >= min && ctr(c, sc.bg) >= 1.5, J.fitContrast(sc.accent, col, min + 0.3));
+// text colour for glyphs sitting on `box`: keep `pref` when it reads, else the best scheme colour
+const textOn = (box, pref, sc) => (ctr(pref, box) >= 3 ? pref : best([sc.bg, sc.fg, sc.ink, '#111111', '#FFFFFF'], box));
+// a colour that stands out from the scheme background (for marks drawn next to the text)
+const markCol = (sc, col) => firstOK([sc.accent, sc.accent2, col], c => ctr(c, sc.bg) >= 2, col);
+
+/* ================= item helpers (treatments) ================= */
+const alive = (it, amin = 0.9) => it.fill !== false && (it.alpha ?? 1) >= amin && !!it.text && it.size > 1;
+const colOf = (env, it) => it.color || env.sc.fg;
+const addPre = (it, f) => { const p = it.pre; it.pre = p ? (e, i) => { p(e, i); f(e, i); } : f; };
+const addPost = (it, f) => { const p = it.post; it.post = p ? (e, i, b) => { p(e, i, b); f(e, i, b); } : f; };
+// size-dependent fields: set now and refresh right before drawing (after enter / hold / exit changed the size)
+const sized = (it, env, f) => { f(it, env); addPre(it, (e, i) => f(i, e)); };
+const inP = (env, it, d, len) => clamp((env.lt - (it.delay || 0) - d) / len);
+const glyphN = t => [...String(t || '')].filter(c => c.trim()).length;
+// true while a piece-based entrance / exit is moving (gradient / no-fill would disable its pieces)
+const inPieces = (env, it) => {
+  const c = env.cut, en = J.ENTER[it.enter || c.enter], ex = J.EXIT[it.exit || c.exit];
+  if (en && en.pieces && env.lt - (it.delay || 0) < c.inDur * 1.3 + 0.05) return true;
+  if (ex && ex.pieces && c.outDur > 0 && env.lt > c.dur - c.outDur - 0.3) return true;
+  return false;
+};
+/* run fn() under the same clip / bands / blur as J.drawFx applies to the text; local=true also moves into item space */
+const withFx = (env, it, fn, local = true) => {
+  const ctx = env.ctx, W = env.W, H = env.H;
+  ctx.save();
+  if (it.blur > 0.4 && env.allowFilter) ctx.filter = `blur(${(it.blur * env.scale).toFixed(1)}px)`;
+  if (it.clip) { ctx.beginPath(); ctx.rect(it.clip[0], -H, it.clip[1] - it.clip[0], H * 3); ctx.clip(); }
+  if (it.clipY) { ctx.beginPath(); ctx.rect(-W, it.clipY[0], W * 3, it.clipY[1] - it.clipY[0]); ctx.clip(); }
+  if (it.clipFn) { ctx.beginPath(); it.clipFn(ctx, env, it); ctx.clip(); }
+  const run = () => {
+    if (!local) { fn(); return; }
+    ctx.save(); ctx.translate(it.x, it.y);
+    if (it.rot) ctx.rotate(it.rot * DEG);
+    if (it.skew) ctx.transform(1, 0, Math.tan(it.skew * DEG), 1, 0, 0);
+    fn(); ctx.restore();
+  };
+  try {
+    if (it.vbands && it.vbands.length) {
+      for (const [x0, x1, dy] of it.vbands) { ctx.save(); ctx.beginPath(); ctx.rect(x0, -H * 2, x1 - x0, H * 5); ctx.clip(); ctx.translate(0, dy); run(); ctx.restore(); }
+    } else if (it.bands && it.bands.length) {
+      for (const [y0, y1, dx] of it.bands) { ctx.save(); ctx.beginPath(); ctx.rect(-W * 2, y0, W * 5, y1 - y0); ctx.clip(); ctx.translate(dx, 0); run(); ctx.restore(); }
+      const lo = it.bands[0][0], hi = it.bands[it.bands.length - 1][1];
+      ctx.save(); ctx.beginPath(); ctx.rect(-W * 2, -H * 3, W * 5, lo + H * 3); ctx.rect(-W * 2, hi, W * 5, H * 4); ctx.clip(); run(); ctx.restore();
+    } else run();
+  } finally { ctx.restore(); }
+};
+// per text line (vertical: per column) extents in item space from the static layout; glyphs hidden by charFn are left out
+const lineSpans = (it) => {
+  const lay = J.layoutText(it), sx = it.sx || 1, sy = it.sy || 1, map = new Map();
+  for (const g of lay) {
+    if (g.ch === ' ' || g.ch === '　') continue;
+    if (it.charFn) { const c = it.charFn(g.i, g, lay.N); if (c && (c.hide || (c.a != null && c.a < 0.05))) continue; }
+    const a0 = it.vertical ? (g.y - g.h / 2) * sy : (g.x - g.w / 2) * sx, a1 = it.vertical ? (g.y + g.h / 2) * sy : (g.x + g.w / 2) * sx;
+    const L = map.get(g.li);
+    if (!L) map.set(g.li, { li: g.li, a0, a1, c: it.vertical ? g.x * sx : g.y * sy });
+    else { L.a0 = Math.min(L.a0, a0); L.a1 = Math.max(L.a1, a1); }
+  }
+  return [...map.values()];
+};
+// visible glyphs in item space, following the per-glyph motion (dx/dy/scale/rotation) of enter / hold / exit
+const glyphList = (it) => {
+  const lay = J.layoutText(it), sx = it.sx || 1, sy = it.sy || 1, out = [];
+  for (const g of lay) {
+    if (g.ch === ' ' || g.ch === '　') continue;
+    const c = it.charFn ? it.charFn(g.i, g, lay.N) : null;
+    if (c && c.hide) continue;
+    out.push({ g, x: g.x * sx + ((c && c.dx) || 0), y: g.y * sy + ((c && c.dy) || 0), w: g.w * sx, h: g.h * sy,
+      s: c && c.s != null ? c.s : 1, rot: (c && c.rot) || 0, a: c && c.a != null ? c.a : 1 });
+  }
+  return out;
+};
+// fraction (0..1) of each glyph centre along its line — used to flip the colour of glyphs a marker has reached
+const lineFracs = (it) => {
+  const lay = J.layoutText(it), ext = new Map(), fr = [];
+  for (const g of lay) {
+    const p = it.vertical ? g.y : g.x, h = (it.vertical ? g.h : g.w) / 2;
+    const e = ext.get(g.li) || { a: 1e9, b: -1e9 }; e.a = Math.min(e.a, p - h); e.b = Math.max(e.b, p + h); ext.set(g.li, e);
+  }
+  for (const g of lay) { const e = ext.get(g.li), p = it.vertical ? g.y : g.x; fr[g.i] = (p - e.a) / Math.max(1, e.b - e.a); }
+  return fr;
+};
+
+/* ================= TREATMENTS ================= */
+reg('treat', 'outline', { name: '袋文字', tags: ['graphic', 'pop', 'glitch', 'emotional'], w: 1.2,
+  plan: rng => ({ k: rng.range(0.022, 0.038) }),
+  apply(env, it, P) {
+    if (!alive(it, 0.5) || inPieces(env, it)) return;
+    it.strokeColor = colOf(env, it); it.fill = false;
+    sized(it, env, i => { i.stroke = Math.max(1.4, i.size * (P.k || 0.03)); });
+  } });
+
+reg('treat', 'outlineFill', { name: '縁取り', tags: ['pop', 'graphic'], w: 1,
+  plan: rng => ({ k: rng.range(0.075, 0.12), c: rng.int(0, 2) }),
+  apply(env, it, P) {
+    if (!alive(it)) return;
+    const sc = env.sc, col = colOf(env, it);
+    it.strokeColor = P.c === 2 ? firstOK([sc.accent2, sc.accent], c => ctr(c, col) >= 1.8, accentFor(sc, col, 1.8)) : accentFor(sc, col, 1.8);
+    it.strokeUnder = true;
+    sized(it, env, i => { i.stroke = Math.max(2, i.size * (P.k || 0.09)); });
+  } });
+
+reg('treat', 'doubleOutline', { name: '二重縁', tags: ['pop', 'graphic'], w: 0.7,
+  plan: rng => ({ a: rng.range(0.07, 0.09), b: rng.range(0.08, 0.11) }),
+  apply(env, it, P) {
+    if (!alive(it)) return;
+    const sc = env.sc, col = colOf(env, it);
+    const ring = accentFor(sc, col, 1.6);
+    const gap = ctr(sc.bg, col) >= 1.5 && ctr(sc.bg, ring) >= 1.3 ? sc.bg : best([sc.ink, sc.fg, '#000000', '#FFFFFF'], ring);
+    it.strokeColor = gap; it.strokeUnder = true;
+    sized(it, env, i => { i.stroke = Math.max(2, i.size * P.a); });
+    addPre(it, (e, i) => {                       // outer ring: thick stroke-only copy under the item
+      const c = Object.assign({}, i, { pre: null, post: null, echo: null, streak: null, shadow: null, extrude: null, pattern: null, gradient: null,
+        fill: false, strokeUnder: false, strokeDash: null, stroke: Math.max(4, i.size * (P.a + P.b)), strokeColor: ring, wipeBar: null, cursorAt: null });
+      withFx(e, i, () => J.drawItem(e, c), false);
+    });
+  } });
+
+reg('treat', 'extrude', { name: '立体', tags: ['pop', 'graphic'], w: 0.9,
+  plan: rng => ({ d: rng.range(0.09, 0.13), dir: rng.pick([[1, 1], [1, 1], [-1, 1], [1, 0.55]]), c: rng.int(0, 1) }),
+  apply(env, it, P) {
+    if (!alive(it)) return;
+    const sc = env.sc, col = colOf(env, it), N = glyphN(it.text);
+    const base = P.c ? firstOK([sc.ink, sc.accent2], c => ctr(c, col) >= 1.6 && ctr(c, sc.bg) >= 1.4, accentFor(sc, col, 1.6)) : accentFor(sc, col, 1.6);
+    const ec = J.mix(base, '#000000', isDark(sc.bg) ? 0.3 : 0.2);
+    sized(it, env, i => { const L = i.size * P.d; i.extrude = { n: clamp(Math.round(L / 2.5), 4, N > 10 ? 12 : 22), dx: P.dir[0] * L, dy: P.dir[1] * L, color: ec }; });
+  } });
+
+reg('treat', 'longShadow', { name: '長い影', tags: ['pop', 'graphic'], w: 0.6,
+  plan: rng => ({ L: rng.range(0.35, 0.65), ang: rng.pick([45, 45, 35, 60, 135]) }),
+  apply(env, it, P) {
+    if (!alive(it)) return;
+    const sc = env.sc, col = colOf(env, it), N = glyphN(it.text);
+    const sh = isDark(sc.bg) ? J.mix(sc.bg, accentFor(sc, col, 1.5), 0.5) : J.mix(sc.bg, sc.fg, 0.28);
+    const ca = Math.cos(P.ang * DEG), sa = Math.sin(P.ang * DEG);
+    sized(it, env, i => { const L = i.size * P.L; i.extrude = { n: clamp(Math.round(L / Math.max(2, i.size * 0.018)), 10, N > 10 ? 14 : 24), dx: ca * L, dy: sa * L, color: sh, fade: true, a: 0.9 }; });
+  } });
+
+reg('treat', 'hardShadow', { name: 'ずらし影', tags: ['pop', 'graphic', 'glitch'], w: 1,
+  plan: rng => ({ d: rng.range(0.05, 0.085), dir: rng.pick([[1, 1], [1, 1], [-1, 1], [1, -1], [0.45, 1]]) }),
+  apply(env, it, P) {
+    if (!alive(it)) return;
+    const sh = accentFor(env.sc, colOf(env, it), 1.6);
+    sized(it, env, i => { const L = i.size * P.d; i.extrude = { n: 1, dx: P.dir[0] * L, dy: P.dir[1] * L, color: sh }; });
+  } });
+
+reg('treat', 'softShadow', { name: 'ぼかし影', tags: ['calm', 'emotional', 'editorial'], w: 0.8, safe: true,
+  plan: rng => ({ b: rng.range(0.08, 0.14), dy: rng.range(0.03, 0.07) }),
+  apply(env, it, P) {
+    if (!alive(it)) return;
+    const sc = env.sc;
+    const c = isDark(sc.bg) ? J.rgba(J.mix(sc.bg, sc.accent, 0.45), 0.75) : J.rgba(J.mix(sc.fg, '#000000', 0.5), 0.36);
+    sized(it, env, i => { i.shadow = { color: c, blur: i.size * P.b, dx: i.size * 0.02, dy: i.size * P.dy }; });
+  } });
+
+/* soft halo: the item is drawn small into a reusable offscreen canvas, blurred there and scaled back up
+   (cost does not grow with the blur radius, unlike canvas shadows / filters on the full frame) */
+const HALO = {};
+const haloCv = (k, w, h) => {
+  let c = HALO[k];
+  if (!c) { c = HALO[k] = document.createElement('canvas'); c.width = c.height = 64; }
+  if (c.width < w || c.height < h) { c.width = Math.max(c.width, w); c.height = Math.max(c.height, h); }
+  return c;
+};
+const halo = (e, i, col, b, dk) => {
+  const m = J.measure(i), s = i.size, hw0 = m.w / 2, hh0 = m.h / 2;
+  let cx = i.x, cy = i.y;
+  if (i.vertical) { if (i.align === 'left') cy += hh0; }
+  else if (i.align === 'left') cx += hw0; else if (i.align === 'right') cx -= hw0;
+  let hw = hw0, hh = hh0;
+  if (i.rot) { const r = Math.hypot(hw0, hh0), a = i.rot * DEG, dx = cx - i.x, dy = cy - i.y; cx = i.x + dx * Math.cos(a) - dy * Math.sin(a); cy = i.y + dx * Math.sin(a) + dy * Math.cos(a); hw = hh = r; }
+  const pad = s * b * 2.2 + s * 0.1, x0 = cx - hw - pad, y0 = cy - hh - pad, Wd = (hw + pad) * 2, Hd = (hh + pad) * 2;
+  const q = Math.min((e.scale || 1) * 0.25, 900 / Math.max(Wd, Hd)), wp = Math.max(2, Math.ceil(Wd * q)), hp = Math.max(2, Math.ceil(Hd * q));
+  const A = haloCv('a', wp, hp), B = haloCv('b', wp, hp), ax = A.getContext('2d'), bx = B.getContext('2d');
+  ax.setTransform(1, 0, 0, 1, 0, 0); ax.clearRect(0, 0, wp + 2, hp + 2); ax.setTransform(q, 0, 0, q, -x0 * q, -y0 * q);
+  const c = Object.assign({}, i, { pre: null, post: null, echo: null, streak: null, shadow: null, extrude: null, pattern: null, gradient: null, pieceFn: null, dash: null, strokeDash: null,
+    blur: 0, blend: null, alpha: 1, fill: true, color: col, strokeColor: col, stroke: s * 0.07, strokeUnder: false, _lay: null });
+  J.drawItem({ ctx: ax, pass: 'main', scale: q, allowFilter: false }, c);
+  bx.setTransform(1, 0, 0, 1, 0, 0); bx.clearRect(0, 0, wp + 2, hp + 2);
+  bx.filter = `blur(${Math.max(1, s * b * q * 0.9).toFixed(1)}px)`; bx.drawImage(A, 0, 0, wp, hp, 0, 0, wp, hp); bx.filter = 'none';
+  const ctx = e.ctx;
+  ctx.save(); ctx.globalAlpha = (i.alpha ?? 1) * (dk ? 1 : 0.75); if (dk) ctx.globalCompositeOperation = 'screen';
+  ctx.drawImage(B, 0, 0, wp, hp, x0, y0, Wd, Hd); if (dk) ctx.drawImage(B, 0, 0, wp, hp, x0, y0, Wd, Hd);
+  ctx.restore();
+};
+reg('treat', 'glow', { name: '発光', tags: ['emotional', 'calm', 'glitch'], w: 0.9, safe: true,
+  plan: rng => ({ b: rng.range(0.16, 0.26), self: rng.chance(0.5) }),
+  apply(env, it, P) {
+    if (!alive(it)) return;
+    const sc = env.sc, col = colOf(env, it), dk = isDark(sc.bg);
+    const gc = dk ? firstOK(P.self ? [col, sc.accent, sc.accent2] : [sc.accent, sc.accent2, col], c => J.lum(c) > J.lum(sc.bg) + 0.2, col)
+      : firstOK([sc.accent, sc.accent2, sc.ghostA, sc.ghostB], c => ctr(c, sc.bg) >= 2 && J.lum(c) > 0.08 && ctr(c, col) >= 1.4, col);
+    const small = i => i.size < Math.min(env.W, env.H) * 0.09;   // small items: a plain canvas shadow is cheap and enough
+    sized(it, env, (i, e) => { i.shadow = e.allowFilter && !small(i) ? null : { color: J.rgba(gc, 0.95), blur: i.size * P.b * 0.6, dx: 0, dy: 0 }; });
+    addPre(it, (e, i) => { if (e.pass === 'main' && e.allowFilter && !small(i)) withFx(e, i, () => halo(e, i, gc, P.b * (0.9 + 0.1 * Math.sin(e.ltb * 3.2)), dk), false); });
+  } });
+
+reg('treat', 'marker', { name: 'マーカー', tags: ['pop', 'graphic', 'editorial'], w: 1,
+  plan: rng => ({ v: rng.pick(['box', 'box', 'skew', 'half']), c: rng.int(0, 1) }),
+  apply(env, it, P) {
+    if (!alive(it, 0.9)) return;
+    const sc = env.sc, col = colOf(env, it), half = P.v === 'half';
+    const box = half ? J.fitContrast(firstOK([sc.accent, sc.accent2], c => ctr(c, col) >= 2, sc.accent), col, 2.2)
+      : firstOK(P.c ? [sc.accent2, sc.accent, sc.ink, sc.fg] : [sc.accent, sc.accent2, sc.ink, sc.fg], c => ctr(c, sc.bg) >= 2.2, sc.fg);
+    const tc = half ? col : textOn(box, col, sc);
+    const prog = (e, li) => [E.inCubic(e.pOut), E.outExpo(inP(e, it, li * 0.07, 0.32))];
+    if (tc !== col) {
+      const fr = lineFracs(it);
+      it.charFns.push((gi, g) => { const [o, q] = prog(env, g.li); const f = fr[gi] ?? 0.5; return f >= o && f <= q ? { color: tc } : null; });
+    }
+    addPre(it, (e, i) => withFx(e, i, () => {
+      const s = i.size, sx = i.sx || 1, sy = i.sy || 1, a = i.alpha ?? 1;
+      for (const L of lineSpans(i)) {
+        const [o, q] = prog(e, L.li);
+        if (q <= 0 || o >= 1) continue;
+        const pad = s * 0.14, a0 = L.a0 - pad, len = L.a1 + pad - a0, p0 = a0 + len * o, p1 = a0 + len * q;
+        if (p1 - p0 < 1) continue;
+        const th = s * (i.vertical ? sx : sy) * (half ? 0.52 : 1.08);
+        const c0 = half ? L.c + s * (i.vertical ? sx : sy) * 0.02 : L.c - th / 2;
+        if (!i.vertical) {
+          if (P.v === 'skew') { const k = th * 0.22; e.poly([[p0 + k, c0], [p1 + k, c0], [p1 - k, c0 + th], [p0 - k, c0 + th]], box, a, true); }
+          else e.rect(p0, c0, p1 - p0, th, box, half ? a * 0.92 : a, true);
+        } else {
+          if (P.v === 'skew') { const k = th * 0.22; e.poly([[c0, p0 - k], [c0 + th, p0 + k], [c0 + th, p1 + k], [c0, p1 - k]], box, a, true); }
+          else e.rect(c0, p0, th, p1 - p0, box, half ? a * 0.92 : a, true);
+        }
+      }
+    }));
+  } });
+
+reg('treat', 'underline', { name: '下線', tags: ['editorial', 'calm', 'graphic'], w: 0.8,
+  plan: rng => ({ v: rng.pick(['bar', 'bar', 'double', 'wave']), k: rng.range(0.05, 0.075) }),
+  apply(env, it, P) {
+    if (!alive(it, 0.9) || glyphN(it.text) < 2) return;
+    const lc = markCol(env.sc, colOf(env, it));
+    addPost(it, (e, i) => withFx(e, i, () => {
+      const s = i.size, a = i.alpha ?? 1, o = E.inCubic(e.pOut), cross = s * (i.vertical ? (i.sx || 1) : (i.sy || 1));
+      lineSpans(i).forEach((L, k) => {
+        const q = E.outExpo(inP(e, i, 0.08 + k * 0.08, 0.45));
+        if (q <= 0 || o >= 1) return;
+        const a0 = L.a0 - s * 0.04, len = L.a1 + s * 0.04 - a0, p0 = a0 + len * o, p1 = a0 + len * q;
+        if (p1 - p0 < 1) return;
+        const off = L.c + cross * 0.6, th = Math.max(2, s * P.k);
+        const pt = (u, d) => (i.vertical ? [off + d, u] : [u, off + d]);
+        if (P.v === 'wave') {
+          const pts = [], wl = s * 0.32, m = Math.min(160, Math.ceil((p1 - p0) / (wl / 8)) + 1);
+          for (let j = 0; j < m; j++) { const u = p0 + (p1 - p0) * j / (m - 1); pts.push(pt(u, Math.sin((u - a0) / wl * TAU) * th * 0.7)); }
+          e.line(pts, lc, th * 0.75, a, false);
+        } else if (P.v === 'double') {
+          e.line([pt(p0, -th * 0.55), pt(p1, -th * 0.55)], lc, th * 0.42, a, false);
+          e.line([pt(p0, th * 0.55), pt(p1, th * 0.55)], lc, th * 0.42, a, false);
+        } else e.line([pt(p0, 0), pt(p1, 0)], lc, th, a, false);
+      });
+    }));
+  } });
+
+reg('treat', 'strike', { name: '取り消し線', tags: ['glitch', 'editorial', 'emotional'], w: 0.5,
+  plan: rng => ({ v: rng.pick(['one', 'one', 'two']), ang: rng.range(-4, 4), k: rng.range(0.06, 0.085) }),
+  apply(env, it, P) {
+    if (!alive(it, 0.9)) return;
+    const sc = env.sc, lc = accentFor(sc, colOf(env, it), 1.8);
+    addPost(it, (e, i) => withFx(e, i, () => {
+      const s = i.size, a = i.alpha ?? 1, o = E.inCubic(e.pOut), ctx = e.ctx;
+      lineSpans(i).forEach((L, k) => {
+        const q = E.outExpo(inP(e, i, e.cut.inDur * 0.7 + k * 0.1, 0.3));
+        if (q <= 0 || o >= 1) return;
+        const a0 = L.a0 - s * 0.08, len = L.a1 + s * 0.08 - a0, p0 = a0 + len * o, p1 = a0 + len * q;
+        if (p1 - p0 < 1) return;
+        const th = Math.max(2, s * P.k), mid = (L.a0 + L.a1) / 2;
+        ctx.save();
+        if (i.vertical) { ctx.translate(L.c, mid); ctx.rotate(P.ang * DEG); } else { ctx.translate(mid, L.c + s * 0.02); ctx.rotate(P.ang * DEG); }
+        const pt = (u, d) => (i.vertical ? [d, u - mid] : [u - mid, d]);
+        if (P.v === 'two') { e.line([pt(p0, -th * 0.8), pt(p1, -th * 0.8)], lc, th * 0.6, a, true); e.line([pt(p0, th * 0.8), pt(p1, th * 0.8)], lc, th * 0.6, a, true); }
+        else e.line([pt(p0, 0), pt(p1, 0)], lc, th, a, true);
+        ctx.restore();
+      });
+    }));
+  } });
+
+reg('treat', 'boxed', { name: '箱組', tags: ['graphic', 'editorial', 'pop'], w: 0.7,
+  plan: rng => ({ v: rng.pick(['solid', 'solid', 'alt', 'frame']) }),
+  apply(env, it, P) {
+    if (!alive(it, 0.9)) return;
+    const sc = env.sc, col = colOf(env, it), frame = P.v === 'frame', off = it.mi | 0;
+    const boxA = firstOK([sc.ink, sc.fg, sc.accent], c => ctr(c, sc.bg) >= 2.2, sc.fg);
+    const boxB = P.v === 'alt' ? firstOK([sc.accent, sc.accent2], c => ctr(c, boxA) >= 1.5 && ctr(c, sc.bg) >= 1.8, boxA) : boxA;
+    const tcA = frame ? col : textOn(boxA, sc.bg, sc), tcB = frame ? col : textOn(boxB, sc.bg, sc);
+    const qOf = (e, gi) => E.outBack(clamp((e.lt - (it.delay || 0) - gi * 0.035) / 0.24), 1.7) * (1 - E.inCubic(clamp(e.pOut * 1.4 - gi * 0.03)));
+    const alt = gi => P.v === 'alt' && (gi + off) % 2 === 1;
+    if (!frame) it.charFns.push(gi => (qOf(env, gi) > 0.55 ? { color: alt(gi) ? tcB : tcA } : null));
+    addPre(it, (e, i) => withFx(e, i, () => {
+      const s = i.size, sx = i.sx || 1, sy = i.sy || 1, a = i.alpha ?? 1, ctx = e.ctx;
+      for (const G of glyphList(i)) {
+        const q = qOf(e, G.g.i);
+        if (q <= 0.01) continue;
+        const w = i.vertical ? s * sx * 1.02 : Math.max(G.w * 0.94, s * sx * 0.42), h = i.vertical ? Math.max(G.h * 0.94, s * sy * 0.42) : s * sy * 1.02;
+        const c = alt(G.g.i) ? boxB : boxA;
+        ctx.save(); ctx.translate(G.x, G.y); if (G.rot) ctx.rotate(G.rot * DEG); ctx.scale(G.s * q, G.s * q);
+        if (frame) e.rrect(-w / 2, -h / 2, w, h, 0, null, a * G.a, true, c, Math.max(1.5, s * 0.035));
+        else e.rect(-w / 2, -h / 2, w, h, c, a * G.a, true);
+        ctx.restore();
+      }
+    }));
+  } });
+
+const twoTone = (sc, col) => firstOK([sc.accent, sc.accent2, sc.ghostA, sc.ghostB], c => ctr(c, col) >= 1.5 && ctr(c, sc.bg) >= 2, J.mix(col, sc.bg, 0.45));
+reg('treat', 'gradientV', { name: '縦グラデ', tags: ['emotional', 'pop'], w: 0.9,
+  plan: rng => ({ up: rng.chance(0.4), g: rng.chance(0.5) }),
+  apply(env, it, P) {
+    if (!alive(it) || inPieces(env, it)) return;
+    const sc = env.sc, col = colOf(env, it);
+    const g = P.g && sc.grad && sc.grad.every(c => ctr(c, sc.bg) >= 1.6) ? sc.grad.slice() : [col, twoTone(sc, col)];
+    if (P.up) g.reverse();
+    it.gradient = g;
+  } });
+
+reg('treat', 'splitColor', { name: '上下二色', tags: ['pop', 'graphic'], w: 0.8,
+  plan: rng => ({ sp: rng.range(0.5, 0.57), top: rng.chance(0.35) }),
+  apply(env, it, P) {
+    if (!alive(it) || inPieces(env, it)) return;
+    const sc = env.sc, col = colOf(env, it), c2 = twoTone(sc, col);
+    const a = P.top ? c2 : col, b = P.top ? col : c2;
+    it.gradient = [[0, a], [P.sp, a], [P.sp, b], [1, b]];
+  } });
+
+const patternTreat = (kind, alt) => function (env, it, P) {
+  if (!alive(it)) return;
+  const sc = env.sc, col = colOf(env, it);
+  it.pattern = P.v === 'lines' && alt ? alt : kind; it.patternColor = col;
+  if (P.v === 'duo') it.patternBg = accentFor(sc, col, 1.6);
+  else { it.patternBg = J.mix(col, sc.bg, 0.62); it.strokeColor = col; sized(it, env, i => { i.stroke = Math.max(1.2, i.size * 0.018); }); }
+};
+reg('treat', 'halftone', { name: '網点', tags: ['pop', 'graphic'], w: 0.7, plan: rng => ({ v: rng.pick(['tone', 'tone', 'duo']) }), apply: patternTreat('dots') });
+reg('treat', 'stripes', { name: 'ストライプ', tags: ['pop', 'graphic'], w: 0.6, plan: rng => ({ v: rng.pick(['tone', 'duo', 'lines']) }), apply: patternTreat('stripes', 'lines') });
+reg('treat', 'hatch', { name: '斜線', tags: ['graphic', 'editorial', 'glitch'], w: 0.5, plan: rng => ({ v: rng.pick(['tone', 'tone', 'duo']) }), apply: patternTreat('hatch') });
+
+reg('treat', 'dotted', { name: '点線輪郭', tags: ['calm', 'editorial', 'graphic'], w: 0.5,
+  plan: rng => ({ k: rng.range(0.03, 0.04), spd: rng.pick([0, 1, 1]) }),
+  apply(env, it, P) {
+    if (!alive(it, 0.5) || inPieces(env, it)) return;
+    it.strokeColor = colOf(env, it); it.fill = false;
+    sized(it, env, (i, e) => {
+      const s = i.size, a = s * 0.05, g = s * 0.036, per = a + g;
+      i.stroke = Math.max(1.6, s * P.k);
+      const off = P.spd ? ((e.ltb * s * 0.22) % per + per) % per : 0;
+      i.strokeDash = off < a ? [a - off, g, off, 0] : [0, g - (off - a), a, off - a];
+    });
+  } });
+
+reg('treat', 'alternate', { name: '交互色', tags: ['pop', 'graphic'], w: 0.8,
+  plan: rng => ({ v: rng.pick(['alt', 'alt', 'kanji']) }),
+  apply(env, it, P) {
+    if (!alive(it)) return;
+    const sc = env.sc, col = colOf(env, it), c2 = accentFor(sc, col, 1.6);
+    const chars = [...it.text].filter(c => c.trim());
+    const isK = c => J.isKanji(c) || J.isKata(c);
+    const mixed = chars.some(isK) && chars.some(c => !isK(c));
+    if (P.v === 'kanji' && (mixed || chars.length === 1)) it.charFns.push((gi, g) => (isK(g.ch) ? { color: c2 } : null));
+    else { const off = it.mi | 0; it.charFns.push((gi) => ((gi + off) % 2 ? { color: c2 } : null)); }
+  } });
+
+reg('treat', 'italic', { name: '斜体', tags: ['editorial', 'pop', 'emotional'], w: 0.8, safe: true,
+  plan: rng => ({ a: rng.range(10, 15) }),
+  apply(env, it, P) {
+    if (!it.text) return;
+    if (it.vertical) { const r = P.a * 0.65; it.charFns.push(() => ({ rot: r })); }
+    else it.skew = (it.skew || 0) - P.a;
+  } });
+
+reg('treat', 'wide', { name: '平体', tags: ['graphic', 'pop'], w: 0.7, safe: true,
+  apply(env, it) {
+    if (!it.text) return;
+    if (!it.vertical) {            // keep lines that fitted the frame inside it
+      const w0 = J.measure(it).w, lim = env.W * 0.9;
+      it.sx = (it.sx || 1) * 1.1;
+      if (w0 <= lim && w0 * 1.1 > lim) it.size *= lim / (w0 * 1.1);
+    }
+    it.sy = (it.sy || 1) * 0.84;
+  } });
+
+reg('treat', 'tall', { name: '長体', tags: ['editorial', 'calm', 'graphic', 'emotional'], w: 0.7, safe: true,
+  apply(env, it) {
+    if (!it.text) return;
+    it.sx = (it.sx || 1) * 0.8;
+    if (it.vertical) it.sy = (it.sy || 1) * 1.02;
+    else { it.sy = (it.sy || 1) * 1.05; it.size *= 1.05; }
+  } });
+
+reg('treat', 'echoOutline', { name: '輪郭の残響', tags: ['glitch', 'emotional', 'graphic'], w: 0.7,
+  plan: rng => ({ v: rng.pick(['diag', 'diag', 'zoom', 'rise', 'side']), n: rng.int(3, 4), d: rng.range(0.045, 0.07) }),
+  apply(env, it, P) {
+    if (!alive(it)) return;
+    const c = accentFor(env.sc, colOf(env, it), 1.4);
+    sized(it, env, (i, e) => {
+      const amt = E.outCubic(inP(e, i, 0.05, 0.45)) * (1 - E.inCubic(e.pOut)) * (0.85 + 0.15 * Math.sin(e.ltb * 3.4));
+      if (amt <= 0.01) { i.echo = null; return; }
+      const d = i.size * P.d * amt, o = { n: P.n, a: 0.8, decay: 0.72, outline: true, color: c };
+      if (P.v === 'zoom') o.scale = 1 + 0.035 * amt;
+      else if (P.v === 'rise') o.dy = -d * 1.2;
+      else if (P.v === 'side') o.dx = d * 1.3;
+      else { o.dx = d; o.dy = d; }
+      i.echo = o;
+    });
+  } });
+
+reg('treat', 'emphasisDots', { name: '傍点', tags: ['editorial', 'emotional', 'calm'], w: 0.8,
+  plan: rng => ({ v: rng.pick(['dot', 'dot', 'sesame', 'ring']) }),
+  apply(env, it, P) {
+    if (!alive(it, 0.9)) return;
+    const dc = markCol(env.sc, colOf(env, it));
+    addPost(it, (e, i) => withFx(e, i, () => {
+      if (e.pass !== 'main') return;
+      const s = i.size, sx = i.sx || 1, sy = i.sy || 1, a = i.alpha ?? 1, o = 1 - E.inCubic(e.pOut), ctx = e.ctx;
+      for (const G of glyphList(i)) {
+        if (J.isPunct(G.g.ch)) continue;
+        const q = E.outBack(inP(e, i, e.cut.inDur * 0.45 + G.g.i * 0.04, 0.22), 2.2) * o;
+        if (q <= 0.01) continue;
+        const r = s * 0.07 * G.s * q * Math.min(sx, sy);
+        const x = i.vertical ? G.x + s * sx * 0.64 * G.s : G.x, y = i.vertical ? G.y : G.y - s * sy * 0.64 * G.s;
+        if (P.v === 'ring') e.circle(x, y, r * 0.85, null, dc, Math.max(1, r * 0.42), a * G.a, false);
+        else if (P.v === 'sesame') { ctx.save(); ctx.globalAlpha = a * G.a; ctx.fillStyle = dc; ctx.beginPath(); ctx.ellipse(x, y, r * 1.25, r * 0.6, -40 * DEG, 0, TAU); ctx.fill(); ctx.restore(); }
+        else e.circle(x, y, r, dc, null, 0, a * G.a, false);
+      }
+    }));
+  } });
+
+/* ================= BACKGROUNDS ================= */
+const layC = (sc, k) => J.mix(sc.bg, sc.fg, k);        // faint layer tone, k ≈ 0.05..0.15
+const tintC = (sc, k) => J.mix(sc.bg, sc.accent, k);   // faint accent tone
+const Umin = env => Math.min(env.W, env.H);
+const bs = rng => rng.int(1, 1e9);
+// time since this background started (runs of consecutive cuts with the same bg count as one)
+const bgRun = new WeakMap();
+const bgT = env => {
+  const c = env.cut; if (!c) return env.t;
+  let s = bgRun.get(c);
+  if (s == null) {
+    s = c.start;
+    const cs = (env.plan && env.plan.cuts) || [], P0 = c.bgP || {};
+    for (let i = (c.index | 0) - 1; i >= 0 && i < cs.length; i--) {
+      const p = cs[i];
+      if (p.bg === c.bg && (p.bgP || {}).seed === P0.seed && Math.abs(p.end - s) < 0.06) s = p.start; else break;
+    }
+    bgRun.set(c, s);
+  }
+  return env.t - s;
+};
+const wrap = (v, m) => ((v % m) + m) % m;
+const bgReg = (k, d) => reg('bg', k, Object.assign({}, d, { draw(env, P) { const ctx = env.ctx; ctx.save(); try { d.draw(env, P || {}, ctx); } finally { ctx.restore(); } } }));
+
+bgReg('sunburst', { name: '放射', tags: ['pop', 'graphic'], w: 0.8,
+  plan: rng => ({ seed: bs(rng), n: rng.pick([12, 16, 20, 24]), cx: rng.pick([0.5, 0.5, 0.3, 0.7]), cy: rng.pick([0.5, 0.5, 0.62, 1.05]), spd: rng.range(3, 7) * rng.pick([1, -1]), k: rng.range(0.07, 0.1) }),
+  draw(env, P, ctx) {
+    const { W, H, sc } = env, cx = W * (P.cx ?? 0.5), cy = H * (P.cy ?? 0.5), n = P.n || 16;
+    const e = E.outCubic(clamp(bgT(env) / 0.5)), R = Math.hypot(W, H) * 1.1 * (0.25 + 0.75 * e);
+    const rot = (env.t * (P.spd || 4) + (1 - e) * 25) * DEG, w = TAU / n * 0.5;
+    ctx.fillStyle = layC(sc, P.k || 0.08); ctx.beginPath();
+    for (let i = 0; i < n; i++) { const a0 = rot + i / n * TAU; ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.cos(a0) * R, cy + Math.sin(a0) * R); ctx.lineTo(cx + Math.cos(a0 + w) * R, cy + Math.sin(a0 + w) * R); ctx.closePath(); }
+    ctx.fill();
+    const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, Umin(env) * 0.55);
+    g.addColorStop(0, J.rgba(sc.bg, 0.85)); g.addColorStop(1, J.rgba(sc.bg, 0));
+    const rr = Umin(env) * 0.55; ctx.fillStyle = g; ctx.fillRect(cx - rr, cy - rr, rr * 2, rr * 2);
+  } });
+
+bgReg('concentric', { name: '同心円', tags: ['calm', 'graphic', 'emotional'], w: 0.9,
+  plan: rng => ({ seed: bs(rng), gap: rng.range(0.07, 0.11), spd: rng.range(0.15, 0.35) * rng.pick([1, 1, -1]), k: rng.range(0.08, 0.12), cy: rng.pick([0.5, 0.5, 0.58]) }),
+  draw(env, P, ctx) {
+    const { W, H, sc } = env, cx = W / 2, cy = H * (P.cy || 0.5), gap = Umin(env) * (P.gap || 0.09);
+    const ph = wrap(env.t * (P.spd || 0.2), 1);
+    const pulse = env.beat ? Math.exp(-env.beat.since * 5) : 0.5 + 0.5 * Math.sin(env.t * TAU * 0.5);
+    const Rm = Math.hypot(W, H) * 0.6, e = E.outCubic(clamp(bgT(env) / 0.6));
+    ctx.lineWidth = gap * (0.14 + 0.1 * pulse); ctx.strokeStyle = layC(sc, (P.k || 0.1) * (0.8 + 0.4 * pulse)); ctx.beginPath();
+    for (let r = ph * gap; r < Rm * e; r += gap) { if (r < 2) continue; ctx.moveTo(cx + r, cy); ctx.arc(cx, cy, r, 0, TAU); }
+    ctx.stroke();
+  } });
+
+// halftone field is pre-rendered once per line / size / colour (drawing ~2000 dots every frame is too slow) and scrolled by < 1 cell
+const htCache = new Map();
+bgReg('halftoneFade', { name: '網点グラデ', tags: ['pop', 'graphic', 'editorial'], w: 1,
+  plan: rng => ({ seed: bs(rng), dir: rng.pick([0, 45, 90, 135, 180, 225, 270, 315]), cell: rng.range(0.032, 0.045), k: rng.range(0.12, 0.17) }),
+  draw(env, P, ctx) {
+    const { W, H, sc } = env, cell = Umin(env) * (P.cell || 0.032), col = layC(sc, P.k || 0.14), q = Math.min(1, env.scale || 1);
+    const key = [P.seed, W, H, q.toFixed(3), col, P.dir, P.cell].join('|');
+    let cv = htCache.get(key);
+    if (!cv) {
+      if (htCache.size > 2) htCache.clear();
+      const Wc = W + cell * 2, Hc = H + cell * 2;
+      cv = document.createElement('canvas'); cv.width = Math.ceil(Wc * q); cv.height = Math.ceil(Hc * q);
+      const x = cv.getContext('2d'), ang = (P.dir || 0) * DEG, dx = Math.cos(ang), dy = Math.sin(ang);
+      const ext = Math.abs(dx) * W / 2 + Math.abs(dy) * H / 2;
+      x.scale(q, q); x.fillStyle = col; x.beginPath();
+      let row = 0;
+      for (let y = 0; y < Hc + cell; y += cell * 0.866, row++) {
+        for (let px = (row & 1) * cell / 2; px < Wc + cell; px += cell) {
+          const u = ((px - cell - W / 2) * dx + (y - cell - H / 2) * dy) / ext, r = cell * 0.52 * J.smooth(-0.8, 1, u);
+          if (r < cell * 0.06) continue;
+          x.moveTo(px + r, y); x.arc(px, y, r, 0, TAU);
+        }
+      }
+      x.fill();
+      htCache.set(key, cv);
+    }
+    ctx.globalAlpha = E.outCubic(clamp(bgT(env) / 0.5));
+    ctx.drawImage(cv, -cell * 2 + wrap(env.t * cell * 0.35, cell), -cell, W + cell * 2, H + cell * 2);
+  } });
+
+bgReg('bigStripes', { name: '大きな斜線', tags: ['graphic', 'pop'], w: 0.9,
+  plan: rng => ({ seed: bs(rng), ang: rng.pick([30, 45, -30, -45, 60]), w: rng.range(0.06, 0.11), spd: rng.range(0.03, 0.08) * rng.pick([1, -1]), fill: rng.pick([0.5, 0.5, 0.3]), k: rng.range(0.05, 0.08) }),
+  draw(env, P, ctx) {
+    const { W, H, sc } = env, R = Math.hypot(W, H) / 2 + 10, per = Umin(env) * (P.w || 0.08) * 2;
+    const e = E.outExpo(clamp(bgT(env) / 0.5)), off = wrap(env.t * Umin(env) * (P.spd || 0.05), per);
+    ctx.translate(W / 2, H / 2); ctx.rotate((P.ang || 45) * DEG);
+    ctx.fillStyle = layC(sc, P.k || 0.06); ctx.beginPath();
+    for (let x = -R - per + off; x < R; x += per) ctx.rect(x, -R, per * (P.fill || 0.5) * e, 2 * R);
+    ctx.fill();
+  } });
+
+const splitCol = (sc, P) => (P.c === 'tint' ? tintC(sc, (P.k || 0.08) * 1.8) : layC(sc, P.k || 0.08));
+bgReg('splitV', { name: '左右二色', tags: ['graphic', 'editorial', 'pop'], w: 1,
+  plan: rng => ({ seed: bs(rng), side: rng.pick([1, -1]), pos: rng.range(0.4, 0.6), c: rng.pick(['lay', 'lay', 'tint']), k: rng.range(0.08, 0.12) }),
+  draw(env, P, ctx) {
+    const { W, H, sc } = env, e = E.outExpo(clamp(bgT(env) / 0.5)), x = W * ((P.pos || 0.5) + 0.012 * Math.sin(env.t * 0.6));
+    const right = (P.side || 1) > 0, edge = right ? J.lerp(W, x, e) : J.lerp(0, x, e);
+    ctx.fillStyle = splitCol(sc, P);
+    if (right) ctx.fillRect(edge, 0, W - edge + 1, H); else ctx.fillRect(-1, 0, edge + 1, H);
+    ctx.globalAlpha = 0.6 * e; ctx.fillStyle = tintC(sc, 0.45); ctx.fillRect(edge - 1, 0, 2, H);
+  } });
+
+bgReg('splitH', { name: '上下二色', tags: ['graphic', 'editorial', 'calm'], w: 0.9,
+  plan: rng => ({ seed: bs(rng), side: rng.pick([1, -1]), pos: rng.range(0.42, 0.6), c: rng.pick(['lay', 'lay', 'tint']), k: rng.range(0.08, 0.12) }),
+  draw(env, P, ctx) {
+    const { W, H, sc } = env, e = E.outExpo(clamp(bgT(env) / 0.5)), y = H * ((P.pos || 0.5) + 0.012 * Math.sin(env.t * 0.5));
+    const low = (P.side || 1) > 0, edge = low ? J.lerp(H, y, e) : J.lerp(0, y, e);
+    ctx.fillStyle = splitCol(sc, P);
+    if (low) ctx.fillRect(0, edge, W, H - edge + 1); else ctx.fillRect(0, -1, W, edge + 1);
+    ctx.globalAlpha = 0.6 * e; ctx.fillStyle = tintC(sc, 0.45); ctx.fillRect(0, edge - 1, W, 2);
+  } });
+
+bgReg('splitDiag', { name: '斜め二色', tags: ['graphic', 'pop'], w: 1,
+  plan: rng => ({ seed: bs(rng), side: rng.pick([1, -1]), pos: rng.range(0.42, 0.58), ang: rng.range(14, 30) * rng.pick([1, -1]), c: rng.pick(['lay', 'lay', 'tint']), k: rng.range(0.08, 0.12) }),
+  draw(env, P, ctx) {
+    const { W, H, sc } = env, e = E.outExpo(clamp(bgT(env) / 0.5)), side = (P.side || 1) > 0 ? 1 : -1;
+    const tn = Math.tan((P.ang || 20) * DEG), cx = W * (P.pos || 0.5) + (1 - e) * W * 0.9 * side + W * 0.01 * Math.sin(env.t * 0.5);
+    const xt = cx - tn * H / 2, xb = cx + tn * H / 2, X = side > 0 ? W + 10 : -10;
+    ctx.fillStyle = splitCol(sc, P); ctx.beginPath(); ctx.moveTo(xt, -1); ctx.lineTo(X, -1); ctx.lineTo(X, H + 1); ctx.lineTo(xb, H + 1); ctx.closePath(); ctx.fill();
+    ctx.globalAlpha = 0.6 * e; ctx.strokeStyle = tintC(sc, 0.45); ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(xt, -1); ctx.lineTo(xb, H + 1); ctx.stroke();
+  } });
+
+bgReg('gradientSweep', { name: 'グラデ', tags: ['calm', 'emotional', 'pop'], w: 1, subtle: true,
+  plan: rng => ({ seed: bs(rng), spd: rng.range(0.25, 0.5), k: rng.range(0.16, 0.26), c: rng.pick(['accent', 'accent', 'accent2', 'fg']), a0: rng.range(0, 6.28) }),
+  draw(env, P, ctx) {
+    const { W, H, sc } = env, ang = (P.a0 || 0) + env.t * 0.12, dx = Math.cos(ang), dy = Math.sin(ang), L = Math.hypot(W, H) / 2;
+    const tint = J.mix(sc.bg, sc[P.c] || sc.accent, P.k || 0.2), p = 0.5 + 0.32 * Math.sin(env.t * (P.spd || 0.35));
+    const g = ctx.createLinearGradient(W / 2 - dx * L, H / 2 - dy * L, W / 2 + dx * L, H / 2 + dy * L);
+    g.addColorStop(0, J.rgba(tint, 0)); g.addColorStop(p, J.rgba(tint, 1)); g.addColorStop(1, J.rgba(tint, 0));
+    ctx.globalAlpha = E.outCubic(clamp(bgT(env) / 0.6)); ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  } });
+
+bgReg('spotlight', { name: 'スポットライト', tags: ['emotional', 'calm', 'editorial'], w: 0.9, subtle: true,
+  plan: rng => ({ seed: bs(rng), beam: rng.chance(0.6), k: rng.range(0.1, 0.16) }),
+  draw(env, P, ctx) {
+    const { W, H, sc } = env, t = env.t, s = P.seed || 1, U = Umin(env), dk = isDark(sc.bg);
+    const cx = W * (0.5 + 0.2 * Math.sin(t * 0.31 + (s % 7))), cy = H * (0.52 + 0.08 * Math.sin(t * 0.23 + (s % 5))), R = U * 0.62;
+    const e = E.outCubic(clamp(bgT(env) / 0.6)), lc = dk ? sc.fg : '#FFFFFF', k = (P.k || 0.12) * e;
+    const g1 = ctx.createRadialGradient(cx, cy, R * 0.3, cx, cy, R * 1.7);
+    g1.addColorStop(0, 'rgba(0,0,0,0)'); g1.addColorStop(1, `rgba(0,0,0,${((dk ? 0.35 : 0.14) * e).toFixed(3)})`);
+    ctx.fillStyle = g1; ctx.fillRect(0, 0, W, H);
+    const g2 = ctx.createRadialGradient(cx, cy, 0, cx, cy, R);
+    g2.addColorStop(0, J.rgba(lc, k)); g2.addColorStop(0.6, J.rgba(lc, k * 0.5)); g2.addColorStop(1, J.rgba(lc, 0));
+    ctx.fillStyle = g2; ctx.fillRect(cx - R, cy - R, R * 2, R * 2);
+    if (P.beam) {
+      const tx = cx + (W / 2 - cx) * 0.5, g3 = ctx.createLinearGradient(0, 0, 0, cy);
+      g3.addColorStop(0, J.rgba(lc, k * 0.7)); g3.addColorStop(1, J.rgba(lc, 0));
+      ctx.fillStyle = g3; ctx.beginPath(); ctx.moveTo(tx - U * 0.04, -2); ctx.lineTo(tx + U * 0.04, -2); ctx.lineTo(cx + R * 0.75, cy); ctx.lineTo(cx - R * 0.75, cy); ctx.closePath(); ctx.fill();
+    }
+  } });
+
+bgReg('tvBars', { name: 'テレビの帯', tags: ['glitch', 'graphic', 'emotional'], w: 0.6,
+  plan: rng => ({ seed: bs(rng), n: rng.int(4, 7), spd: rng.range(0.05, 0.14), k: rng.range(0.06, 0.09) }),
+  draw(env, P, ctx) {
+    const { W, H, sc } = env, s = P.seed || 1, k = P.k || 0.07;
+    for (let i = 0; i < (P.n || 5); i++) {
+      const h = H * J.rr(0.02, 0.15, s, i, 1), v = H * (P.spd || 0.08) * (0.5 + J.r(s, i, 2));
+      const y = wrap(env.t * v + J.r(s, i, 3) * H * 1.4, H * 1.4) - H * 0.2;
+      ctx.fillStyle = i % 3 === 0 ? tintC(sc, k * 1.7) : layC(sc, k * (0.6 + 0.8 * J.r(s, i, 4)));
+      ctx.fillRect(0, y, W, h);
+      if (J.r(s, i, 5) < 0.5) { ctx.fillStyle = layC(sc, k * 1.4); ctx.fillRect(0, y - H * 0.012, W, Math.max(1.5, H * 0.002)); }
+    }
+  } });
+
+bgReg('checker', { name: '市松', tags: ['graphic', 'pop'], w: 0.7,
+  plan: rng => ({ seed: bs(rng), n: rng.int(5, 8), k: rng.range(0.04, 0.065), spd: rng.range(0.1, 0.25), rot: rng.pick([0, 0, 45]) }),
+  draw(env, P, ctx) {
+    const { W, H, sc } = env, cell = Umin(env) / (P.n || 6) * (P.rot ? 1.2 : 1), R = Math.hypot(W, H) / 2 + cell * 2;
+    const off = wrap(env.t * cell * (P.spd || 0.15), cell * 2), n = Math.ceil(R / cell) + 2, e = E.outCubic(clamp(bgT(env) / 0.4));
+    ctx.translate(W / 2, H / 2); ctx.rotate((P.rot || 0) * DEG);
+    ctx.globalAlpha = e; ctx.fillStyle = layC(sc, P.k || 0.05); ctx.beginPath();
+    for (let j = -n; j <= n; j++) for (let i = -n; i <= n; i++) if ((i + j) & 1) ctx.rect(i * cell + off - cell, j * cell + off - cell, cell, cell);
+    ctx.fill();
+  } });
+
+bgReg('bigChar', { name: '巨大文字', tags: ['editorial', 'emotional', 'graphic', 'calm'], w: 1, subtle: true,
+  plan: rng => ({ seed: bs(rng), side: rng.pick([-1, 1]), font: rng.pick(['display', 'serif']), outline: rng.chance(0.3), k: rng.range(0.07, 0.1) }),
+  draw(env, P) {
+    const { W, H, sc } = env, txt = String(env.cut.lineText || env.cut.text || '').replace(/\s+/g, '');
+    const arr = [...txt], ch = arr.find(c => !J.isPunct(c)) || arr[0];
+    if (!ch) return;
+    const font = J.fontsOf(env.st, [P.font || 'display'])[0], side = P.side || 1;
+    const e = E.outCubic(clamp(bgT(env) / 0.7)), size = Math.max(W, H) * 0.6 * (1.06 - 0.06 * e + 0.015 * Math.sin(env.t * 0.3));
+    const it = { text: ch, font, size, x: W / 2 + side * W * 0.2 + Math.sin(env.t * 0.2) * W * 0.01, y: H * 0.53, rot: side * 4, color: layC(sc, P.k || 0.08), alpha: e, ghost: false };
+    if (P.outline) Object.assign(it, { fill: false, stroke: Math.max(2, size * 0.006), strokeColor: layC(sc, (P.k || 0.08) * 2.4) });
+    env.draw(it);
+  } });
+
+bgReg('speedLines', { name: '集中線', tags: ['pop', 'emotional', 'graphic'], w: 0.7,
+  plan: rng => ({ seed: bs(rng), n: rng.int(90, 140), k: rng.range(0.2, 0.28), clear: rng.range(0.3, 0.36) }),
+  draw(env, P, ctx) {
+    const { W, H, sc } = env, s = P.seed || 1, st = env.step, n = P.n || 100, cx = W / 2, cy = H / 2;
+    const e = E.outCubic(clamp(bgT(env) / 0.3)), rx = W * (P.clear || 0.38) * (1 + (1 - e) * 0.6), ry = H * (P.clear || 0.38) * 1.05 * (1 + (1 - e) * 0.6), R = Math.hypot(W, H) * 0.6;
+    ctx.fillStyle = layC(sc, P.k || 0.16); ctx.beginPath();
+    for (let i = 0; i < n; i++) {
+      const a = (i + J.r(s, i, st, 1) * 0.8) / n * TAU, f = 1 + J.r(s, i, st, 2) * 0.5, w = TAU / n * (0.15 + 0.45 * J.r(s, i, st, 3));
+      ctx.moveTo(cx + Math.cos(a) * rx * f, cy + Math.sin(a) * ry * f);
+      ctx.lineTo(cx + Math.cos(a - w / 2) * R, cy + Math.sin(a - w / 2) * R); ctx.lineTo(cx + Math.cos(a + w / 2) * R, cy + Math.sin(a + w / 2) * R); ctx.closePath();
+    }
+    ctx.fill();
+  } });
+
+bgReg('scanBars', { name: '走査線の帯', tags: ['calm', 'glitch', 'editorial'], w: 0.9, subtle: true,
+  plan: rng => ({ seed: bs(rng), n: rng.int(2, 3), spd: rng.range(0.06, 0.12), k: rng.range(0.05, 0.08) }),
+  draw(env, P, ctx) {
+    const { W, H, sc } = env, s = P.seed || 1, k = P.k || 0.06;
+    for (let i = 0; i < (P.n || 2); i++) {
+      const h = H * (0.12 + 0.12 * J.r(s, i, 1)), y = wrap(env.t * H * (P.spd || 0.08) * (0.8 + 0.4 * J.r(s, i, 2)) + J.r(s, i, 3) * H * 1.5, H * 1.5) - H * 0.3;
+      const g = ctx.createLinearGradient(0, y, 0, y + h);
+      g.addColorStop(0, J.rgba(sc.fg, 0)); g.addColorStop(0.85, J.rgba(sc.fg, k)); g.addColorStop(1, J.rgba(sc.fg, 0));
+      ctx.fillStyle = g; ctx.fillRect(0, y, W, h);
+      ctx.fillStyle = J.rgba(sc.fg, k * 1.6); ctx.fillRect(0, y + h * 0.86, W, Math.max(1.5, H * 0.0018));
+    }
+  } });
+
+bgReg('dotGrid', { name: 'ドット格子', tags: ['calm', 'editorial', 'graphic'], w: 1, subtle: true,
+  plan: rng => ({ seed: bs(rng), sp: rng.range(0.045, 0.065), k: rng.range(0.22, 0.3), plus: rng.chance(0.4) }),
+  draw(env, P, ctx) {
+    const { W, H, sc } = env, s = P.seed || 1, U = Umin(env), sp = U * (P.sp || 0.055), r = Math.max(1.5, U * 0.0036);
+    const mx = env.t * 0.15, my = env.t * 0.08, ox = wrap(mx * sp, sp), oy = wrap(my * sp, sp), bx = Math.floor(mx), by = Math.floor(my);
+    const e = E.outCubic(clamp(bgT(env) / 0.5)), tw = Math.floor(env.t * 2);
+    ctx.globalAlpha = e; ctx.fillStyle = layC(sc, P.k || 0.2); ctx.beginPath();
+    const acc = [];
+    for (let j = -1, y = oy - sp; y < H + sp; y += sp, j++) for (let i = -1, x = ox - sp; x < W + sp; x += sp, i++) {
+      const id = J.h(s, i - bx, j - by);
+      if (P.plus && (i - bx) % 4 === 0 && (j - by) % 4 === 0) { ctx.rect(x - r * 3, y - r * 0.5, r * 6, r); ctx.rect(x - r * 0.5, y - r * 3, r, r * 6); continue; }
+      ctx.moveTo(x + r, y); ctx.arc(x, y, r, 0, TAU);
+      if (J.r(id, tw) < 0.012) acc.push([x, y]);
+    }
+    ctx.fill();
+    if (acc.length) { ctx.fillStyle = tintC(sc, 0.55); ctx.beginPath(); for (const [x, y] of acc) { ctx.moveTo(x + r * 2, y); ctx.arc(x, y, r * 2, 0, TAU); } ctx.fill(); }
+  } });
+
+bgReg('retroGrid', { name: 'レトロ格子', tags: ['pop', 'glitch', 'graphic'], w: 0.6,
+  plan: rng => ({ seed: bs(rng), hz: rng.range(0.56, 0.64), spd: rng.range(0.4, 0.8), sun: rng.chance(0.4), k: rng.range(0.38, 0.5) }),
+  draw(env, P, ctx) {
+    const { W, H, sc } = env, yh = H * (P.hz || 0.6), col = tintC(sc, P.k || 0.35), e = E.outCubic(clamp(bgT(env) / 0.6));
+    if (P.sun) {
+      const R = Math.min(W, H) * 0.2, sy = yh - R * 0.35;
+      ctx.save(); ctx.beginPath(); ctx.rect(0, 0, W, yh); ctx.clip();
+      ctx.fillStyle = tintC(sc, (P.k || 0.35) * 0.45); ctx.beginPath(); ctx.arc(W / 2, sy, R * e, 0, TAU); ctx.fill();
+      ctx.fillStyle = sc.bg; for (let i = 0; i < 5; i++) { const yy = sy + R * (0.1 + i * 0.18), hh = R * 0.03 * (1 + i * 0.6); ctx.fillRect(W / 2 - R, yy, R * 2, hh); }
+      ctx.restore();
+    }
+    const g = ctx.createLinearGradient(0, yh, 0, H);
+    g.addColorStop(0, J.rgba(col, 0)); g.addColorStop(0.3, J.rgba(col, 0.55 * e)); g.addColorStop(1, J.rgba(col, e));
+    ctx.strokeStyle = g; ctx.lineWidth = Math.max(1.5, Umin(env) * 0.0025); ctx.beginPath();
+    const nV = 12, spB = W * 0.18;
+    for (let i = -nV; i <= nV; i++) { ctx.moveTo(W / 2 + i * spB * 0.06, yh); ctx.lineTo(W / 2 + i * spB * 1.6, H + H * 0.3); }
+    const ph = wrap(env.t * (P.spd || 0.6), 1);
+    for (let j = 0; j < 26; j++) {
+      const z = j + 1 - ph; if (z <= 0.2) continue;
+      const y = yh + (H - yh) * 0.9 / z;
+      if (y > H + 2 || y - yh < 1.5) continue;
+      ctx.moveTo(0, y); ctx.lineTo(W, y);
+    }
+    ctx.stroke();
+    const gh = ctx.createLinearGradient(0, yh - H * 0.1, 0, yh);
+    gh.addColorStop(0, J.rgba(col, 0)); gh.addColorStop(1, J.rgba(col, 0.35 * e));
+    ctx.fillStyle = gh; ctx.fillRect(0, yh - H * 0.1, W, H * 0.1);
+    ctx.fillStyle = J.rgba(col, 0.8 * e); ctx.fillRect(0, yh - 1, W, 2);
+  } });
+
+bgReg('bokehBg', { name: 'ボケ玉', tags: ['emotional', 'calm', 'pop'], w: 1,
+  plan: rng => ({ seed: bs(rng), n: rng.int(12, 20), k: rng.range(0.18, 0.28) }),
+  draw(env, P, ctx) {
+    const { W, H, sc } = env, s = P.seed || 1, U = Umin(env), t = env.t, dk = isDark(sc.bg);
+    const cols = [sc.accent, sc.accent2, sc.fg, sc.ghostA, sc.ghostB], e = E.outCubic(clamp(bgT(env) / 0.8));
+    if (dk) ctx.globalCompositeOperation = 'screen';
+    for (let i = 0; i < (P.n || 12); i++) {
+      const r = U * J.rr(0.035, 0.13, s, i, 1), vx = J.rs(s, i, 2) * U * 0.03, vy = -U * J.rr(0.01, 0.04, s, i, 3);
+      const x = wrap(J.r(s, i, 4) * W + t * vx, W + 2 * r) - r + Math.sin(t * 0.4 + i) * U * 0.015;
+      const y = wrap(J.r(s, i, 5) * H + t * vy, H + 2 * r) - r;
+      const c = cols[i % cols.length], a = (P.k || 0.2) * e * (0.5 + 0.5 * J.r(s, i, 6)) * (0.75 + 0.25 * Math.sin(t * (0.6 + J.r(s, i, 7)) + i)) * (dk ? 1 : 0.7);
+      const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+      g.addColorStop(0, J.rgba(c, a * 0.7)); g.addColorStop(0.8, J.rgba(c, a)); g.addColorStop(0.92, J.rgba(c, a * 0.5)); g.addColorStop(1, J.rgba(c, 0));
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill();
+    }
+  } });
+
+bgReg('particlesBg', { name: '舞い上がる粒', tags: ['emotional', 'calm', 'pop'], w: 1,
+  plan: rng => ({ seed: bs(rng), n: rng.int(60, 100), k: rng.range(0.45, 0.65), sq: rng.chance(0.4) }),
+  draw(env, P, ctx) {
+    const { W, H, sc } = env, s = P.seed || 1, U = Umin(env), t = env.t;
+    const n = Math.min(140, Math.round((P.n || 60) * Math.sqrt(W * H / (1920 * 1080)))), e = E.outCubic(clamp(bgT(env) / 0.6));
+    for (let i = 0; i < n; i++) {
+      const v = H * J.rr(0.04, 0.14, s, i, 1), y = H + 10 - wrap(t * v + J.r(s, i, 2) * H * 1.2, H * 1.2);
+      const x = J.r(s, i, 3) * W + Math.sin(t * J.rr(0.4, 1.2, s, i, 4) + i) * U * 0.02, sz = U * J.rr(0.0025, 0.008, s, i, 5);
+      const a = (P.k || 0.45) * e * clamp(y / (H * 0.3)) * (0.55 + 0.45 * J.r(s, i, 6));
+      if (a <= 0.01) continue;
+      ctx.globalAlpha = a; ctx.fillStyle = J.r(s, i, 7) < 0.22 ? sc.accent : layC(sc, 0.6);
+      if (P.sq) ctx.fillRect(x - sz, y - sz, sz * 2, sz * 2); else { ctx.beginPath(); ctx.arc(x, y, sz, 0, TAU); ctx.fill(); }
+    }
+  } });
+
+bgReg('ripples', { name: '波紋', tags: ['calm', 'emotional', 'graphic'], w: 0.9,
+  plan: rng => ({ seed: bs(rng), centre: rng.chance(0.4), life: rng.range(1.6, 2.4), k: rng.range(0.24, 0.34) }),
+  draw(env, P, ctx) {
+    const { W, H, sc } = env, s = P.seed || 1, U = Umin(env), life = P.life || 1.8, rings = [];
+    if (env.beat && env.beat.len > 0.2) {
+      const per = env.beat.len, stp = per < 0.4 ? 2 : 1;
+      let b0 = env.beat.index, since = env.beat.since;
+      if (stp === 2 && b0 % 2) { since += per; b0 -= 1; }
+      for (let j = 0; j < 8; j++) { const age = since + j * per * stp; if (age > life) break; rings.push([b0 - j * stp, age]); }
+    } else {
+      const per = 0.7, idx = Math.floor(env.t / per);
+      for (let j = 0; j < 4; j++) { const age = env.t - (idx - j) * per; if (age > life) break; rings.push([idx - j, age]); }
+    }
+    for (const [idx, age] of rings) {
+      const q = clamp(age / life), r = U * (0.05 + 0.75 * E.outCubic(q)), a = (P.k || 0.2) * Math.pow(1 - q, 1.4);
+      const x = P.centre ? W / 2 : W * J.rr(0.15, 0.85, s, idx, 1), y = P.centre ? H / 2 : H * J.rr(0.2, 0.8, s, idx, 2);
+      ctx.strokeStyle = J.rgba(sc.fg, a); ctx.lineWidth = U * (0.008 * (1 - q) + 0.002);
+      ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.stroke();
+      ctx.strokeStyle = J.rgba(sc.fg, a * 0.5); ctx.lineWidth = U * 0.0015; ctx.beginPath(); ctx.arc(x, y, r * 0.8, 0, TAU); ctx.stroke();
+    }
+  } });
+
+bgReg('polka', { name: '水玉', tags: ['pop', 'graphic'], w: 0.7,
+  plan: rng => ({ seed: bs(rng), sp: rng.range(0.11, 0.16), r: rng.range(0.2, 0.3), k: rng.range(0.06, 0.09), acc: rng.chance(0.3) }),
+  draw(env, P, ctx) {
+    const { W, H, sc } = env, sp = Umin(env) * (P.sp || 0.13), r = sp * (P.r || 0.25), rh = sp * 0.866;
+    const ox = wrap(env.t * sp * 0.25, sp), oy = wrap(env.t * sp * 0.15, rh * 2), e = E.outBack(clamp(bgT(env) / 0.45), 1.5);
+    ctx.fillStyle = P.acc ? tintC(sc, (P.k || 0.07) * 1.8) : layC(sc, P.k || 0.07); ctx.beginPath();
+    let j = 0;
+    for (let y = oy - rh * 2; y < H + rh; y += rh, j++) for (let x = ox - sp * 2 + (j & 1) * sp / 2; x < W + sp; x += sp) { ctx.moveTo(x + r * e, y); ctx.arc(x, y, r * e, 0, TAU); }
+    ctx.fill();
+  } });
+
+bgReg('eqBars', { name: '背景イコライザー', tags: ['pop', 'glitch', 'graphic'], w: 0.6,
+  plan: rng => ({ seed: bs(rng), n: rng.pick([24, 32, 40]), mode: rng.pick(['bottom', 'bottom', 'mirror', 'center']), seg: rng.chance(0.4), k: rng.range(0.09, 0.14) }),
+  draw(env, P, ctx) {
+    const { W, H, sc } = env, s = P.seed || 1, n = P.n || 32, bw = W / n, t = env.t;
+    const en = env.energy != null ? env.energy : 0.45 + 0.2 * J.noise1(t * 2, s);
+    const bt = env.beat ? Math.exp(-env.beat.since * 6) : Math.exp(-wrap(t * 2, 1) * 4);
+    const e = E.outCubic(clamp(bgT(env) / 0.4)), mode = P.mode || 'bottom', segH = bw * 0.45;
+    const main = layC(sc, P.k || 0.11), cap = tintC(sc, 0.4);
+    const bar = (x, y0, h, dir) => {           // dir: 1 grows down from y0, -1 grows up
+      if (h < 1) return;
+      if (P.seg) { for (let y = 0; y + segH * 0.7 <= h; y += segH) ctx.rect(x, dir > 0 ? y0 + y : y0 - y - segH * 0.7, bw * 0.62, segH * 0.7); }
+      else ctx.rect(x, dir > 0 ? y0 : y0 - h, bw * 0.62, h);
+    };
+    ctx.fillStyle = main; ctx.beginPath();
+    const tops = [];
+    for (let i = 0; i < n; i++) {
+      const sh = 0.55 + 0.45 * Math.sin(Math.PI * (i + 0.5) / n), nz = 0.5 + 0.5 * J.noise1(t * 4 + i * 1.7, s + i);
+      const lvl = clamp(sh * (0.25 + 0.75 * en) * (0.55 + 0.45 * nz) + bt * 0.18 * nz) * e, h = H * 0.32 * lvl, x = i * bw + bw * 0.19;
+      if (mode === 'center') { bar(x, H / 2, h * 0.7, -1); bar(x, H / 2, h * 0.7, 1); }
+      else { bar(x, H, h, -1); tops.push([x, H - h]); if (mode === 'mirror') bar(x, 0, h * 0.7, 1); }
+    }
+    ctx.fill();
+    if (tops.length) { ctx.fillStyle = cap; ctx.beginPath(); for (const [x, y] of tops) ctx.rect(x, y - bw * 0.3, bw * 0.62, Math.max(2, bw * 0.12)); ctx.fill(); }
+  } });
+
+bgReg('borderFrame', { name: '太枠', tags: ['graphic', 'pop', 'editorial'], w: 0.7,
+  plan: rng => ({ seed: bs(rng), th: rng.range(0.012, 0.022), m: rng.range(0.03, 0.05), acc: rng.chance(0.6), dbl: rng.chance(0.4) }),
+  draw(env, P) {
+    const { W, H, sc } = env, U = Umin(env), m = U * (P.m || 0.04), th = U * (P.th || 0.016), e = E.inOutCubic(clamp(bgT(env) / 0.6));
+    if (e <= 0) return;
+    const col = firstOK(P.acc ? [sc.accent, sc.ink, sc.fg] : [sc.ink, sc.fg], c => ctr(c, sc.bg) >= 1.6, sc.fg);
+    const x0 = m + th / 2, y0 = m + th / 2, x1 = W - m - th / 2, y1 = H - m - th / 2;
+    env.polyPartial([[x0 - th / 2, y0], [x1, y0], [x1, y1 + th / 2]], e, col, th, 1, false);
+    env.polyPartial([[x1 + th / 2, y1], [x0, y1], [x0, y0 - th / 2]], e, col, th, 1, false);
+    if (P.dbl) {
+      const m2 = m + th * 2.4, lw = Math.max(1, th * 0.18);
+      env.polyPartial([[m2, m2], [W - m2, m2], [W - m2, H - m2], [m2, H - m2], [m2, m2]], e, col, lw, 0.45, false);
+    }
+  } });
+
+bgReg('letterbox', { name: 'シネスコ帯', tags: ['emotional', 'editorial', 'calm'], w: 0.6,
+  plan: rng => ({ seed: bs(rng), k: rng.range(0.085, 0.11), line: rng.chance(0.6) }),
+  draw(env, P, ctx) {
+    const { W, H, sc } = env, e = E.outExpo(clamp(bgT(env) / 0.55));
+    const bh = (W >= H ? H * (P.k || 0.1) : H * 0.05) * e;
+    if (bh < 0.5) return;
+    ctx.fillStyle = isDark(sc.bg) ? J.mix(sc.bg, '#000000', 0.85) : J.mix(sc.fg, '#000000', 0.3);
+    ctx.fillRect(0, -1, W, bh + 1); ctx.fillRect(0, H - bh, W, bh + 1);
+    ctx.fillStyle = isDark(sc.bg) ? layC(sc, 0.3) : tintC(sc, 0.6);
+    if (P.line || isDark(sc.bg)) { ctx.fillRect(0, bh, W, Math.max(1.2, H * 0.0015)); ctx.fillRect(0, H - bh - Math.max(1.2, H * 0.0015), W, Math.max(1.2, H * 0.0015)); }
+  } });
+
+bgReg('noiseField', { name: 'ノイズの揺らぎ', tags: ['glitch', 'emotional'], w: 0.6,
+  plan: rng => ({ seed: bs(rng), n: rng.int(14, 22), k: rng.range(0.05, 0.085), th: rng.range(0.56, 0.66) }),
+  draw(env, P, ctx) {
+    const { W, H, sc } = env, s = P.seed || 1, cell = Umin(env) / (P.n || 18), t = env.t, st = env.step;
+    const cols = Math.ceil(W / cell), rows = Math.ceil(H / cell), th = P.th || 0.6, k = P.k || 0.07;
+    const paths = [new Path2D(), new Path2D(), new Path2D()], acc = new Path2D();
+    const e = clamp(bgT(env) / 0.3);
+    for (let j = 0; j < rows; j++) {
+      const shift = J.r(s, j, st, 7) < 0.05 ? Math.round(J.rs(s, j, st, 8) * 4) * cell : 0;
+      for (let i = 0; i < cols; i++) {
+        let v = 0.5 + 0.5 * (J.noise1(i * 0.23 + t * 0.7, s + j * 31) * 0.6 + J.noise1(j * 0.29 - t * 0.5, s + i * 17 + 999) * 0.4);
+        v += (J.r(s, i, j, st) - 0.5) * 0.12;
+        if (v < th + (1 - e) * 0.4) continue;
+        const lv = v > th + 0.2 ? 2 : v > th + 0.1 ? 1 : 0;
+        (J.r(s, i, j, st >> 1) < 0.01 ? acc : paths[lv]).rect(i * cell + shift, j * cell, cell - 1, cell - 1);
+      }
+    }
+    [0.6, 1, 1.6].forEach((m, l) => { ctx.fillStyle = layC(sc, k * m); ctx.fill(paths[l]); });
+    ctx.fillStyle = tintC(sc, 0.3); ctx.fill(acc);
+  } });
+
+/* ================= CAMERA ================= */
+const KM = env => clamp((env.fx.motion ?? 0.7) * 1.25, 0, 1.25);
+const cuOf = env => clamp(env.lt / Math.max(0.3, env.cut.dur));
+const panP = u => u * 0.6 + E.inOutSine(u) * 0.4;
+const lagOf = env => Math.max(0, (env.ltb ?? env.lt) - env.lt);
+
+reg('cam', 'pullOut', { name: '引き', tags: ['calm', 'emotional', 'editorial'], w: 1,
+  plan: rng => ({ a: rng.range(0.06, 0.09) }),
+  get: (env, P) => ({ s: 1 + (P.a || 0.07) * KM(env) * (1 - E.outCubic(cuOf(env))) }) });
+
+reg('cam', 'panL', { name: '左パン', tags: ['calm', 'editorial', 'emotional', 'graphic'], w: 0.9,
+  plan: rng => ({ a: rng.range(0.018, 0.028) }),
+  get: (env, P) => ({ x: (panP(cuOf(env)) - 0.5) * 2 * env.W * (P.a || 0.022) * KM(env), s: 1.02 }) });
+
+reg('cam', 'panR', { name: '右パン', tags: ['calm', 'editorial', 'emotional', 'graphic'], w: 0.9,
+  plan: rng => ({ a: rng.range(0.018, 0.028) }),
+  get: (env, P) => ({ x: -(panP(cuOf(env)) - 0.5) * 2 * env.W * (P.a || 0.022) * KM(env), s: 1.02 }) });
+
+reg('cam', 'tiltUp', { name: 'ティルト', tags: ['calm', 'emotional', 'editorial'], w: 0.8,
+  plan: rng => ({ a: rng.range(0.02, 0.03) }),
+  get: (env, P) => ({ y: (panP(cuOf(env)) - 0.5) * 2 * env.H * (P.a || 0.025) * KM(env), s: 1.02 }) });
+
+reg('cam', 'dutch', { name: 'ダッチ', tags: ['emotional', 'glitch', 'graphic'], w: 0.8,
+  plan: rng => ({ dir: rng.pick([1, -1]), a: rng.range(2.5, 4.5) }),
+  get: (env, P) => { const K = KM(env); return { rot: (P.dir || 1) * Math.min(5, (P.a || 3.5) * K) * E.inOutSine(clamp(env.lt / Math.max(0.3, env.cut.dur * 0.8))), s: 1 + 0.03 * K * cuOf(env) }; } });
+
+reg('cam', 'handheld', { name: '手持ち', tags: ['emotional', 'calm', 'editorial'], w: 1,
+  plan: rng => ({ f: rng.range(0.8, 1.3) }),
+  get: (env, P) => {
+    const K = KM(env), f = P.f || 1, t = env.lt, sd = env.cut.seed | 0;
+    return { x: (J.noise1(t * f * 1.1, sd) * 0.7 + J.noise1(t * f * 2.9, sd + 1) * 0.3) * env.W * 0.007 * K,
+      y: (J.noise1(t * f * 0.9, sd + 2) * 0.7 + J.noise1(t * f * 3.3, sd + 3) * 0.3) * env.H * 0.009 * K,
+      rot: J.noise1(t * f * 0.8, sd + 4) * 0.7 * K, s: 1.012 };
+  } });
+
+reg('cam', 'beatPunch', { name: '拍でズーム', tags: ['pop', 'glitch', 'graphic'], w: 0.9,
+  plan: rng => ({ a: rng.range(0.03, 0.045) }),
+  get: (env, P) => {
+    let since, len = 0.5;
+    if (env.beat) { len = env.beat.len; since = env.beat.since - lagOf(env); if (since < 0) since += len; }
+    else since = wrap(env.lt, 0.5);
+    const k = Math.exp(-since * 9);
+    return { s: 1 + (P.a || 0.035) * KM(env) * k, y: -env.H * 0.004 * KM(env) * k };
+  } });
+
+reg('cam', 'whipIn', { name: 'ホイップイン', tags: ['pop', 'glitch', 'graphic'], w: 0.7, strong: true,
+  plan: rng => ({ dir: rng.pick(['L', 'R', 'L', 'R', 'U', 'D']), d: rng.range(0.16, 0.24) }),
+  get: (env, P) => {
+    const K = KM(env), r = 1 - E.outExpo(clamp(env.lt / 0.3)), d = (P.d || 0.2) * K * r;
+    if (r <= 0.001) return {};
+    const sg = P.dir === 'L' || P.dir === 'U' ? -1 : 1, hor = P.dir === 'L' || P.dir === 'R';
+    return { x: hor ? sg * env.W * d : 0, y: hor ? 0 : sg * env.H * d * 0.7, skx: hor ? sg * 9 * r * K : 0, s: 1 + 0.04 * r, blur: 22 * K * r };
+  } });
+
+reg('cam', 'crashZoom', { name: 'クラッシュズーム', tags: ['pop', 'glitch', 'emotional'], w: 0.6, strong: true,
+  plan: rng => ({ at: rng.range(0.6, 0.75), a: rng.range(0.08, 0.11) }),
+  get: (env, P) => {
+    const K = KM(env), dur = env.cut.dur, tc = dur < 0.8 ? dur * 0.5 : Math.max(dur * (P.at || 0.65), dur - 0.6), dt = env.lt - tc;
+    if (dt < 0) return { s: 1 - 0.008 * K * clamp((env.lt - tc + 0.25) / 0.25) };
+    const q = E.outExpo(clamp(dt / 0.1)), sd = env.cut.seed | 0, sh = Math.exp(-dt * 6) * q;
+    return { s: 1 + Math.min(0.12, (P.a || 0.1) * K) * q, blur: 12 * K * Math.max(0, 1 - Math.abs(dt - 0.05) / 0.08),
+      x: J.rs(sd, env.step, 1) * env.W * 0.004 * sh * K, y: J.rs(sd, env.step, 2) * env.H * 0.004 * sh * K };
+  } });
+
+reg('cam', 'bounce', { name: 'バウンス', tags: ['pop', 'graphic'], w: 0.9,
+  plan: rng => ({ a: rng.range(0.045, 0.065) }),
+  get: (env, P) => { const K = KM(env), t = env.lt, d = Math.exp(-t * 5.5); return { s: 1 - (P.a || 0.07) * K * d * Math.cos(t * 16), y: -env.H * 0.012 * K * d * Math.sin(t * 16) }; } });
+
+reg('cam', 'roll', { name: 'ロール', tags: ['emotional', 'calm', 'glitch'], w: 0.8,
+  plan: rng => ({ dir: rng.pick([1, -1]), a: rng.range(2.5, 4) }),
+  get: (env, P) => ({ rot: (P.dir || 1) * (cuOf(env) - 0.5) * (P.a || 3) * KM(env), s: 1.025 }) });
+
+reg('cam', 'driftDiag', { name: '斜めドリフト', tags: ['calm', 'emotional', 'editorial', 'graphic'], w: 1,
+  plan: rng => ({ dx: rng.pick([1, -1]), dy: rng.pick([1, -1]) }),
+  get: (env, P) => { const K = KM(env), u = E.inOutSine(cuOf(env)) * 0.5 + cuOf(env) * 0.5; return { x: (u - 0.5) * env.W * 0.035 * K * (P.dx || 1), y: (u - 0.5) * env.H * 0.03 * K * (P.dy || 1), s: 1.02 + 0.025 * K * u }; } });
+
+reg('cam', 'shakeHard', { name: '強い揺れ', tags: ['glitch', 'pop', 'emotional'], w: 0.6, strong: true,
+  get: (env) => {
+    const K = KM(env), amp = Math.exp(-env.lt * 4.5) * K;
+    if (amp < 0.01) return {};
+    const sd = env.cut.seed | 0, st = env.step;
+    return { x: J.rs(sd, st, 1) * env.W * 0.022 * amp, y: J.rs(sd, st, 2) * env.H * 0.02 * amp, rot: J.rs(sd, st, 3) * 1.6 * amp, s: 1 + 0.03 * amp, blur: 2.5 * amp };
+  } });
+
+reg('cam', 'dollyIn', { name: 'ドリー', tags: ['emotional', 'calm', 'editorial'], w: 1,
+  plan: rng => ({ a: rng.range(0.08, 0.11) }),
+  get: (env, P) => { const K = KM(env), q = E.inCubic(cuOf(env)); return { s: 1 + Math.min(0.14, (P.a || 0.1) * K) * q, y: -env.H * 0.008 * K * q }; } });
+
+const stepCache = new WeakMap();
+const stepTimes = (env, n) => {
+  const c = env.cut; let ts = stepCache.get(c);
+  if (ts && ts.n === n) return ts.v;
+  const beats = (env.plan && env.plan.beats) || [], v = [];
+  if (beats.length) {
+    for (const b of beats) {
+      if (b <= c.start + 0.2 || b >= c.end - 0.15) continue;
+      const r = b - c.start;
+      if (!v.length || r - v[v.length - 1] >= 0.3) v.push(r);
+      if (v.length >= n) break;
+    }
+  }
+  if (!v.length) for (let i = 0; i < n; i++) v.push(c.dur * (i + 1) / (n + 1));
+  stepCache.set(c, { n, v });
+  return v;
+};
+reg('cam', 'stepZoom', { name: '段階ズーム', tags: ['pop', 'graphic', 'glitch'], w: 0.8,
+  plan: rng => ({ n: rng.int(2, 3), a: rng.range(0.035, 0.045) }),
+  get: (env, P) => {
+    const K = KM(env), a = (P.a || 0.04) * K;
+    let s = 1, blur = 0;
+    for (const ti of stepTimes(env, P.n || 2)) {
+      const d = env.lt - ti; if (d < 0) continue;
+      s += a * E.outExpo(clamp(d / 0.07)); blur += 5 * K * (1 - clamp(d / 0.06));
+    }
+    return { s: Math.min(1.15, s), blur };
+  } });
+
+/* ================= POST / TRANSITION EFFECTS (device px) ================= */
+const bell = k => Math.sin(Math.PI * clamp(k));
+const evS = ev => J.h(Math.round(ev.t * 1000), 7331);
+const ampOf = ev => clamp(ev.amp ?? 1, 0.3, 1.6);
+// 0 → 1 (fully covered at the boundary b) → 0
+const cover = (k, b, inE = E.inCubic, outE = E.outCubic) => (k < b ? inE(k / b) : 1 - outE((k - b) / Math.max(0.01, 1 - b)));
+const inkOf = sc => firstOK([sc.ink, sc.fg], c => ctr(c, sc.bg) >= 1.6, sc.fg);
+const fxReg = (k, d) => reg('fx', k, Object.assign({}, d, { draw(ctx, ev, k2, I) { ctx.save(); try { d.draw(ctx, ev, k2, I); } finally { ctx.restore(); } } }));
+
+fxReg('panelWipe', { name: 'パネルワイプ', tags: ['pop', 'graphic'], w: 1, dur: 5, pre: 2, amp: 1,
+  draw(ctx, ev, k, I) {
+    const { cw, ch, sc } = I, s = evS(ev), b = 0.4, dir = J.r(s, 1) < 0.5 ? 1 : -1, vert = J.r(s, 2) < 0.28;
+    const L = vert ? ch : cw, M = vert ? cw : ch, sl = M * 0.3;
+    let a0, a1;
+    if (k < b) { a0 = 0; a1 = E.outCubic(k / b); } else { a0 = E.inCubic((k - b) / (1 - b)); a1 = 1; }
+    const pt = (X, Y) => { const x = dir > 0 ? X : L - X; return vert ? [Y, x] : [x, Y]; };
+    const band = (u0, u1, col) => {
+      if (u1 - u0 <= 0.0005) return;
+      const X0 = u0 * (L + sl), X1 = u1 * (L + sl);
+      const q = [pt(X0, 0), pt(X1, 0), pt(X1 - sl, M), pt(X0 - sl, M)];
+      ctx.fillStyle = col; ctx.beginPath(); q.forEach((p, i) => (i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]))); ctx.closePath(); ctx.fill();
+    };
+    const second = best([sc.ink, sc.fg, sc.bg], sc.accent);
+    if (k < b) band(a1, Math.min(1, a1 + 0.06), second); else band(Math.max(0, a0 - 0.06), a0, second);
+    band(a0, a1, sc.accent);
+  } });
+
+fxReg('irisTrans', { name: 'アイリス', tags: ['pop', 'editorial'], w: 0.7, dur: 8, pre: 4, amp: 1,
+  draw(ctx, ev, k, I) {
+    const { cw, ch, sc } = I, s = evS(ev), c = cover(k, 0.5);
+    const cx = cw / 2 + J.rs(s, 1) * cw * 0.08, cy = ch / 2 + J.rs(s, 2) * ch * 0.06;
+    const R = Math.hypot(Math.max(cx, cw - cx), Math.max(cy, ch - cy)), r = R * (1 - c);
+    ctx.fillStyle = isDark(sc.bg) ? '#000000' : (isDark(sc.ink) ? sc.ink : '#111111');
+    ctx.beginPath(); ctx.rect(0, 0, cw, ch); if (r > 0.5) { ctx.moveTo(cx + r, cy); ctx.arc(cx, cy, r, 0, TAU); } ctx.fill('evenodd');
+    if (r > 1 && c > 0.02) { ctx.strokeStyle = sc.accent; ctx.lineWidth = Math.max(2, ch * 0.008); ctx.beginPath(); ctx.arc(cx, cy, r, 0, TAU); ctx.stroke(); }
+  } });
+
+fxReg('doors', { name: '扉', tags: ['graphic', 'pop'], w: 0.7, dur: 8, pre: 4, amp: 1,
+  draw(ctx, ev, k, I) {
+    const { cw, ch, sc } = I, s = evS(ev), c = cover(k, 0.5, E.inQuad, E.outCubic), vert = J.r(s, 3) < 0.3;
+    if (c <= 0.001) return;
+    const L = vert ? ch : cw, half = L / 2 * c + 1, lw = Math.max(2, Math.min(cw, ch) * 0.008), col = inkOf(sc);
+    const R = (a, b, w, h) => (vert ? ctx.fillRect(b, a, h, w) : ctx.fillRect(a, b, w, h));
+    const M = vert ? cw : ch;
+    ctx.fillStyle = col; R(0, 0, half, M); R(L - half, 0, half, M);
+    ctx.fillStyle = sc.accent; R(half - lw, 0, lw, M); R(L - half, 0, lw, M);
+    ctx.globalAlpha = 0.35; R(half - lw * 4, 0, lw * 0.5, M); R(L - half + lw * 3.5, 0, lw * 0.5, M);
+  } });
+
+fxReg('blindsTrans', { name: 'ブラインド', tags: ['graphic', 'editorial'], w: 0.7, dur: 6, pre: 3, amp: 1,
+  draw(ctx, ev, k, I) {
+    const { cw, ch, sc } = I, s = evS(ev), c = cover(k, 0.5), n = 7 + (J.h(s, 4) % 6), vert = J.r(s, 5) < 0.35;
+    if (c <= 0.001) return;
+    const L = vert ? cw : ch, M = vert ? ch : cw, slat = L / n;
+    ctx.fillStyle = J.r(s, 6) < 0.5 ? sc.accent : inkOf(sc); ctx.beginPath();
+    for (let i = 0; i < n; i++) {
+      const ci = clamp(c * 1.35 - (i / n) * 0.35), h = slat * ci + (ci >= 1 ? 1 : 0);
+      if (h <= 0.2) continue;
+      if (vert) ctx.rect(i * slat, 0, h, M); else ctx.rect(0, i * slat, M, h);
+    }
+    ctx.fill();
+  } });
+
+fxReg('rgbSplit', { name: 'RGB分離', tags: ['glitch', 'emotional'], w: 1, dur: 4, amp: 1, glitchy: true, mid: true, scratch: true,
+  draw(ctx, ev, k, I) {
+    const { cw, ch, S, sc } = I; if (!S) return;
+    const a = ampOf(ev), dk = isDark(sc.bg), st = I.step + evS(ev);
+    const d = Math.max(2, cw * (0.006 + 0.01 * J.r(st, 5)) * a * (1 - 0.6 * k)), dy = J.rs(st, 6) * ch * 0.004 * a;
+    // ink mask: |frame - bg| isolates the text, so the tinted copies only add colour fringes (the background keeps its colour)
+    const hw = Math.max(2, Math.round(cw / 2)), hh = Math.max(2, Math.round(ch / 2));
+    const tint = (T, c) => {
+      const x = T.getContext('2d'); x.save(); x.setTransform(1, 0, 0, 1, 0, 0); x.globalAlpha = 1; x.globalCompositeOperation = 'copy'; x.drawImage(S, 0, 0, hw, hh);
+      x.globalCompositeOperation = 'difference'; x.fillStyle = sc.bg; x.fillRect(0, 0, hw, hh);
+      if (dk) { x.globalCompositeOperation = 'multiply'; x.fillStyle = c; x.fillRect(0, 0, hw, hh); }
+      else { x.fillStyle = '#ffffff'; x.fillRect(0, 0, hw, hh); x.globalCompositeOperation = 'screen'; x.fillStyle = c; x.fillRect(0, 0, hw, hh); }
+      x.restore(); return T;
+    };
+    const T1 = tint(I.tmp(hw, hh), '#FF2A2A'), T2 = tint(I.tmp2(hw, hh), '#1EE6FF');
+    ctx.globalCompositeOperation = dk ? 'screen' : 'multiply'; ctx.globalAlpha = 0.9;
+    ctx.drawImage(T1, 0, 0, hw, hh, -d, -dy, cw, ch); ctx.drawImage(T2, 0, 0, hw, hh, d, dy, cw, ch);
+  } });
+
+fxReg('smear', { name: '横スミア', tags: ['glitch'], w: 0.8, dur: 3, amp: 1, glitchy: true, mid: true, scratch: true,
+  draw(ctx, ev, k, I) {
+    const { cw, ch, S } = I; if (!S) return;
+    const a = ampOf(ev), st = I.step * 13 + evS(ev), n = 7 + (J.h(st, 2) % 6), sw = Math.max(1, Math.round(cw * 0.003));
+    ctx.globalAlpha = 0.92;
+    for (let i = 0; i < n; i++) {
+      const h = Math.max(2, Math.round(ch * J.rr(0.008, 0.06, st, i, 2))), y = Math.round(clamp(ch * (0.22 + 0.56 * J.r(st, i, 1)), 0, ch - h));
+      const sx = Math.round(cw * J.rr(0.25, 0.75, st, i, 3)), len = cw * J.rr(0.12, 0.45, st, i, 4) * a, dir = J.r(st, i, 5) < 0.5 ? 1 : -1;
+      ctx.drawImage(S, sx, y, sw, h, dir > 0 ? sx : sx - len, y, len, h);
+    }
+  } });
+
+fxReg('vhsRoll', { name: 'VHSロール', tags: ['glitch', 'emotional'], w: 0.8, dur: 6, amp: 1, glitchy: true, mid: true, scratch: true,
+  draw(ctx, ev, k, I) {
+    const { cw, ch, S } = I; if (!S) return;
+    const a = ampOf(ev), st = I.step * 7 + evS(ev), oy = Math.round(ch * 0.2 * a * bell(k)), dx = Math.round(J.rs(st, 1) * cw * 0.004 * a);
+    if (oy < 1) return;
+    ctx.drawImage(S, dx, oy); ctx.drawImage(S, dx, oy - ch);
+    for (let i = 0; i < 5; i++) {
+      const h = Math.max(2, Math.round(ch * 0.008)), yy = oy + i * h * 1.6, src = yy - oy;
+      if (yy + h > ch || src < 0) break;
+      ctx.drawImage(S, 0, src, cw, h, J.rs(st, i, 2) * cw * 0.03 * a, yy, cw, h);
+    }
+    const bh = Math.max(3, ch * 0.028);
+    ctx.fillStyle = 'rgba(0,0,0,0.78)'; ctx.fillRect(0, oy - bh, cw, bh);
+    ctx.fillStyle = 'rgba(255,255,255,0.75)'; ctx.fillRect(0, oy - bh - Math.max(1, ch * 0.003), cw, Math.max(1, ch * 0.003));
+  } });
+
+// streaky noise texture for tracking noise (built once, deterministic)
+let NOISE = null;
+const noiseTex = () => {
+  if (NOISE) return NOISE;
+  const w = 256, h = 64, c = document.createElement('canvas'); c.width = w; c.height = h;
+  const x = c.getContext('2d'), id = x.createImageData(w, h);
+  for (let y = 0; y < h; y++) {
+    const run = 1 + (J.h(y, 3) % 7);
+    for (let i = 0; i < w; i++) { const v = Math.pow(J.r(y, Math.floor(i / run), 11), 2.2) * 255, p = (y * w + i) * 4; id.data[p] = id.data[p + 1] = id.data[p + 2] = v; id.data[p + 3] = 255; }
+  }
+  x.putImageData(id, 0, 0);
+  NOISE = c; return c;
+};
+fxReg('trackingNoise', { name: 'トラッキングノイズ', tags: ['glitch', 'emotional'], w: 0.8, dur: 4, amp: 1, glitchy: true, mid: true, scratch: true,
+  draw(ctx, ev, k, I) {
+    const { cw, ch, S, sc } = I; if (!S) return;
+    const a = ampOf(ev), s = evS(ev), st = I.step * 5 + s, N = noiseTex(), dk = isDark(sc.bg);
+    const band = (yc, bh, rows) => {
+      const y0 = clamp(Math.round(yc - bh / 2), 0, ch - 2), hh = Math.min(ch - y0, Math.round(bh));
+      for (let i = 0; i < rows; i++) {
+        const y = y0 + Math.floor(i * hh / rows), h = Math.max(1, Math.floor(hh / rows));
+        ctx.drawImage(S, 0, y, cw, h, J.rs(st, i, 9) * cw * 0.035 * a, y, cw, h);
+      }
+      ctx.globalCompositeOperation = dk ? 'screen' : 'multiply'; ctx.globalAlpha = 0.75;
+      const nx = J.r(st, 3) * N.width * 0.5;
+      ctx.drawImage(N, nx, (J.h(st, 4) % 32), N.width * 0.5, 32, 0, y0, cw, hh);
+      ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
+      ctx.fillStyle = dk ? 'rgba(255,255,255,0.8)' : 'rgba(0,0,0,0.7)';
+      for (let j = 0; j < 7; j++) ctx.fillRect(J.r(st, j, 5) * cw, y0 + J.r(st, j, 6) * hh, cw * J.rr(0.05, 0.4, st, j, 7), Math.max(1, ch * 0.0025));
+    };
+    band(ch * (0.25 + 0.5 * J.r(s, 1)) + (k - 0.5) * ch * 0.12, ch * (0.05 + 0.06 * J.r(s, 2)) * a, 6);
+    band(ch * (0.1 + 0.8 * J.r(s, 8)) - k * ch * 0.08, ch * 0.018 * a, 2);
+  } });
+
+fxReg('mirrorFlash', { name: 'ミラー', tags: ['glitch', 'graphic'], w: 0.6, dur: 2, amp: 1, glitchy: true, mid: true, scratch: true,
+  draw(ctx, ev, k, I) {
+    const { cw, ch, S } = I; if (!S) return;
+    const m = J.h(evS(ev), 9) % 4, hw = Math.floor(cw / 2), hh = Math.floor(ch / 2);
+    if (m === 0) { ctx.setTransform(-1, 0, 0, 1, cw, 0); ctx.drawImage(S, 0, 0, hw, ch, 0, 0, hw, ch); }
+    else if (m === 1) { ctx.setTransform(-1, 0, 0, 1, cw, 0); ctx.drawImage(S, cw - hw, 0, hw, ch, cw - hw, 0, hw, ch); }
+    else if (m === 2) { ctx.setTransform(1, 0, 0, -1, 0, ch); ctx.drawImage(S, 0, 0, cw, hh, 0, 0, cw, hh); }
+    else {
+      ctx.setTransform(-1, 0, 0, 1, cw, 0); ctx.drawImage(S, 0, 0, hw, hh, 0, 0, hw, hh);
+      ctx.setTransform(1, 0, 0, -1, 0, ch); ctx.drawImage(S, 0, 0, cw, hh, 0, 0, cw, hh);
+      ctx.setTransform(-1, 0, 0, -1, cw, ch); ctx.drawImage(S, 0, 0, hw, hh, 0, 0, hw, hh);
+    }
+  } });
+
+fxReg('strobe', { name: 'ストロボ', tags: ['glitch', 'pop'], w: 0.5, dur: 4, amp: 1, mid: true,
+  draw(ctx, ev, k, I) {
+    if (Math.floor(k * 4) % 2) return;
+    ctx.globalCompositeOperation = 'difference'; ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, I.cw, I.ch);
+  } });
+
+fxReg('posterize', { name: 'ポスタリゼ', tags: ['glitch', 'pop', 'graphic'], w: 0.7, dur: 3, amp: 1, mid: true, scratch: true,
+  draw(ctx, ev, k, I) {
+    const { S } = I; if (!S) return;
+    const a = ampOf(ev) * Math.pow(1 - k, 1.2);
+    if (a < 0.02) return;
+    if (I.allowFilter) { ctx.filter = `contrast(${(1 + 1.8 * a).toFixed(2)}) saturate(${(1 + 2.6 * a).toFixed(2)})`; ctx.drawImage(S, 0, 0); ctx.filter = 'none'; }
+    else { ctx.globalCompositeOperation = 'overlay'; ctx.globalAlpha = Math.min(1, a); ctx.drawImage(S, 0, 0); }
+  } });
+
+fxReg('hueShift', { name: '色相シフト', tags: ['glitch', 'pop', 'emotional'], w: 0.7, dur: 3, amp: 1, mid: true, scratch: true,
+  draw(ctx, ev, k, I) {
+    const { cw, ch, S, sc } = I; if (!S) return;
+    const kk = Number.isFinite(k) ? clamp(k, 0, 1) : 1;                 // progress past the end (short event at low fps) → NaN alpha before
+    const s = evS(ev), a = Math.pow(1 - kk, 0.8) * Math.min(1, ampOf(ev)), deg = Math.round(90 + 180 * J.r(s, 3)), dk = isDark(sc.bg);
+    if (!(a > 0.002)) return;
+    if (I.allowFilter) { ctx.globalAlpha = a; ctx.filter = `hue-rotate(${deg}deg) saturate(1.6)`; ctx.drawImage(S, 0, 0); ctx.filter = 'none'; }
+    ctx.globalAlpha = 0.5 * a; ctx.globalCompositeOperation = dk ? 'multiply' : 'screen';
+    ctx.fillStyle = J.r(s, 4) < 0.5 ? sc.ghostA : sc.ghostB; ctx.fillRect(0, 0, cw, ch);
+  } });
+
+fxReg('tileShift', { name: 'タイルずらし', tags: ['glitch', 'graphic'], w: 0.8, dur: 3, amp: 1, glitchy: true, mid: true, scratch: true,
+  draw(ctx, ev, k, I) {
+    const { cw, ch, S, sc } = I; if (!S) return;
+    const a = ampOf(ev), s0 = I.step * 11 + evS(ev), gx = 3 + (J.h(s0, 1) % 4), gy = 2 + (J.h(s0, 2) % 3);
+    ctx.fillStyle = sc.bg; ctx.fillRect(0, 0, cw, ch);
+    for (let j = 0; j < gy; j++) for (let i = 0; i < gx; i++) {
+      const x0 = Math.round(i * cw / gx), x1 = Math.round((i + 1) * cw / gx), y0 = Math.round(j * ch / gy), y1 = Math.round((j + 1) * ch / gy), tw = x1 - x0, th = y1 - y0;
+      const moved = J.r(s0, i, j, 3) < 0.6, dx = moved ? J.rs(s0, i, j, 4) * tw * 0.2 * a : 0, dy = moved ? J.rs(s0, i, j, 5) * th * 0.15 * a : 0;
+      let si = i, sj = j;
+      if (J.r(s0, i, j, 6) < 0.12) { si = J.h(s0, i, j, 7) % gx; sj = J.h(s0, i, j, 8) % gy; }
+      const sx0 = Math.round(si * cw / gx), sy0 = Math.round(sj * ch / gy);
+      ctx.drawImage(S, sx0, sy0, Math.min(tw, cw - sx0), Math.min(th, ch - sy0), x0 + dx, y0 + dy, tw, th);
+    }
+  } });
+
+fxReg('filmBurn', { name: 'フィルム焼け', tags: ['emotional', 'calm', 'editorial'], w: 0.7, dur: 7, pre: 2, amp: 1, mid: true,
+  draw(ctx, ev, k, I) {
+    const { cw, ch, sc } = I, s = evS(ev), b = 2 / 7;
+    let a = (k < b ? E.outCubic(k / b) : 1 - E.inOutCubic((k - b) / (1 - b))) * clamp(ampOf(ev), 0.5, 1.2) * (0.85 + 0.15 * J.r(I.step, 3));
+    if (a <= 0.01) return;
+    const cn = J.h(s, 5) % 4, cx = cn & 1 ? cw * 1.02 : -cw * 0.02, cy = cn & 2 ? ch * (0.7 + 0.3 * J.r(s, 6)) : ch * 0.3 * J.r(s, 6);
+    const R = Math.hypot(cw, ch) * (0.55 + 0.5 * k);
+    const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, R);
+    g.addColorStop(0, `rgba(255,244,214,${(0.95 * a).toFixed(3)})`); g.addColorStop(0.3, `rgba(255,170,70,${(0.75 * a).toFixed(3)})`);
+    g.addColorStop(0.62, `rgba(255,80,20,${(0.32 * a).toFixed(3)})`); g.addColorStop(1, 'rgba(255,60,0,0)');
+    if (!isDark(sc.bg)) {
+      const g2 = ctx.createRadialGradient(cx, cy, 0, cx, cy, R);
+      g2.addColorStop(0, `rgba(255,120,40,${(0.45 * a).toFixed(3)})`); g2.addColorStop(1, 'rgba(255,120,40,0)');
+      ctx.globalCompositeOperation = 'multiply'; ctx.fillStyle = g2; ctx.fillRect(0, 0, cw, ch);
+    }
+    ctx.globalCompositeOperation = 'screen'; ctx.fillStyle = g; ctx.fillRect(0, 0, cw, ch);
+  } });
+
+fxReg('whipBlur', { name: 'ホイップブラー', tags: ['pop', 'graphic', 'emotional'], w: 1, dur: 5, pre: 2, amp: 1, scratch: true,
+  draw(ctx, ev, k, I) {
+    const { cw, ch, S, sc } = I; if (!S) return;
+    const amt = cover(k, 0.4), d = cw * 0.045 * ampOf(ev) * amt, vert = J.r(evS(ev), 2) < 0.25;
+    if (d < 1) return;
+    const hw = Math.max(2, Math.round(cw / 2)), hh = Math.max(2, Math.round(ch / 2)), T = I.tmp2(hw, hh), x = T.getContext('2d');
+    x.save(); x.setTransform(1, 0, 0, 1, 0, 0); x.globalCompositeOperation = 'source-over'; x.globalAlpha = 1; x.fillStyle = sc.bg; x.fillRect(0, 0, hw, hh);
+    const n = 11;
+    for (let i = 0; i < n; i++) { const o = (i / (n - 1) - 0.5) * d; x.globalAlpha = 1 / (i + 1); x.drawImage(S, vert ? 0 : o, vert ? o : 0, hw, hh); }
+    x.restore();
+    ctx.drawImage(T, 0, 0, hw, hh, 0, 0, cw, ch);
+  } });
+
+const koma = (col) => ({ tags: col === '#000000' ? ['editorial', 'emotional', 'glitch'] : ['emotional', 'pop'], dur: 2, pre: 1, amp: 1, mid: false,
+  draw(ctx, ev, k, I) {
+    const one = J.r(evS(ev), 9) < 0.5;
+    if (one && k >= 0.5) return;
+    ctx.fillStyle = col; ctx.fillRect(0, 0, I.cw, I.ch);
+  } });
+fxReg('blackFrame', Object.assign(koma('#000000'), { name: '黒コマ', w: 0.6 }));
+fxReg('whiteFrame', Object.assign(koma('#ffffff'), { name: '白コマ', w: 0.5 }));
+
+fxReg('gridRepeat', { name: '画面分割', tags: ['pop', 'graphic', 'glitch'], w: 0.7, dur: 3, amp: 1, mid: true, scratch: true,
+  draw(ctx, ev, k, I) {
+    const { cw, ch, S, sc } = I; if (!S) return;
+    const f = J.r(evS(ev), 1) < 0.5, n = (k < 0.6) === f ? 2 : 3, tw = cw / n, th = ch / n, g = Math.max(2, Math.round(ch * 0.006));
+    ctx.fillStyle = sc.bg; ctx.fillRect(0, 0, cw, ch);
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) ctx.drawImage(S, 0, 0, cw, ch, i * tw, j * th, tw, th);
+    ctx.fillStyle = sc.bg;
+    for (let i = 1; i < n; i++) { ctx.fillRect(i * tw - g / 2, 0, g, ch); ctx.fillRect(0, i * th - g / 2, cw, g); }
+  } });
+
+fxReg('waveWarp', { name: '波ゆがみ', tags: ['emotional', 'glitch'], w: 0.7, dur: 5, amp: 1, mid: true, scratch: true,
+  draw(ctx, ev, k, I) {
+    const { cw, ch, S } = I; if (!S) return;
+    const s = evS(ev), A = cw * 0.034 * ampOf(ev) * bell(k);
+    if (A < 0.5) return;
+    const n = 54, h = ch / n, fr = 2 + J.r(s, 1) * 2, ph = k * 8 + J.r(s, 2) * 6;
+    for (let i = 0; i < n; i++) {
+      const y = Math.floor(i * h), hh = Math.min(ch - y, Math.ceil(h) + 1);
+      ctx.drawImage(S, 0, y, cw, hh, Math.sin(i / n * TAU * fr + ph) * A, y, cw, hh);
+    }
+  } });
+
+fxReg('pixelDrift', { name: 'ピクセルずれ', tags: ['glitch'], w: 0.8, dur: 3, amp: 1, glitchy: true, mid: true, scratch: true,
+  draw(ctx, ev, k, I) {
+    const { cw, ch, S } = I; if (!S) return;
+    const a = ampOf(ev), s0 = I.step * 7 + evS(ev), m = 16 + (J.h(s0, 1) % 14);
+    for (let i = 0; i < m; i++) {
+      const h = Math.max(1, Math.round(ch * J.rr(0.003, 0.022, s0, i, 2))), y = Math.round(clamp(ch * (0.2 + 0.6 * J.r(s0, i, 1)), 0, ch - h));
+      const len = Math.round(cw * J.rr(0.05, 0.3, s0, i, 4)), x0 = Math.round(J.r(s0, i, 3) * (cw - len)), dx = J.rs(s0, i, 5) * cw * 0.07 * a;
+      if (J.r(s0, i, 6) < 0.35) ctx.drawImage(S, x0, y, 1, h, dx > 0 ? x0 : x0 - len, y, len, h);
+      else ctx.drawImage(S, x0, y, len, h, x0 + dx, y, len, h);
+    }
+  } });
+
+fxReg('zoomPunch', { name: 'ズームパンチ', tags: ['pop', 'graphic', 'glitch'], w: 1, dur: 4, amp: 1, mid: true, scratch: true,
+  draw(ctx, ev, k, I) {
+    const { cw, ch, S } = I; if (!S) return;
+    const amt = k < 0.25 ? E.outExpo(k / 0.25) : 1 - E.inOutCubic((k - 0.25) / 0.75);
+    const z = 1 + (0.06 + 0.04 * J.r(evS(ev), 1)) * clamp(ampOf(ev), 0.5, 1.3) * amt;
+    if (z <= 1.001) return;
+    ctx.drawImage(S, cw / 2 - cw * z / 2, ch / 2 - ch * z / 2, cw * z, ch * z);
+  } });
+
+fxReg('lightSweep', { name: '光の筋', tags: ['pop', 'emotional', 'calm'], w: 0.9, dur: 7, amp: 1, mid: true,
+  draw(ctx, ev, k, I) {
+    const { cw, ch, sc } = I, s = evS(ev), dk = isDark(sc.bg);
+    const ang = (20 + 20 * J.r(s, 1)) * DEG * (J.r(s, 2) < 0.5 ? 1 : -1), p = E.inOutCubic(k), dir = J.r(s, 3) < 0.5 ? 1 : -1;
+    const xc = dir > 0 ? J.lerp(-0.3, 1.3, p) * cw : J.lerp(1.3, -0.3, p) * cw, bw = cw * 0.11, HH = Math.hypot(cw, ch);
+    const a = Math.min(1, ampOf(ev)) * Math.pow(bell(k), 0.5);
+    const col = dk ? sc.fg : J.mix(sc.accent, '#ffffff', 0.35);
+    ctx.globalCompositeOperation = dk ? 'screen' : 'multiply';
+    ctx.translate(xc, ch / 2); ctx.rotate(ang);
+    const strip = (x, w, al) => {
+      const g = ctx.createLinearGradient(x - w / 2, 0, x + w / 2, 0);
+      g.addColorStop(0, J.rgba(col, 0)); g.addColorStop(0.5, J.rgba(col, al)); g.addColorStop(1, J.rgba(col, 0));
+      ctx.fillStyle = g; ctx.fillRect(x - w / 2, -HH, w, HH * 2);
+    };
+    strip(0, bw, 0.6 * a); strip(-bw * 0.95 * dir, bw * 0.25, 0.45 * a);
+  } });
+
+fxReg('crtOff', { name: 'ブラウン管オフ', tags: ['glitch', 'emotional'], w: 0.3, dur: 8, pre: 4, amp: 1, scratch: true,
+  draw(ctx, ev, k, I) {
+    const { cw, ch, S } = I; if (!S) return;
+    let sy, sx, br;
+    if (k < 0.5) { const q = k / 0.5; sy = Math.max(0.004, 1 - E.inCubic(Math.min(1, q * 1.15))); sx = q > 0.8 ? Math.max(0.01, 1 - E.inCubic((q - 0.8) / 0.2) * 0.99) : 1; br = E.inQuad(q); }
+    else { const q = (k - 0.5) / 0.5; sy = Math.max(0.004, E.outExpo(clamp(q * 1.4 - 0.15))); sx = q < 0.15 ? Math.max(0.01, E.outCubic(q / 0.15)) : 1; br = 1 - E.outCubic(q); }
+    const w = cw * sx, h = Math.max(1, ch * sy), x = cw / 2 - w / 2, y = ch / 2 - h / 2;
+    ctx.fillStyle = '#000000'; ctx.fillRect(0, 0, cw, ch);
+    ctx.drawImage(S, x, y, w, h);
+    ctx.globalCompositeOperation = 'screen';
+    ctx.fillStyle = `rgba(255,255,255,${(br * 0.85).toFixed(3)})`; ctx.fillRect(x, y, w, h);
+    const gh = ch * 0.05 * br + 1, g = ctx.createLinearGradient(0, ch / 2 - gh, 0, ch / 2 + gh);
+    g.addColorStop(0, 'rgba(255,255,255,0)'); g.addColorStop(0.5, `rgba(255,255,255,${(0.6 * br).toFixed(3)})`); g.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = g; ctx.fillRect(x - w * 0.05, ch / 2 - gh, w * 1.1, gh * 2);
+  } });
+
+fxReg('splitSlide', { name: '上下スライド', tags: ['graphic', 'pop', 'glitch'], w: 0.9, dur: 6, pre: 2, amp: 1, mid: true, scratch: true,
+  draw(ctx, ev, k, I) {
+    const { cw, ch, S, sc } = I; if (!S) return;
+    const s = evS(ev), amt = cover(k, 1 / 3, E.outCubic, E.inOutCubic), vert = J.r(s, 1) < 0.3, sp = 0.5 + J.rs(s, 2) * 0.08;
+    if (amt <= 0.002) return;
+    const lw = Math.max(2, Math.round(Math.min(cw, ch) * 0.004));
+    ctx.fillStyle = sc.bg; ctx.fillRect(0, 0, cw, ch);
+    if (!vert) {
+      const d = cw * 0.09 * ampOf(ev) * amt, ys = Math.round(ch * sp);
+      ctx.drawImage(S, 0, 0, cw, ys, -d, 0, cw, ys); ctx.drawImage(S, 0, ys, cw, ch - ys, d, ys, cw, ch - ys);
+      ctx.globalAlpha = amt; ctx.fillStyle = sc.accent; ctx.fillRect(0, ys - lw / 2, cw, lw);
+    } else {
+      const d = ch * 0.1 * ampOf(ev) * amt, xs = Math.round(cw * sp);
+      ctx.drawImage(S, 0, 0, xs, ch, 0, -d, xs, ch); ctx.drawImage(S, xs, 0, cw - xs, ch, xs, d, cw - xs, ch);
+      ctx.globalAlpha = amt; ctx.fillStyle = sc.accent; ctx.fillRect(xs - lw / 2, 0, lw, ch);
+    }
+  } });
+})();
+
+// src/11p_styles.js
+/* JIZURA pack: styles — twelve more style packs (配色セット: colour schemes, font roles, texture, tendencies) */
+(() => {
+'use strict';
+
+/* scheme: bg, fg, sub, accent, accent2, ink (sticker / plate colour — text on it is drawn in bg), dim (faint bg text),
+   ghostA, ghostB (chromatic ghost passes: drawn source-over on dark backgrounds, multiplied on light ones), grad?, paper? */
+const S = {
+  /* ---------------------------------------------------------------- 桜 */
+  sakura: {
+    name: 'サクラ', desc: '淡い桜色・深い梅紫・夜桜・丸文字と明朝', moods: ['emotional', 'calm'],
+    schemes: [
+      { bg: '#F8E4EB', fg: '#4A1434', sub: '#8A4A69', accent: '#D93A74', accent2: '#6F8F4E', ink: '#4A1434', dim: '#F0D3DE', ghostA: '#EC6A9A', ghostB: '#9A8AE6', paper: true },
+      { bg: '#26091B', fg: '#FCE8F0', sub: '#D69DB6', accent: '#FF86B0', accent2: '#B9E0A2', ink: '#FCE8F0', dim: '#351127', ghostA: '#FF5C95', ghostB: '#8A78FF' },
+      { bg: '#E77FA3', fg: '#3A0B26', sub: '#65173F', accent: '#3A0B26', accent2: '#FFF3F7', ink: '#3A0B26', dim: '#DE7499', ghostA: '#B4205A', ghostB: '#6A4CC8' },
+      { bg: '#FFFAF8', fg: '#A01E4A', sub: '#B45F7E', accent: '#E0457F', accent2: '#4A1434', ink: '#A01E4A', dim: '#F8ECEE', ghostA: '#F07AA4', ghostB: '#A898EA', paper: true },
+    ],
+    fonts: { display: ['kiwi', 'shippori'], serif: ['shippori', 'mincho_light'], body: ['kiwi'], mono: ['mono'] },
+    texture: { grain: 0.35, paper: 0.35, scan: 0 }, ghost: 0.45,
+    bias: {
+      layout: { vcols: 1.8, columnsBig: 1.6, hanging: 1.5, center: 1.3, arcTop: 1.3, mirror: 1.2, circle: 1.2, kanjiFocus: 1.2, huge: 0.8, tile: 0.4, condensed: 0.5 },
+      enter: { blurStagger: 1.8, fadeStagger: 1.6, blur: 1.4, trackIn: 1.3, inkBleed: 1.2, unroll: 1.1, slice: 0.5, scramble: 0.3 },
+      exit: { dissolve: 1.8, riseOut: 1.5, drift: 1.5, blurOutStagger: 1.4, echoOut: 1.1, glitch: 0.3, explode: 0.5 },
+      treat: { softShadow: 1.5, emphasisDots: 1.2, gradientV: 1.2, echoOutline: 0.4, hatch: 0.4 },
+      bg: { bokehBg: 1.4, particlesBg: 1.3, gradientSweep: 1.2, spotlight: 1, tvBars: 0.2, bigStripes: 0.4, noiseField: 0.4 },
+      cam: { driftDiag: 1.4, pullOut: 1.2, tiltUp: 1.2, shakeHard: 0.3 },
+      fx: { lightSweep: 1.4, whiteFrame: 1.2, filmBurn: 1, pixelDrift: 0.3, posterize: 0.4 },
+    },
+    decor: { petals: 1.6, bokeh: 1, twinkle: 0.8, lightLeak: 0.7, waveLine: 0.6, glitchRects: 0.1, barcode: 0.1 }, hud: false, glow: 0.9,
+  },
+
+  /* ---------------------------------------------------------------- 深海 */
+  ocean: {
+    name: '深海', desc: '濃紺の深海・シアンの発光・泡と細いゴシック', moods: ['calm', 'emotional'],
+    schemes: [
+      { bg: '#031A2E', fg: '#E4FAFF', sub: '#7FB2C8', accent: '#1FD2E6', accent2: '#4C7DFF', ink: '#E4FAFF', dim: '#0A2842', ghostA: '#1FD2E6', ghostB: '#3B5BFF' },
+      { bg: '#0B5566', fg: '#FFFFFF', sub: '#A9E3EA', accent: '#04182A', accent2: '#7FF3FF', ink: '#E4FAFF', dim: '#0E6173', ghostA: '#27E3F2', ghostB: '#031A2E' },
+      { bg: '#DCF1F2', fg: '#06243A', sub: '#3E6A7C', accent: '#0A7F98', accent2: '#3B5BFF', ink: '#06243A', dim: '#CBE6E8', ghostA: '#16B4CC', ghostB: '#5A6BFF' },
+      { bg: '#01060D', fg: '#7FF6FF', sub: '#3E9AAE', accent: '#FFFFFF', accent2: '#2E6BFF', ink: '#7FF6FF', dim: '#081521', ghostA: '#2E6BFF', ghostB: '#00FFC2' },
+    ],
+    fonts: { display: ['gothic_light', 'zenkaku'], serif: ['mincho_light', 'mincho'], body: ['sansui'], mono: ['mono'] },
+    texture: { grain: 0.6, paper: 0, scan: 0 }, ghost: 0.75,
+    bias: {
+      layout: { bubbles: 1.8, depthStack: 1.5, tunnel: 1.3, rain: 1.2, wave: 1.3, center: 1.3, vcols: 1.2, perspective: 1.2, orbit: 1.1, labels: 0.5, stickerBomb: 0.3 },
+      enter: { riseMask: 1.6, blur: 1.5, waveIn: 1.4, blurStagger: 1.3, zoom: 1.1, pop: 0.5, stamp: 0.4 },
+      exit: { riseOut: 1.7, zoomFar: 1.5, dissolve: 1.3, melt: 1.2, blur: 1.2, popOut: 0.5 },
+      treat: { glow: 1.6, softShadow: 1.2, gradientV: 1.1, marker: 0.4, boxed: 0.5 },
+      bg: { ripples: 1.6, particlesBg: 1.4, gradientSweep: 1.2, concentric: 1, bokehBg: 1, checker: 0.3, polka: 0.4 },
+      cam: { driftDiag: 1.4, dollyIn: 1.2, roll: 1.1, tiltUp: 1.1, bounce: 0.4 },
+      fx: { waveWarp: 1.6, lightSweep: 1.1, rgbSplit: 0.8, strobe: 0.4 },
+    },
+    decor: { risingParticles: 1.6, bokeh: 1.1, waveLine: 1.2, orbitDots: 0.7, beatRing: 0.6, rings: 0.6, sparks: 0.2 }, hud: false, glow: 1.6,
+  },
+
+  /* ---------------------------------------------------------------- 夕焼け */
+  sunset: {
+    name: '夕焼けグラデ', desc: '橙から菫へのグラデーション・太い明朝・逆光', moods: ['emotional', 'pop'],
+    schemes: [
+      { bg: '#2A0F44', fg: '#FFF0DC', sub: '#E6A98F', accent: '#FF7A30', accent2: '#FF4A86', ink: '#FFB347', dim: '#361456', ghostA: '#FF7A30', ghostB: '#B84BFF', grad: ['#FFC15E', '#FF4A7A'] },
+      { bg: '#FF8A3D', fg: '#2A0F44', sub: '#5A1F55', accent: '#2A0F44', accent2: '#FFF0DC', ink: '#2A0F44', dim: '#F57F32', ghostA: '#E0306A', ghostB: '#7A2BC0', grad: ['#6A1B9A', '#2A0F44'] },
+      { bg: '#B8325F', fg: '#FFF3E4', sub: '#FFC7A8', accent: '#FFC15E', accent2: '#2A0F44', ink: '#FFF3E4', dim: '#A92C56', ghostA: '#FFC15E', ghostB: '#2A0F44', grad: ['#FFF0B8', '#FFC46E'] },
+      { bg: '#FFE4CF', fg: '#3A1250', sub: '#8A4A6A', accent: '#F2562E', accent2: '#8A3FD1', ink: '#3A1250', dim: '#F7D6BE', ghostA: '#FF6A3D', ghostB: '#9A4BE0', grad: ['#E24A22', '#7A2BBF'] },
+    ],
+    fonts: { display: ['tokumin', 'mincho_black', 'dela'], serif: ['mincho_black', 'shippori'], body: ['gothic_med'], mono: ['mono'] },
+    texture: { grain: 0.55, paper: 0, scan: 0 }, ghost: 0.6,
+    bias: {
+      layout: { huge: 1.8, pill: 1.5, arcTop: 1.5, center: 1.3, mixed: 1.3, curtain: 1.3, lowerThird: 1.2, depthStack: 1.1, tile: 0.5, dotMatrix: 0.3 },
+      enter: { zoom: 1.5, riseMask: 1.4, blur: 1.3, echoIn: 1.2, wipe: 1.2, trackIn: 1.1, scramble: 0.4, glitchIn: 0.3 },
+      exit: { zoomThrough: 1.4, blur: 1.4, drift: 1.3, riseOut: 1.2, shrink: 1.1, glitchDissolve: 0.3 },
+      treat: { gradientV: 1.8, longShadow: 1.2, softShadow: 1.1, glow: 1, halftone: 0.5, hatch: 0.4 },
+      bg: { gradientSweep: 1.8, sunburst: 1.2, spotlight: 1.2, letterbox: 1.1, halftoneFade: 0.8, tvBars: 0.3 },
+      cam: { dollyIn: 1.3, pullOut: 1.2, tiltUp: 1.2, crashZoom: 0.8 },
+      fx: { lightSweep: 1.6, filmBurn: 1.4, whiteFrame: 1, hueShift: 0.8, pixelDrift: 0.4 },
+    },
+    decor: { lightLeak: 1.4, lineBurst: 1, bokeh: 0.8, twinkle: 0.7, halftonePatch: 0.6, waveLine: 0.5 }, hud: false, glow: 1.3, useGrad: true,
+  },
+
+  /* ---------------------------------------------------------------- 森 */
+  forest: {
+    name: '森の手帖', desc: '苔と生成り・樹皮の茶・鉛筆の手書き文字', moods: ['calm', 'editorial', 'emotional'],
+    schemes: [
+      { bg: '#1D291B', fg: '#EFE9D6', sub: '#A8B08A', accent: '#B7C95A', accent2: '#C4833F', ink: '#EFE9D6', dim: '#263423', ghostA: '#8FB04A', ghostB: '#C4833F' },
+      { bg: '#EDE6D1', fg: '#22301F', sub: '#5D6647', accent: '#4F7A35', accent2: '#8A5A32', ink: '#22301F', dim: '#E1D9C2', ghostA: '#6F9A45', ghostB: '#B0703A', paper: true },
+      { bg: '#4A3526', fg: '#F2EAD3', sub: '#CDB894', accent: '#B7C95A', accent2: '#EFE9D6', ink: '#B7C95A', dim: '#55402F', ghostA: '#8FB04A', ghostB: '#D9A441', paper: true },
+      { bg: '#A9BC96', fg: '#1A2618', sub: '#34482F', accent: '#1A2618', accent2: '#F2EAD3', ink: '#1A2618', dim: '#9FB38C', ghostA: '#4F7A35', ghostB: '#8A5A32' },
+    ],
+    fonts: { display: ['klee', 'shippori'], serif: ['shippori', 'mincho'], body: ['klee'], mono: ['mono'] },
+    texture: { grain: 0.7, paper: 0.5, scan: 0 }, ghost: 0.45,
+    bias: {
+      layout: { columnsBig: 1.6, vcols: 1.5, hanging: 1.4, quote: 1.3, dropCap: 1.3, frameBox: 1.2, lowerThird: 1.2, justified: 1.1, marquee: 0.5, equalizer: 0.3 },
+      enter: { strokeDraw: 1.7, inkBleed: 1.4, fadeStagger: 1.4, riseMask: 1.2, blur: 1.2, unroll: 1.1, scramble: 0.3, glitchIn: 0.2 },
+      exit: { dissolve: 1.6, undraw: 1.5, drift: 1.4, sinkMask: 1.2, blurOutStagger: 1.1, glitch: 0.3 },
+      treat: { underline: 1.3, emphasisDots: 1.2, dotted: 1.2, softShadow: 1, echoOutline: 0.3 },
+      bg: { dotGrid: 1.3, particlesBg: 1.2, spotlight: 1, splitH: 0.8, noiseField: 0.6, retroGrid: 0.2, tvBars: 0.2 },
+      cam: { handheld: 1.5, driftDiag: 1.2, tiltUp: 1.2, whipIn: 0.4 },
+      fx: { filmBurn: 1.2, lightSweep: 1, strobe: 0.3, posterize: 0.3 },
+    },
+    decor: { scribbleUnder: 1.2, scribbleCircle: 1, waveLine: 1, risingParticles: 0.9, tapePieces: 0.7, constellation: 0.6, plusGrid: 0.5, guides: 0.4 }, hud: false,
+  },
+
+  /* ---------------------------------------------------------------- ヴェイパー */
+  vapor: {
+    name: 'ヴェイパー', desc: '薄紫とパステルのピンク/水色・明朝・VHSのにじみ', moods: ['pop', 'emotional', 'glitch'],
+    schemes: [
+      { bg: '#3A2A6E', fg: '#FFFFFF', sub: '#D6C8FF', accent: '#FF8FD8', accent2: '#7DF9FF', ink: '#7DF9FF', dim: '#45347C', ghostA: '#FF71CE', ghostB: '#01CDFE', grad: ['#FF8FD8', '#7DF9FF'] },
+      { bg: '#FFC6EC', fg: '#3A2A6E', sub: '#74489A', accent: '#7A3BFF', accent2: '#0F9FC8', ink: '#3A2A6E', dim: '#F7B8E2', ghostA: '#2EC8F0', ghostB: '#B04BFF', grad: ['#7A3BFF', '#0B7FB0'] },
+      { bg: '#8FEAF2', fg: '#35246A', sub: '#4A3C8A', accent: '#35246A', accent2: '#FF4FC0', ink: '#35246A', dim: '#82E0EA', ghostA: '#FF5CC8', ghostB: '#8A5CFF', grad: ['#D0249A', '#5A2BD0'] },
+      { bg: '#1A1030', fg: '#FFFB96', sub: '#B9A6E0', accent: '#05FFA1', accent2: '#FF71CE', ink: '#FF71CE', dim: '#241840', ghostA: '#FF71CE', ghostB: '#01CDFE', grad: ['#FFFB96', '#FF71CE'] },
+    ],
+    fonts: { display: ['mincho', 'dot', 'mincho_black'], serif: ['mincho_light', 'mincho'], body: ['sansui'], mono: ['dot', 'mono'] },
+    texture: { grain: 0.5, paper: 0, scan: 0.55 }, ghost: 0.95,
+    bias: {
+      layout: { mirror: 1.7, perspective: 1.5, sideways: 1.3, arcTop: 1.3, filmstrip: 1.2, wave: 1.2, center: 1.2, tile: 1.1, pill: 1.1, genkou: 0.3, justified: 0.4 },
+      enter: { echoIn: 1.6, zoomOut: 1.3, flicker: 1.2, trackOut: 1.2, blur: 1.2, stretch: 1.1, strokeDraw: 0.4 },
+      exit: { echoOut: 1.5, zoomFar: 1.4, stretch: 1.2, melt: 1.2, blur: 1.1, burn: 0.4 },
+      treat: { gradientV: 1.6, echoOutline: 1.4, italic: 1.4, wide: 1.3, glow: 1.1, emphasisDots: 0.3 },
+      bg: { retroGrid: 1.7, checker: 1.3, gradientSweep: 1.3, scanBars: 1.1, sunburst: 0.8, borderFrame: 0.5 },
+      cam: { roll: 1.3, driftDiag: 1.2, dutch: 1.1, pullOut: 1 },
+      fx: { vhsRoll: 1.7, trackingNoise: 1.5, hueShift: 1.3, rgbSplit: 1.2, smear: 1.1, blackFrame: 0.5 },
+    },
+    decor: { checkerStrip: 1.3, twinkle: 1.1, triangleSpin: 1, shapes: 0.9, lightLeak: 0.7, halftonePatch: 0.6, orbitDots: 0.5 }, hud: false, glow: 1.2, useGrad: true,
+  },
+
+  /* ---------------------------------------------------------------- 新聞 */
+  newsprint: {
+    name: '新聞', desc: '灰色の更紙・墨と赤・見出し明朝・CMYの版ズレと網点', moods: ['editorial', 'graphic'],
+    schemes: [
+      { bg: '#E6E5E0', fg: '#111111', sub: '#4E4E4C', accent: '#D8141B', accent2: '#0A82C8', ink: '#111111', dim: '#D8D7D1', ghostA: '#E4007F', ghostB: '#00A0E9', paper: true },
+      { bg: '#111111', fg: '#F2F2EE', sub: '#A5A5A0', accent: '#F5D300', accent2: '#E4007F', ink: '#F2F2EE', dim: '#1F1F1F', ghostA: '#E4007F', ghostB: '#00A0E9', paper: true },
+      { bg: '#D8141B', fg: '#FFFFFF', sub: '#FFD6D0', accent: '#111111', accent2: '#F5D300', ink: '#FFFFFF', dim: '#C71118', ghostA: '#111111', ghostB: '#F5D300', paper: true },
+    ],
+    fonts: { display: ['mincho_black', 'gothic_bold'], serif: ['mincho_bold', 'mincho'], body: ['mincho'], mono: ['mono'] },
+    texture: { grain: 0.9, paper: 0.9, scan: 0 }, ghost: 0.45,
+    bias: {
+      layout: { justified: 2, columnsBig: 1.7, vcols: 1.6, dropCap: 1.5, quote: 1.4, splitScreen: 1.3, typeSpecimen: 1.2, genkou: 1.1, flipBoard: 1.1, lowerThird: 1, stack: 1, bubbles: 0.3, bounceLine: 0.3, neon: 0.3 },
+      enter: { type: 1.5, cursorSweep: 1.4, riseMask: 1.3, shutter: 1.3, stamp: 1.2, wipe: 1.2, spin: 0.4, bounceBig: 0.4 },
+      exit: { sweepCover: 1.6, sinkMask: 1.3, wipe: 1.3, backspace: 1.2, blindsClose: 1, spinOut: 0.3, popOut: 0.4 },
+      treat: { underline: 1.5, boxed: 1.4, emphasisDots: 1.4, halftone: 1.3, marker: 1.1, glow: 0.3, gradientV: 0.3 },
+      bg: { halftoneFade: 1.5, bigChar: 1.3, borderFrame: 1.2, splitH: 1.1, dotGrid: 0.8, bokehBg: 0.2, retroGrid: 0.2 },
+      cam: { panL: 1.3, panR: 1.3, stepZoom: 1.1, roll: 0.3 },
+      fx: { posterize: 1.2, blackFrame: 1.2, panelWipe: 1.1, hueShift: 0.3, vhsRoll: 0.3 },
+    },
+    decor: { halftonePatch: 1.4, indexNum: 1.2, rulerEdge: 1, verticalStrip: 1, cropMarks: 0.9, dateStamp: 0.8, crossOut: 0.6, highlightMark: 0.6, bokeh: 0.1, confetti: 0.1 }, hud: false,
+  },
+
+  /* ---------------------------------------------------------------- シンセ */
+  synth80: {
+    name: 'シンセ80s', desc: '黒地にネオンのマゼンタ/シアン・立体文字・走査線', moods: ['pop', 'glitch', 'emotional'],
+    schemes: [
+      { bg: '#0B0414', fg: '#FF4FD8', sub: '#A98BFF', accent: '#22E6FF', accent2: '#FFE45C', ink: '#22E6FF', dim: '#1A0B2E', ghostA: '#22E6FF', ghostB: '#6A3BFF' },
+      { bg: '#0B0414', fg: '#22E6FF', sub: '#8FA8FF', accent: '#E62EBE', accent2: '#FFE45C', ink: '#FF4FD8', dim: '#140A28', ghostA: '#FF4FD8', ghostB: '#FFE45C' },
+      { bg: '#1C0A3A', fg: '#FFFFFF', sub: '#FFB0E8', accent: '#E62EBE', accent2: '#22E6FF', ink: '#FFE45C', dim: '#26104C', ghostA: '#FF2E88', ghostB: '#22E6FF', grad: ['#FFE45C', '#FF2E88'] },
+      { bg: '#FF2E88', fg: '#0B0414', sub: '#3A0A30', accent: '#0B0414', accent2: '#22E6FF', ink: '#0B0414', dim: '#F0287E', ghostA: '#22E6FF', ghostB: '#FFE45C' },
+    ],
+    fonts: { display: ['rampart', 'dela'], serif: ['mincho_bold'], body: ['gothic_bold'], mono: ['mono', 'dot'] },
+    texture: { grain: 0.4, paper: 0, scan: 0.75 }, ghost: 1.0,
+    bias: {
+      layout: { neon: 2, perspective: 1.6, tunnel: 1.4, equalizer: 1.3, zoomRepeat: 1.3, marquee: 1.3, huge: 1.3, sideways: 1.1, crossBands: 1.1, genkou: 0.3, hanko: 0.3, quote: 0.4 },
+      enter: { neonOn: 2, zoomOut: 1.4, echoIn: 1.3, whip: 1.2, stretch: 1.2, flicker: 1.1, inkBleed: 0.3, strokeDraw: 0.5 },
+      exit: { zoomThrough: 1.5, echoOut: 1.3, stretch: 1.2, whipOut: 1.1, glitch: 1.1, dissolve: 0.4 },
+      treat: { glow: 1.8, echoOutline: 1.3, extrude: 1.2, longShadow: 1.1, italic: 1, emphasisDots: 0.3, underline: 0.5 },
+      bg: { retroGrid: 2, sunburst: 1.1, eqBars: 1.1, tvBars: 1, speedLines: 0.8, dotGrid: 0.4, halftoneFade: 0.5 },
+      cam: { beatPunch: 1.4, stepZoom: 1.2, dollyIn: 1.1, whipIn: 1, handheld: 0.4 },
+      fx: { crtOff: 1.5, strobe: 1.3, rgbSplit: 1.3, lightSweep: 1.2, zoomPunch: 1.2, filmBurn: 0.3 },
+    },
+    decor: { triangleSpin: 1.2, beatRing: 1.1, lineBurst: 1, twinkle: 0.8, speedCorner: 0.8, reticle: 0.6, petals: 0.1, tapePieces: 0.1 }, hud: true, glow: 1.9, glitchBoost: 1.15,
+  },
+
+  /* ---------------------------------------------------------------- クラフト紙 */
+  kraft: {
+    name: 'クラフト紙', desc: 'クラフト紙と生成り・スタンプの朱と藍・マステ', moods: ['pop', 'editorial', 'graphic'],
+    schemes: [
+      { bg: '#C49A6C', fg: '#1A1410', sub: '#46301E', accent: '#B8361B', accent2: '#F3E9D2', ink: '#1A1410', dim: '#B98F62', ghostA: '#C33A1F', ghostB: '#2E5E8C', paper: true },
+      { bg: '#F1E6CF', fg: '#1A1410', sub: '#6A5540', accent: '#C33A1F', accent2: '#2E5E8C', ink: '#1A1410', dim: '#E6D8BC', ghostA: '#C33A1F', ghostB: '#2E5E8C', paper: true },
+      { bg: '#1E1A17', fg: '#F1E6CF', sub: '#B8A68A', accent: '#D9642E', accent2: '#C49A6C', ink: '#C49A6C', dim: '#2A2521', ghostA: '#C49A6C', ghostB: '#C33A1F', paper: true },
+      { bg: '#2E5E8C', fg: '#F6EEDD', sub: '#C9D6E2', accent: '#F1E6CF', accent2: '#C33A1F', ink: '#F1E6CF', dim: '#34669A', ghostA: '#C49A6C', ghostB: '#1A1410', paper: true },
+    ],
+    fonts: { display: ['dela', 'zenkaku'], serif: ['tokumin', 'mincho_bold'], body: ['klee'], mono: ['mono'] },
+    texture: { grain: 0.7, paper: 1, scan: 0 }, ghost: 0.5,
+    bias: {
+      layout: { tape: 2, labels: 1.6, stickerBomb: 1.5, ticket: 1.4, hanko: 1.2, panels: 1.2, frameBox: 1.1, keycaps: 1, mixed: 1, neon: 0.3, tunnel: 0.3, rain: 0.4 },
+      enter: { stamp: 1.8, dropMask: 1.3, squashDrop: 1.2, slideL: 1.1, pop: 1.1, flipX: 1, neonOn: 0.3, glitchIn: 0.3 },
+      exit: { popOut: 1.2, flipOutY: 1.2, slideOutL: 1.1, sweepCover: 1.1, foldOut: 1.1, glitchDissolve: 0.3, scrambleOut: 0.4 },
+      treat: { boxed: 1.4, hardShadow: 1.3, marker: 1.2, stripes: 1, outlineFill: 1, glow: 0.3 },
+      bg: { borderFrame: 1.3, halftoneFade: 1.1, polka: 1, checker: 0.9, splitDiag: 0.8, retroGrid: 0.2, noiseField: 0.3 },
+      cam: { handheld: 1.3, stepZoom: 1.1, bounce: 1, roll: 0.4 },
+      fx: { panelWipe: 1.2, posterize: 1, whiteFrame: 0.8, vhsRoll: 0.3, crtOff: 0.2 },
+    },
+    decor: { tapePieces: 1.8, seal: 1.1, scribbleCircle: 1, dateStamp: 1, bracketsJP: 0.8, cropMarks: 0.6, qrBlock: 0.5, arrows: 0.6, glitchRects: 0.1 }, hud: false,
+  },
+
+  /* ---------------------------------------------------------------- キャンディ */
+  candy: {
+    name: 'キャンディ', desc: 'ミント/いちご/レモン/ぶどうのパステル・丸く弾む文字', moods: ['pop'],
+    schemes: [
+      { bg: '#BDF0E2', fg: '#3E2A8C', sub: '#5A4A9A', accent: '#EE3A88', accent2: '#FFB020', ink: '#3E2A8C', dim: '#AEE8D8', ghostA: '#FF5FA2', ghostB: '#8A6BFF' },
+      { bg: '#FFDDEB', fg: '#7A2BB8', sub: '#A2468E', accent: '#EE3A88', accent2: '#2FC2B8', ink: '#7A2BB8', dim: '#FDD0E2', ghostA: '#FF5FA2', ghostB: '#3FB8FF' },
+      { bg: '#FFF0A0', fg: '#B01E5E', sub: '#9A4A2A', accent: '#3F8FFF', accent2: '#FF5FA2', ink: '#B01E5E', dim: '#F8E68C', ghostA: '#FF5FA2', ghostB: '#3FB8FF' },
+      { bg: '#6A33B0', fg: '#FFF3FA', sub: '#E3C8FF', accent: '#FF8FC8', accent2: '#7FF0E0', ink: '#7FF0E0', dim: '#7439BD', ghostA: '#FF8FC8', ghostB: '#7FF0E0' },
+    ],
+    fonts: { display: ['potta', 'pop', 'round'], serif: ['kiwi'], body: ['round', 'kiwi'], mono: ['mono'] },
+    texture: { grain: 0.15, paper: 0, scan: 0 }, ghost: 0.4,
+    bias: {
+      layout: { bubbles: 1.8, bounceLine: 1.6, elastic: 1.4, stickerBomb: 1.4, bubble: 1.4, keycaps: 1.2, zigzag: 1.2, wave: 1.2, hanging: 1.1, slotMachine: 1, justified: 0.3, genkou: 0.3, tunnel: 0.3, rain: 0.3 },
+      enter: { bounceBig: 1.6, squashDrop: 1.6, rubber: 1.5, pop: 1.4, waveIn: 1.2, spiralIn: 1.1, magnet: 1, glitchIn: 0.2, scramble: 0.3, inkBleed: 0.3 },
+      exit: { popOut: 1.6, gravity: 1.3, collapse: 1.2, spinOut: 1.1, scatter: 1.1, burn: 0.2, glitchDissolve: 0.2, melt: 0.4 },
+      treat: { outlineFill: 1.5, doubleOutline: 1.5, extrude: 1.2, hardShadow: 1.1, alternate: 1.1, strike: 0.2, hatch: 0.3 },
+      bg: { polka: 1.7, sunburst: 1.2, checker: 1, bigStripes: 1, splitDiag: 0.9, tvBars: 0.2, noiseField: 0.2, scanBars: 0.3 },
+      cam: { bounce: 1.4, beatPunch: 1.2, stepZoom: 1, dutch: 0.4, shakeHard: 0.4 },
+      fx: { zoomPunch: 1.2, whiteFrame: 1.1, gridRepeat: 1.1, panelWipe: 1, pixelDrift: 0.3, crtOff: 0.2, trackingNoise: 0.2 },
+    },
+    decor: { confetti: 1.6, heartsStars: 1.6, dots: 1, twinkle: 1, shapes: 1, sparks: 0.8, bokeh: 0.5, glitchRects: 0.1, barcode: 0.1 }, hud: false, glow: 0.4,
+  },
+
+  /* ---------------------------------------------------------------- アシッド */
+  acid: {
+    name: 'アシッド', desc: '黒×酸性グリーン×マゼンタ・荒い書体と壊れた画面', moods: ['glitch', 'graphic'],
+    schemes: [
+      { bg: '#050505', fg: '#C6FF00', sub: '#86A800', accent: '#FF2BD6', accent2: '#FFFFFF', ink: '#C6FF00', dim: '#111A00', ghostA: '#FF2BD6', ghostB: '#3D5BFF' },
+      { bg: '#C6FF00', fg: '#050505', sub: '#2A3A00', accent: '#050505', accent2: '#FF2BD6', ink: '#050505', dim: '#B8F000', ghostA: '#FF2BD6', ghostB: '#2B3DFF' },
+      { bg: '#FF2BD6', fg: '#050505', sub: '#3A0030', accent: '#C6FF00', accent2: '#050505', ink: '#050505', dim: '#F024C8', ghostA: '#C6FF00', ghostB: '#2B3DFF' },
+      { bg: '#0A0A0A', fg: '#FFFFFF', sub: '#9A9A9A', accent: '#C6FF00', accent2: '#FF2BD6', ink: '#FF2BD6', dim: '#171717', ghostA: '#C6FF00', ghostB: '#FF2BD6' },
+    ],
+    fonts: { display: ['reggae', 'dot', 'dela'], serif: ['mincho_black'], body: ['sansui'], mono: ['dot', 'mono'] },
+    texture: { grain: 1, paper: 0, scan: 0.45 }, ghost: 1.25,
+    bias: {
+      layout: { dotMatrix: 1.6, rain: 1.5, crossBands: 1.4, zoomRepeat: 1.4, tile: 1.4, splitHalves: 1.3, huge: 1.3, slotMachine: 1.1, equalizer: 1.1, condensed: 1.1, hanging: 0.3, bubble: 0.3, quote: 0.3, credits: 0.4 },
+      enter: { glitchIn: 1.8, resolve: 1.5, flicker: 1.4, checker: 1.3, vSlice: 1.3, scramble: 1.3, randomOrder: 1.2, slice: 1.2, fadeStagger: 0.3, unroll: 0.3 },
+      exit: { glitchDissolve: 1.7, scrambleOut: 1.4, glitch: 1.4, checkerOut: 1.2, melt: 1.2, vSliceDrop: 1.1, dissolve: 0.3, riseOut: 0.4 },
+      treat: { echoOutline: 1.5, hatch: 1.3, halftone: 1.2, hardShadow: 1.2, strike: 1.1, softShadow: 0.3, gradientV: 0.4 },
+      bg: { noiseField: 1.5, tvBars: 1.3, eqBars: 1.1, bigStripes: 1, scanBars: 1, bokehBg: 0.2, gradientSweep: 0.4 },
+      cam: { shakeHard: 1.4, whipIn: 1.2, stepZoom: 1.2, crashZoom: 1.1, handheld: 0.5, tiltUp: 0.5 },
+      fx: { pixelDrift: 1.5, posterize: 1.4, tileShift: 1.4, smear: 1.2, invert: 1.2, strobe: 1.1, filmBurn: 0.2, lightSweep: 0.3 },
+    },
+    decor: { glitchRects: 1.6, qrBlock: 1.2, reticle: 1, barcode: 1, bars: 1, crosshair: 0.8, timecodeBar: 0.7, petals: 0.1, heartsStars: 0.1, confetti: 0.1 }, hud: true, glow: 0.8, glitchBoost: 1.6,
+  },
+
+  /* ---------------------------------------------------------------- 墨 */
+  sumi: {
+    name: '墨と朱', desc: '和紙の生成り・墨の筆文字・朱の落款', moods: ['calm', 'emotional', 'editorial'],
+    schemes: [
+      { bg: '#EFE5CF', fg: '#16130F', sub: '#5E574C', accent: '#B83A22', accent2: '#16130F', ink: '#16130F', dim: '#E3D8BF', ghostA: '#9A9284', ghostB: '#CC4A2E', paper: true },
+      { bg: '#121110', fg: '#EFE8D8', sub: '#9A9286', accent: '#D9402A', accent2: '#EFE8D8', ink: '#EFE8D8', dim: '#1E1C1A', ghostA: '#5C5750', ghostB: '#D9402A', paper: true },
+      { bg: '#B3301D', fg: '#FFF6E8', sub: '#FFD2C0', accent: '#16130F', accent2: '#FFF6E8', ink: '#FFF6E8', dim: '#A42B1A', ghostA: '#16130F', ghostB: '#E8A070', paper: true },
+      { bg: '#BAB4A7', fg: '#16130F', sub: '#3E3A33', accent: '#A82A18', accent2: '#16130F', ink: '#16130F', dim: '#AFA99C', ghostA: '#6E685E', ghostB: '#B8321E', paper: true },
+    ],
+    fonts: { display: ['brush', 'mincho_black'], serif: ['brush', 'shippori'], body: ['klee'], mono: ['mono'] },
+    texture: { grain: 0.6, paper: 0.8, scan: 0 }, ghost: 0.35,
+    bias: {
+      layout: { hanko: 2, vcols: 1.8, kanjiFocus: 1.6, columnsBig: 1.4, halfVertical: 1.2, genkou: 1.1, center: 1.2, huge: 1.1, mirror: 0.8, stickerBomb: 0.2, keycaps: 0.2, bubbles: 0.2, neon: 0.2, equalizer: 0.3 },
+      enter: { inkBleed: 2, strokeDraw: 1.6, unroll: 1.3, blur: 1.2, fadeStagger: 1.2, stamp: 1, bounceBig: 0.2, rubber: 0.2, neonOn: 0.2 },
+      exit: { dissolve: 1.5, drift: 1.4, undraw: 1.3, burn: 1.1, blurOutStagger: 1.2, popOut: 0.2, spinOut: 0.2 },
+      treat: { emphasisDots: 1.3, softShadow: 1.1, tall: 1.1, glow: 0.2, extrude: 0.3, alternate: 0.3 },
+      bg: { bigChar: 1.5, spotlight: 0.9, splitH: 0.9, ripples: 0.8, retroGrid: 0.1, polka: 0.1, eqBars: 0.1, tvBars: 0.1 },
+      cam: { handheld: 1.3, tiltUp: 1.2, dollyIn: 1.2, bounce: 0.3, beatPunch: 0.4 },
+      fx: { blackFrame: 1.2, filmBurn: 1.1, whiteFrame: 1, hueShift: 0.2, posterize: 0.3 },
+    },
+    decor: { brushStroke: 1.8, seal: 1.6, watermarkKanji: 1.2, verticalStrip: 1, blobs: 0.9, petals: 0.4, confetti: 0.1, heartsStars: 0.1, glitchRects: 0.1 }, hud: false, glow: 0.4,
+  },
+
+  /* ---------------------------------------------------------------- 金夜 */
+  gold: {
+    name: '金夜', desc: '漆黒と金箔・象牙の明朝・きらめく光', moods: ['emotional', 'calm', 'editorial'],
+    schemes: [
+      { bg: '#0A0907', fg: '#F3E7C4', sub: '#B39A62', accent: '#D4AF37', accent2: '#F3E7C4', ink: '#D4AF37', dim: '#17140E', ghostA: '#D4AF37', ghostB: '#7A5230', grad: ['#FFE9A8', '#B8862B'] },
+      { bg: '#C9A24A', fg: '#0A0907', sub: '#3A2C12', accent: '#0A0907', accent2: '#FFF4D6', ink: '#0A0907', dim: '#BD9740', ghostA: '#8A5A1A', ghostB: '#3A2C12', grad: ['#2A1E08', '#0A0907'] },
+      { bg: '#0B1024', fg: '#F3E7C4', sub: '#A89A78', accent: '#D4AF37', accent2: '#F3E7C4', ink: '#D4AF37', dim: '#141A33', ghostA: '#D4AF37', ghostB: '#3A5AA8', grad: ['#FFE9A8', '#B8862B'] },
+      { bg: '#2B0A14', fg: '#F6EBD0', sub: '#C9A987', accent: '#D4AF37', accent2: '#F6EBD0', ink: '#D4AF37', dim: '#38101F', ghostA: '#D4AF37', ghostB: '#9A2A4E', grad: ['#FFE9A8', '#B8862B'] },
+    ],
+    fonts: { display: ['shippori', 'mincho_light'], serif: ['shippori', 'mincho_light'], body: ['mincho_light'], mono: ['mono'] },
+    texture: { grain: 0.6, paper: 0, scan: 0 }, ghost: 0.5,
+    bias: {
+      layout: { frameBox: 1.6, center: 1.4, kanjiFocus: 1.4, curtain: 1.3, credits: 1.2, circle: 1.2, quote: 1.2, orbit: 1.1, justified: 1, stickerBomb: 0.2, bubbles: 0.3, keycaps: 0.2, slotMachine: 0.3 },
+      enter: { trackIn: 1.6, blur: 1.4, blurStagger: 1.3, outlineFill: 1.2, iris: 1.1, riseMask: 1.1, squashDrop: 0.2, rubber: 0.2, glitchIn: 0.3 },
+      exit: { trackOutWide: 1.5, blur: 1.4, echoOut: 1.2, zoomFar: 1.1, dissolve: 1.1, popOut: 0.3, gravity: 0.3 },
+      treat: { gradientV: 1.6, glow: 1.5, doubleOutline: 1, softShadow: 1, tall: 1, halftone: 0.3, stripes: 0.3 },
+      bg: { spotlight: 1.5, bokehBg: 1.3, letterbox: 1.2, particlesBg: 1.1, concentric: 0.9, polka: 0.1, checker: 0.2, eqBars: 0.2 },
+      cam: { dollyIn: 1.4, pullOut: 1.2, driftDiag: 1.1, shakeHard: 0.2, bounce: 0.3 },
+      fx: { lightSweep: 1.7, filmBurn: 1.1, whiteFrame: 0.8, pixelDrift: 0.2, posterize: 0.2 },
+    },
+    decor: { twinkle: 1.4, bokeh: 1.2, lightLeak: 1, constellation: 1, concentricSquares: 0.8, cropMarks: 0.5, glitchRects: 0.1, qrBlock: 0.1 }, hud: false, glow: 1.7, useGrad: true,
+  },
+};
+
+for (const [k, v] of Object.entries(S)) {
+  if (J.STYLES[k]) continue;              // never overwrite a core style
+  J.STYLES[k] = v;
+  if (!J.STYLE_ORDER.includes(k)) J.STYLE_ORDER.push(k);
+}
+})();
+
+// src/11p_treattrans.js
+/* JIZURA pack: treattrans — text treatments (neon, chrome, karaoke, reflection, ransom…) + cut-to-cut transitions (カット間のつなぎ) */
+(() => {
+'use strict';
+const E = J.E;
+const PK = 'treattrans';
+const reg = (g, k, d) => J.register(g, k, d, PK);
+const DEG = J.DEG, TAU = J.TAU, clamp = J.clamp;
+
+/* ================= colour helpers ================= */
+const ctr = (a, b) => J.contrast(a, b);
+const isDark = c => J.lum(c) < 0.45;
+const firstOK = (list, test, fb) => { for (const c of list) if (c && test(c)) return c; return fb; };
+const best = (list, against) => { let b = list[0], bv = -1; for (const c of list) { if (!c) continue; const v = ctr(c, against); if (v > bv) { bv = v; b = c; } } return b; };
+// an accent that differs from colour `col` and still reads on the scheme background
+const accentFor = (sc, col, min = 1.6) => firstOK([sc.accent, sc.accent2, sc.ghostA, sc.ghostB], c => ctr(c, col) >= min && ctr(c, sc.bg) >= 1.5, J.fitContrast(sc.accent, col, min + 0.3));
+// text colour for glyphs sitting on `box`: keep `pref` when it reads, else the best scheme colour
+const textOn = (box, pref, sc) => (ctr(pref, box) >= 3 ? pref : best([sc.bg, sc.fg, sc.ink, '#111111', '#FFFFFF'], box));
+// a colour that stands out from the scheme background (for marks drawn next to the text)
+const markCol = (sc, col) => firstOK([sc.accent, sc.accent2, col], c => ctr(c, sc.bg) >= 2, col);
+const TR = 'rgba(0,0,0,0)';
+// text coloured like the background sits on a layout's own plate: colour marks / recolouring would vanish into it
+const onPlate = (sc, col) => ctr(col, sc.bg) < 1.5;
+
+/* ================= item helpers ================= */
+const alive = (it, amin = 0.9) => it.fill !== false && (it.alpha ?? 1) >= amin && !!it.text && it.size > 1;
+const colOf = (env, it) => it.color || env.sc.fg;
+const addPre = (it, f) => { const p = it.pre; it.pre = p ? (e, i) => { p(e, i); f(e, i); } : f; };
+const addPost = (it, f) => { const p = it.post; it.post = p ? (e, i, b) => { p(e, i, b); f(e, i, b); } : f; };
+// size-dependent fields: set now and refresh right before drawing (after enter / hold / exit changed the size)
+const sized = (it, env, f) => { f(it, env); addPre(it, (e, i) => f(i, e)); };
+const inP = (env, it, d, len) => clamp((env.lt - (it.delay || 0) - d) / len);
+const glyphN = t => [...String(t || '')].filter(c => c.trim()).length;
+const isSp = ch => ch === ' ' || ch === '　';
+// true while a piece-based entrance / exit is moving (gradient / no-fill / copies would fight its pieces)
+const inPieces = (env, it) => {
+  const c = env.cut, en = J.ENTER[it.enter || c.enter], ex = J.EXIT[it.exit || c.exit];
+  if (en && en.pieces && env.lt - (it.delay || 0) < c.inDur * 1.3 + 0.05) return true;
+  if (ex && ex.pieces && c.outDur > 0 && env.lt > c.dur - c.outDur - 0.3) return true;
+  return false;
+};
+/* run fn() under the same clip / bands / blur as J.drawFx applies to the text; local=true also moves into item space */
+const withFx = (env, it, fn, local = true) => {
+  const ctx = env.ctx, W = env.W, H = env.H;
+  ctx.save();
+  if (it.blur > 0.4 && env.allowFilter) ctx.filter = `blur(${(it.blur * env.scale).toFixed(1)}px)`;
+  if (it.clip) { ctx.beginPath(); ctx.rect(it.clip[0], -H, it.clip[1] - it.clip[0], H * 3); ctx.clip(); }
+  if (it.clipY) { ctx.beginPath(); ctx.rect(-W, it.clipY[0], W * 3, it.clipY[1] - it.clipY[0]); ctx.clip(); }
+  if (it.clipFn) { ctx.beginPath(); it.clipFn(ctx, env, it); ctx.clip(); }
+  const run = () => {
+    if (!local) { fn(); return; }
+    ctx.save(); ctx.translate(it.x, it.y);
+    if (it.rot) ctx.rotate(it.rot * DEG);
+    if (it.skew) ctx.transform(1, 0, Math.tan(it.skew * DEG), 1, 0, 0);
+    fn(); ctx.restore();
+  };
+  try {
+    if (it.vbands && it.vbands.length) {
+      for (const [x0, x1, dy] of it.vbands) { ctx.save(); ctx.beginPath(); ctx.rect(x0, -H * 2, x1 - x0, H * 5); ctx.clip(); ctx.translate(0, dy); run(); ctx.restore(); }
+    } else if (it.bands && it.bands.length) {
+      for (const [y0, y1, dx] of it.bands) { ctx.save(); ctx.beginPath(); ctx.rect(-W * 2, y0, W * 5, y1 - y0); ctx.clip(); ctx.translate(dx, 0); run(); ctx.restore(); }
+      const lo = it.bands[0][0], hi = it.bands[it.bands.length - 1][1];
+      ctx.save(); ctx.beginPath(); ctx.rect(-W * 2, -H * 3, W * 5, lo + H * 3); ctx.rect(-W * 2, hi, W * 5, H * 4); ctx.clip(); run(); ctx.restore();
+    } else run();
+  } finally { ctx.restore(); }
+};
+// per text line (vertical: per column) extents in item space from the static layout; glyphs hidden by charFn are left out
+const lineSpans = (it) => {
+  const lay = J.layoutText(it), sx = it.sx || 1, sy = it.sy || 1, map = new Map();
+  for (const g of lay) {
+    if (isSp(g.ch)) continue;
+    if (it.charFn) { const c = it.charFn(g.i, g, lay.N); if (c && (c.hide || (c.a != null && c.a < 0.05))) continue; }
+    const a0 = it.vertical ? (g.y - g.h / 2) * sy : (g.x - g.w / 2) * sx, a1 = it.vertical ? (g.y + g.h / 2) * sy : (g.x + g.w / 2) * sx;
+    const L = map.get(g.li);
+    if (!L) map.set(g.li, { li: g.li, a0, a1, c: it.vertical ? g.x * sx : g.y * sy, n: 1 });
+    else { L.a0 = Math.min(L.a0, a0); L.a1 = Math.max(L.a1, a1); L.n++; }
+  }
+  return [...map.values()].sort((a, b) => a.li - b.li);
+};
+// visible glyphs in item space, following the per-glyph motion (dx/dy/scale/rotation) of enter / hold / exit
+const glyphList = (it) => {
+  const lay = J.layoutText(it), sx = it.sx || 1, sy = it.sy || 1, out = [];
+  for (const g of lay) {
+    if (isSp(g.ch)) continue;
+    const c = it.charFn ? it.charFn(g.i, g, lay.N) : null;
+    if (c && c.hide) continue;
+    out.push({ g, x: g.x * sx + g.vx * sx + ((c && c.dx) || 0), y: g.y * sy + g.vy * sy + ((c && c.dy) || 0), w: g.w * sx, h: g.h * sy,
+      s: c && c.s != null ? c.s : 1, rot: (c && c.rot) || 0, a: c && c.a != null ? c.a : 1 });
+  }
+  return out;
+};
+// a plain copy of an item for extra passes (shadows, rims…): no hooks, no effects of its own
+const bare = (i, extra) => Object.assign({}, i, { pre: null, post: null, echo: null, streak: null, shadow: null, extrude: null, pattern: null, patternBg: null, gradient: null,
+  pieceFn: null, strokeDash: null, strokeUnder: false, wipeBar: null, cursorAt: null, bands: null, vbands: null, clip: null, clipY: null, clipFn: null, blend: null, _lay: null }, extra || {});
+// is the item mid "dash" draw-on (stroke tracing) — copies built from fills would give it away
+const tracing = i => i.dash != null && i.dash < 1;
+
+/* ================= TREATMENTS ================= */
+
+/* ---- neon tube: bright thin outline + coloured bloom, no fill, rare flicker ---- */
+reg('treat', 'neonOutline', { name: 'ネオン管', tags: ['glitch', 'emotional', 'pop'], w: 0.8,
+  plan: rng => ({ k: rng.range(0.024, 0.032), fl: rng.chance(0.75) }),
+  apply(env, it, P) {
+    if (!alive(it, 0.5) || inPieces(env, it)) return;
+    const sc = env.sc, col = colOf(env, it), dk = isDark(sc.bg);
+    const gc = dk ? firstOK([sc.accent, sc.accent2, sc.ghostA, sc.ghostB], c => J.lum(c) > J.lum(sc.bg) + 0.15 && ctr(c, col) >= 1.2, col)
+      : firstOK([sc.accent, sc.accent2, sc.ghostA, sc.ghostB], c => ctr(c, sc.bg) >= 1.8, col);
+    const tube = dk ? J.mix(col, '#FFFFFF', 0.4) : col;
+    it.fill = false; it.strokeColor = tube;
+    sized(it, env, i => {
+      i.stroke = Math.max(1.4, i.size * P.k);
+      i.shadow = { color: J.rgba(gc, dk ? 1 : 0.7), blur: i.size * 0.07, dx: 0, dy: 0 };
+    });
+    addPre(it, (e, i) => {                       // wide soft bloom under the tube (main pass only)
+      if (e.pass !== 'main' || tracing(i)) return;
+      const s = i.size;
+      const c = bare(i, { fill: false, stroke: s * P.k * 4.5, strokeColor: gc, alpha: (i.alpha ?? 1) * (dk ? 0.22 : 0.16), shadow: { color: J.rgba(gc, 0.9), blur: s * 0.16, dx: 0, dy: 0 } });
+      withFx(e, i, () => J.drawItem(e, c), false);
+    });
+    if (P.fl) {
+      const s0 = J.h(env.cut.seed, (it.mi | 0) + 3, 41);
+      it.charFns.push(gi => { const r = J.r(s0, gi, env.step); return r < 0.03 ? { a: 0.22 } : r < 0.05 ? { a: 0.6 } : null; });
+    }
+  } });
+
+/* ---- chrome: multi-stop metallic fill with a hard horizon + keyline ---- */
+reg('treat', 'chrome', { name: 'クローム', tags: ['pop', 'graphic'], w: 0.7,
+  plan: rng => ({ v: rng.pick(['silver', 'silver', 'sunset']), h: rng.range(0.5, 0.56) }),
+  apply(env, it, P) {
+    if (!alive(it) || inPieces(env, it)) return;
+    const sc = env.sc, col = colOf(env, it), light = J.lum(col) > 0.42, h = P.h;
+    const acc = accentFor(sc, col, 1.3);
+    const top0 = light ? '#FFFFFF' : J.mix(col, '#FFFFFF', 0.55);
+    const top1 = light ? J.mix(col, '#000000', 0.42) : col;
+    const band = J.mix(col, '#000000', light ? 0.62 : 0.45);
+    const low0 = P.v === 'sunset' ? J.mix(acc, '#FFFFFF', 0.5) : J.mix(col, '#FFFFFF', light ? 0.75 : 0.42);
+    const low1 = P.v === 'sunset' ? acc : J.mix(col, '#000000', light ? 0.12 : 0.25);
+    it.gradient = [[0.08, top0], [h, top1], [h, band], [h + 0.03, band], [h + 0.03, low0], [0.94, low1]];
+    it.strokeColor = light ? J.mix(col, '#000000', 0.7) : J.mix(col, '#000000', 0.35);
+    sized(it, env, i => { i.stroke = Math.max(1.2, i.size * 0.022); });
+  } });
+
+/* ---- rainbow: colours drift across the glyphs through the scheme palette ---- */
+reg('treat', 'rainbow', { name: '虹色', tags: ['pop', 'emotional'], w: 0.7,
+  plan: rng => ({ v: rng.pick(['drift', 'drift', 'steps']), sp: rng.range(0.28, 0.45), dir: rng.chance(0.5) ? 1 : -1 }),
+  apply(env, it, P) {
+    if (!alive(it)) return;
+    const sc = env.sc, col = colOf(env, it);
+    if (onPlate(sc, col)) return;
+    const pal = [col];
+    for (const c of [sc.accent, sc.accent2, sc.ghostA, sc.ghostB, sc.sub]) if (c && ctr(c, sc.bg) >= 1.8 && pal.every(p => ctr(p, c) >= 1.25)) pal.push(c);
+    if (pal.length < 3) pal.push(J.fitContrast(J.mix(sc.accent, sc.accent2 || sc.fg, 0.5), sc.bg, 2));
+    const L = pal.length, off = it.mi | 0;
+    it.charFns.push(gi => {
+      if (P.v === 'steps') { const k = ((gi + off + Math.floor(env.ltb * 2.2) * P.dir) % L + L) % L; return { color: pal[k] }; }
+      const u = (gi + off) * P.sp - env.ltb * 0.75 * P.dir, k = ((u % L) + L) % L, a = Math.floor(k), f = J.smooth(0.3, 0.7, k - a);
+      return { color: J.mix(pal[a], pal[(a + 1) % L], f) };
+    });
+  } });
+
+/* ---- colour-plate misregistration: two tinted copies split sideways, jolting on glitch steps ---- */
+reg('treat', 'glitchSplit', { name: '色版ズレ', tags: ['glitch', 'pop'], w: 0.8,
+  plan: rng => ({ d: rng.range(0.06, 0.08), up: rng.chance(0.3) }),
+  apply(env, it, P) {
+    if (!alive(it) || inPieces(env, it)) return;
+    const sc = env.sc, col = colOf(env, it), dk = isDark(sc.bg);
+    const cands = [sc.ghostA, sc.ghostB, sc.accent, sc.accent2].filter(c => c && ctr(c, sc.bg) >= 1.4 && ctr(c, col) >= 1.15);
+    const cA = cands[0] || accentFor(sc, col, 1.4), cB = cands.find(c => ctr(c, cA) >= 1.3) || J.mix(cA, sc.bg, 0.4);
+    const s0 = J.h(env.cut.seed, (it.mi | 0) + 5, 43);
+    addPre(it, (e, i) => {
+      const r = J.r(s0, e.step), hit = r < 0.2 && e.lt > e.cut.inDur * 0.5;
+      if (hit && !i.bands && !i.vbands && e.pass === 'main') {
+        const s = i.size;
+        i.bands = J.itemBands(e, i, 4, k => (J.r(s0, e.step, k, 7) < 0.55 ? J.rs(s0, e.step, k, 8) * s * 0.16 : 0));
+      }
+      if (e.pass !== 'main' || tracing(i)) return;
+      const s = i.size, d = s * P.d * (hit ? 1.8 + J.r(s0, e.step, 2) : 1), dy = (P.up ? d * 0.45 : 0) + (hit ? J.rs(s0, e.step, 3) * s * 0.02 : 0);
+      const cp = (c, k) => bare(i, { x: i.x + d * k, y: i.y + dy * k, color: c, strokeColor: c, stroke: 0, blend: dk ? 'screen' : 'multiply', alpha: (i.alpha ?? 1) * 0.95 });
+      withFx(e, i, () => { J.drawItem(e, cp(cA, -1)); J.drawItem(e, cp(cB, 1)); }, false);
+    });
+  } });
+
+/* ---- stacked shadows: 3 separated copies in different scheme colours ---- */
+reg('treat', 'shadowStack', { name: '多重影', tags: ['pop', 'graphic'], w: 0.8,
+  plan: rng => ({ d: rng.range(0.04, 0.055), dir: rng.pick([[1, 1], [1, 1], [-1, 1], [1, 0.5], [0, 1]]), n: rng.pick([3, 3, 4]) }),
+  apply(env, it, P) {
+    if (!alive(it) || inPieces(env, it)) return;
+    const sc = env.sc, col = colOf(env, it);
+    const cols = [];
+    for (const c of [sc.accent, sc.accent2, sc.ghostB, sc.ghostA, sc.ink, sc.sub, sc.fg]) if (c && ctr(c, sc.bg) >= 1.4 && ctr(c, col) >= 1.12 && cols.every(p => ctr(p, c) >= 1.12)) cols.push(c);
+    while (cols.length < P.n) cols.push(J.mix(cols.length ? cols[cols.length - 1] : accentFor(sc, col), sc.bg, 0.35));
+    it.strokeColor = sc.bg; it.strokeUnder = true;
+    sized(it, env, i => { i.stroke = Math.max(1.5, i.size * 0.028); });
+    addPre(it, (e, i) => {
+      if (e.pass !== 'main' || tracing(i)) return;
+      const s = i.size, d = s * P.d;
+      withFx(e, i, () => {
+        for (let k = P.n; k >= 1; k--) {
+          J.drawItem(e, bare(i, { x: i.x + P.dir[0] * d * k, y: i.y + P.dir[1] * d * k, color: cols[k - 1], stroke: Math.max(1.5, s * 0.028), strokeColor: sc.bg, strokeUnder: true }));
+        }
+      }, false);
+    });
+  } });
+
+/* ---- stencil: bridges cut through every glyph (per-glyph clips, so the chromatic ghosts get them too); they open during the entrance ---- */
+reg('treat', 'stencilGap', { name: 'ステンシル字', tags: ['graphic', 'editorial', 'glitch'], w: 0.6,
+  plan: rng => ({ v: rng.pick(['one', 'one', 'two']), at: rng.range(-0.05, 0.06), g: rng.range(0.034, 0.048) }),
+  apply(env, it, P) {
+    if (!alive(it) || inPieces(env, it)) return;
+    const g = P.g * E.outCubic(inP(env, it, 0.04, 0.4)) * (1 - E.inCubic(env.pOut));
+    if (g < 0.003) return;
+    const cuts = P.v === 'two' ? [-0.13, 0.13] : [P.at], vert = false;
+    const parts = [];
+    let lo = -0.8;
+    for (const c of cuts) { parts.push([lo, c - g]); lo = c + g; }
+    parts.push([lo, 0.8]);
+    const fns = parts.map(pr => () => (vert ? { clipX: pr } : { clipY: pr }));
+    it.charFns.push(fns[0]);
+    addPre(it, (e, i) => {
+      if (tracing(i)) return;
+      const rest = i.charFns.filter(f => f !== fns[0]);
+      withFx(e, i, () => { for (let k = 1; k < fns.length; k++) J.drawItem(e, bare(i, { charFn: J.combineChar(rest.concat([fns[k]])) })); }, false);
+    });
+  } });
+
+/* ---- water level: outlined glyphs fill up with colour, the surface bobs, drains on exit ---- */
+reg('treat', 'waterline', { name: '水位', tags: ['emotional', 'pop', 'calm'], w: 0.6,
+  plan: rng => ({ lvl: rng.range(0.46, 0.58), c: rng.int(0, 1), k: rng.range(0.02, 0.026) }),
+  apply(env, it, P) {
+    if (!alive(it, 0.5) || inPieces(env, it)) return;
+    const sc = env.sc, col = colOf(env, it), liq = P.c ? accentFor(sc, col, 1.3) : col;
+    const q = E.inOutCubic(inP(env, it, 0.05, 0.8)) * (1 - E.inCubic(env.pOut));
+    const L = J.lerp(1.02, P.lvl, q) + Math.sin(env.ltb * 2.6 + (it.mi | 0)) * 0.022 * q;
+    const surf = J.mix(liq, '#FFFFFF', isDark(liq) ? 0.35 : 0.5);
+    it.gradient = [[0, TR], [clamp(L - 0.001), TR], [clamp(L), surf], [clamp(L + 0.025), surf], [clamp(L + 0.025), liq], [1, liq]];
+    it.strokeColor = col;
+    sized(it, env, (i, e) => { i.stroke = Math.max(1.3, i.size * P.k); if (e.pass !== 'main') i.fill = false; });
+  } });
+
+/* ---- karaoke: a colour wipe runs through the words over the length of the cut ---- */
+reg('treat', 'karaoke', { name: 'カラオケ', tags: ['emotional', 'pop', 'editorial'], w: 0.9,
+  plan: rng => ({ sp: rng.range(0.7, 0.85), ol: rng.chance(0.55) }),
+  apply(env, it, P) {
+    if (!alive(it, 0.9)) return;
+    const sc = env.sc, col = colOf(env, it), hot = accentFor(sc, col, 1.8), cut = env.cut;
+    if (onPlate(sc, col)) return;
+    if (P.ol) {
+      const oc = best([sc.bg, sc.ink, '#111111', '#FFFFFF'], col);
+      it.strokeColor = oc; it.strokeUnder = true;
+      sized(it, env, i => { i.stroke = Math.max(1.5, i.size * 0.06); });
+    }
+    addPost(it, (e, i) => {
+      if (e.pass !== 'main' || tracing(i)) return;
+      const t0 = cut.inDur * 0.6, T = Math.max(0.3, (cut.dur - cut.outDur - t0) * P.sp);
+      const q = E.inOutSine(clamp((e.lt - (i.delay || 0) - t0) / T));
+      if (q <= 0) return;
+      const spans = lineSpans(i); if (!spans.length) return;
+      const s = i.size, sx = i.sx || 1, sy = i.sy || 1, pad = s * 0.12;
+      const tot = spans.reduce((a, L) => a + (L.a1 - L.a0), 0);
+      let rem = q * tot;
+      const c = bare(i, { x: 0, y: 0, rot: 0, skew: 0, color: hot, blur: 0, strokeUnder: i.strokeUnder });
+      withFx(e, i, () => {
+        const ctx = e.ctx;
+        ctx.save(); ctx.beginPath();
+        for (const L of spans) {
+          if (rem <= 0) break;
+          const len = L.a1 - L.a0, take = Math.min(len, rem); rem -= take;
+          const a0 = L.a0 - pad, a1 = L.a0 + take + (take >= len - 0.01 ? pad : 0), cr = s * (i.vertical ? sx : sy) * 0.72;
+          if (i.vertical) ctx.rect(L.c - cr, a0, cr * 2, a1 - a0); else ctx.rect(a0, L.c - cr, a1 - a0, cr * 2);
+        }
+        ctx.clip();
+        J.drawItem(e, c);
+        ctx.restore();
+      });
+    });
+  } });
+
+/* ---- size rhythm: glyph sizes alternate / follow script / ramp away, re-spaced tightly on a shared baseline ---- */
+reg('treat', 'sizeWave', { name: '大小リズム', tags: ['pop', 'graphic', 'editorial'], w: 0.7,
+  plan: rng => ({ v: rng.pick(['alt', 'kanji', 'kanji', 'ramp', 'wave']), k: rng.range(0.64, 0.74), rev: rng.chance(0.4) }),
+  apply(env, it, P) {
+    if (!alive(it, 0.5)) return;
+    const lay = J.layoutText(it), N = lay.N, off = it.mi | 0;
+    if (!N) return;
+    const chars = lay.map(g => g.ch).filter(c => c.trim());
+    const isK = c => J.isKanji(c) || J.isKata(c) || J.isLatin(c);
+    let v = P.v;
+    if (v === 'kanji' && !(chars.some(isK) && chars.some(c => !isK(c)))) v = 'alt';
+    if ((v === 'ramp' || v === 'wave') && chars.length < 3) v = 'alt';
+    const S = new Array(N).fill(1);
+    for (const g of lay) {
+      const u = g.n > 1 ? g.ci / (g.n - 1) : 0.5;
+      let s = 1;
+      if (v === 'alt') s = (g.ci + g.li + off) % 2 ? P.k : 1.04;
+      else if (v === 'kanji') s = isK(g.ch) ? 1.08 : P.k + 0.04;
+      else if (v === 'ramp') s = J.lerp(1.1, P.k, P.rev ? 1 - u : u);
+      else s = 0.87 + 0.17 * Math.sin(g.ci * 1.25 + off);
+      if (J.isPunct(g.ch)) s = Math.min(s, 0.9);
+      S[g.i] = s;
+    }
+    // re-space along each line so smaller glyphs close up (offsets stored in em units)
+    const F = new Array(N).fill(0), size0 = it.size, tr = (it.track || 0) * size0, vert = !!it.vertical;
+    const byLine = new Map();
+    for (const g of lay) { if (!byLine.has(g.li)) byLine.set(g.li, []); byLine.get(g.li).push(g); }
+    for (const gs of byLine.values()) {
+      const ext = g => (vert ? g.h : g.w), pos = g => (vert ? g.y : g.x);
+      const tot = gs.reduce((a, g) => a + ext(g) * S[g.i], 0) + tr * (gs.length - 1);
+      const old0 = pos(gs[0]) - ext(gs[0]) / 2, old1 = pos(gs[gs.length - 1]) + ext(gs[gs.length - 1]) / 2;
+      let p = it.align === 'left' ? old0 : it.align === 'right' && !vert ? old1 - tot : (old0 + old1) / 2 - tot / 2;
+      for (const g of gs) { const w = ext(g) * S[g.i]; F[g.i] = (p + w / 2 - pos(g)) / size0; p += w + tr; }
+    }
+    it.charFns.push((gi, g) => {
+      const s = S[gi]; if (s == null) return null;
+      if (vert) return { s, dy: F[gi] * g.w * (it.sy || 1) };
+      return { s, dx: F[gi] * g.h * (it.sx || 1), dy: (1 - s) * 0.4 * g.h * (it.sy || 1) };
+    });
+  } });
+
+/* ---- alternating tilt: glyphs lean left / right like hand-set type ---- */
+reg('treat', 'rotateAlt', { name: '揺れ字', tags: ['pop', 'emotional'], w: 0.7, safe: true,
+  plan: rng => ({ a: rng.range(9, 14), v: rng.pick(['alt', 'alt', 'rand']) }),
+  apply(env, it, P) {
+    if (!alive(it, 0.5)) return;
+    const off = it.mi | 0, s0 = J.h(env.cut.seed, off + 9, 47);
+    it.charFns.push((gi, g) => {
+      if (J.isPunct(g.ch)) return null;
+      const sg = (gi + off) % 2 ? 1 : -1, r = P.v === 'rand' ? sg * P.a * J.rr(0.45, 1.25, s0, gi) : sg * P.a;
+      return { rot: r, s: 0.94 };
+    });
+  } });
+
+/* ---- baseline shift: alternate up/down, stairs or an arch ---- */
+reg('treat', 'baselineShift', { name: '段違い', tags: ['pop', 'graphic'], w: 0.7, safe: true,
+  plan: rng => ({ v: rng.pick(['alt', 'alt', 'stairs', 'arc']), k: rng.range(0.08, 0.11), dir: rng.chance(0.5) ? 1 : -1 }),
+  apply(env, it, P) {
+    if (!alive(it, 0.5)) return;
+    const off = it.mi | 0, vert = !!it.vertical, kk = String(it.text).includes('\n') ? 0.7 : 1;
+    it.charFns.push((gi, g) => {
+      const u = g.n > 1 ? g.ci / (g.n - 1) : 0.5;
+      let o;
+      if (P.v === 'stairs') o = (u - 0.5) * P.k * Math.min(3.2, g.n * 0.55) * P.dir;
+      else if (P.v === 'arc') o = (Math.sin(Math.PI * u) - 0.6) * P.k * 2.2;
+      else o = ((g.ci + off) % 2 ? 1 : -1) * P.k;
+      return vert ? { dx: o * kk * g.w * (it.sx || 1) } : { dy: -o * kk * g.h * (it.sy || 1) };
+    });
+  } });
+
+/* ---- faux bold: same-colour stroke thickens every stem ---- */
+reg('treat', 'fauxBold', { name: '極太', tags: ['graphic', 'pop', 'editorial'], w: 0.5, safe: true,
+  plan: rng => ({ k: rng.range(0.035, 0.05) }),
+  apply(env, it, P) {
+    if (!alive(it)) return;
+    it.strokeColor = colOf(env, it); it.track = (it.track || 0) + P.k;
+    sized(it, env, (i, e) => { i.stroke = inPieces(e, i) ? 0 : Math.max(1, i.size * P.k); });
+  } });
+
+/* ---- circled glyphs: each character sits in its own ring (or solid disc) ---- */
+reg('treat', 'circled', { name: '丸囲み', tags: ['pop', 'graphic', 'editorial'], w: 0.6,
+  plan: rng => ({ v: rng.pick(['ring', 'ring', 'disc']), k: rng.range(0.68, 0.74) }),
+  apply(env, it, P) {
+    if (!alive(it, 0.9)) return;
+    const sc = env.sc, col = colOf(env, it), disc = P.v === 'disc';
+    if (onPlate(sc, col)) return;
+    const rc = disc ? firstOK([sc.accent, sc.accent2, sc.ink, sc.fg], c => ctr(c, sc.bg) >= 2 && ctr(c, col) >= 1.3, sc.fg) : markCol(sc, col);
+    const tc = disc ? textOn(rc, col, sc) : col;
+    const qOf = (e, gi) => E.outBack(clamp((e.lt - (it.delay || 0) - gi * 0.04) / 0.26), 1.6) * (1 - E.inCubic(clamp(e.pOut * 1.4 - gi * 0.03)));
+    it.charFns.push((gi, g) => (J.isPunct(g.ch) ? null : disc && tc !== col && qOf(env, gi) > 0.55 ? { s: P.k, color: tc } : { s: P.k }));
+    addPre(it, (e, i) => withFx(e, i, () => {
+      const s = i.size, a = i.alpha ?? 1, m = Math.min(i.sx || 1, i.sy || 1);
+      for (const G of glyphList(i)) {
+        if (J.isPunct(G.g.ch)) continue;
+        const q = qOf(e, G.g.i); if (q <= 0.01) continue;
+        const r = s * 0.49 * m * (G.s / P.k) * q;
+        if (disc) e.circle(G.x, G.y, r, rc, null, 0, a * G.a, true);
+        else e.circle(G.x, G.y, r * 0.97, null, rc, Math.max(1.5, s * 0.045), a * G.a, true);
+      }
+    }));
+  } });
+
+/* ---- 「」 corner quotes drawn around the whole lyric ---- */
+const QUOTED = new WeakMap();
+reg('treat', 'bracketsQuote', { name: 'かぎ括弧', tags: ['editorial', 'emotional', 'calm'], w: 0.6,
+  plan: rng => ({ v: rng.pick(['single', 'single', 'double']), k: rng.range(0.05, 0.065) }),
+  apply(env, it, P) {
+    if (!alive(it, 0.9)) return;
+    const norm = t => String(t || '').replace(/[\s\u3000]/g, ''), whole = norm(env.cut.text), mine = norm(it.text);
+    if (!mine || !whole) return;
+    let open = whole.startsWith(mine), close = whole.endsWith(mine);
+    if (!open && !close) return;
+    if (mine === whole) QUOTED.set(env, true);
+    else if ([...mine].length === 1) {
+      // one-glyph items (mixed, scatter…): only the first / last glyph by motion index — and none once the whole lyric got its pair
+      const n = [...whole].length, mi = it.mi;
+      if (QUOTED.get(env) || mi == null || mi !== Math.round(mi)) return;
+      open = open && mi === 0; close = close && mi === n - 1;
+      if (!open && !close) return;
+    }
+    const sc = env.sc, lc = markCol(sc, colOf(env, it));
+    // leave room for the brackets
+    const m = J.measure(it), along = it.vertical ? m.h : m.w, room = it.size * 1.1, cap = (it.vertical ? env.H : env.W) * 0.92;
+    if (along + room > cap && along < cap * 1.05) it.size *= Math.max(0.72, cap / (along + room));
+    addPost(it, (e, i) => withFx(e, i, () => {
+      const spans = lineSpans(i); if (!spans.length) return;
+      const s = i.size * Math.min(i.sx || 1, i.sy || 1), a = i.alpha ?? 1;
+      const q = E.outCubic(inP(e, i, e.cut.inDur * 0.45, 0.35)) * (1 - E.inCubic(e.pOut));
+      if (q <= 0.01) return;
+      const L0 = spans[0], L1 = spans[spans.length - 1], lw = Math.max(1.5, s * P.k), g = s * 0.3, arm = s * 0.36, leg = s * 0.74;
+      const draw = (pts) => e.polyPartial(pts, q, lc, lw, a, false);
+      const one = (d) => {
+        if (!i.vertical) {
+          const xL = L0.a0 - g - d, yT = L0.c - s * 0.52 - d, xR = L1.a1 + g + d, yB = L1.c + s * 0.52 + d;
+          if (open) draw([[xL + arm, yT], [xL, yT], [xL, yT + leg]]);
+          if (close) draw([[xR - arm, yB], [xR, yB], [xR, yB - leg]]);
+        } else {
+          const xR = L0.c + s * 0.52 + d, yT = L0.a0 - g - d, xL = L1.c - s * 0.52 - d, yB = L1.a1 + g + d;
+          if (open) draw([[xR, yT + arm], [xR, yT], [xR - leg, yT]]);
+          if (close) draw([[xL, yB - arm], [xL, yB], [xL + leg, yB]]);
+        }
+      };
+      one(0);
+      if (P.v === 'double') one(-lw * 2.2);
+    }));
+  } });
+
+/* ---- reflection: a flipped, fading copy of the last line on an imaginary floor ---- */
+reg('treat', 'reflection', { name: '映り込み', tags: ['emotional', 'calm', 'editorial'], w: 0.6,
+  plan: rng => ({ k: rng.range(0.6, 0.78), a: rng.range(0.34, 0.46), gap: rng.range(0.04, 0.09) }),
+  apply(env, it, P) {
+    if (!alive(it, 0.9)) return;
+    const col = colOf(env, it);
+    addPre(it, (e, i) => {
+      if (e.pass !== 'main' || tracing(i) || inPieces(e, i)) return;
+      const m = J.measure(i), s = i.size, sy = i.sy || 1, k = P.k;
+      const yb = i.vertical && i.align === 'left' ? m.h : m.h / 2, gap = s * sy * P.gap;
+      const cf = i.charFn;
+      const c = bare(i, { x: 0, y: yb + gap + yb * k, rot: 0, skew: 0, sy: -sy * k, blur: 0,
+        gradient: [[0, TR], [0.42, J.rgba(col, 0.12)], [1, J.rgba(col, 1)]], alpha: (i.alpha ?? 1) * P.a,
+        charFn: cf ? (gi, g, n) => { const r = cf(gi, g, n); return r ? Object.assign({}, r, { dy: -(r.dy || 0) * k, rot: -(r.rot || 0), color: null }) : r; } : null });
+      withFx(e, i, () => {
+        const ctx = e.ctx;
+        ctx.save(); ctx.beginPath(); ctx.rect(-e.W * 3, yb + gap * 0.5, e.W * 6, gap * 0.5 + s * sy * k * 1.05); ctx.clip();
+        J.drawItem(e, c);
+        ctx.restore();
+      });
+    });
+  } });
+
+/* ---- inline (インライン): a hairline in the background colour runs just inside every stroke, like display type ---- */
+reg('treat', 'inline', { name: 'インライン', tags: ['editorial', 'pop', 'graphic'], w: 0.6,
+  plan: rng => ({ a: rng.range(0.017, 0.022), b: rng.range(0.016, 0.021), c: rng.chance(0.3) }),
+  apply(env, it, P) {
+    if (!alive(it) || inPieces(env, it)) return;
+    const sc = env.sc, col = colOf(env, it);
+    const line = P.c ? firstOK([sc.accent, sc.accent2], c => ctr(c, col) >= 2, sc.bg) : sc.bg;
+    addPost(it, (e, i) => {
+      if (e.pass !== 'main' || tracing(i) || inPieces(e, i)) return;
+      const s = i.size;
+      const cut = bare(i, { fill: false, stroke: s * (P.a + P.b) * 2, strokeColor: line });
+      const rim = bare(i, { fill: false, stroke: s * P.a * 2, strokeColor: col });
+      withFx(e, i, () => { J.drawItem(e, cut); J.drawItem(e, rim); }, false);
+    });
+  } });
+
+/* ---- die-cut sticker: thick white paper border (+ keyline for light text), soft drop shadow, slightly tilted ---- */
+reg('treat', 'sticker', { name: 'シール縁', tags: ['pop', 'graphic'], w: 0.8,
+  plan: rng => ({ k: rng.range(0.13, 0.17), rot: rng.range(2, 4) * (rng.chance(0.5) ? 1 : -1), sh: rng.range(0.035, 0.05) }),
+  apply(env, it, P) {
+    if (!alive(it, 0.9)) return;
+    const sc = env.sc, col = colOf(env, it), dk = isDark(sc.bg);
+    const paper = firstOK([sc.ink, sc.fg, sc.sub], c => J.lum(c) > 0.78, '#FFFFFF');
+    const key = ctr(col, paper) < 2.5 ? firstOK([sc.accent, sc.accent2, sc.ghostB, sc.ghostA], c => ctr(c, paper) >= 2.2 && ctr(c, col) >= 1.8, '#111111') : null;
+    const edge = J.mix(paper, '#000000', 0.16);
+    if (!it.vertical || glyphN(it.text) <= 4) it.rot = (it.rot || 0) + P.rot * (((it.mi | 0) % 2) ? -0.7 : 1);
+    addPre(it, (e, i) => {
+      if (e.pass !== 'main' || inPieces(e, i)) return;
+      const s = i.size;
+      const rim = bare(i, { fill: false, stroke: s * (P.k + 0.016), strokeColor: edge, shadow: { color: `rgba(0,0,0,${dk ? 0.6 : 0.32})`, blur: s * 0.05, dx: s * 0.015, dy: s * P.sh } });
+      const pap = bare(i, { fill: false, stroke: s * P.k, strokeColor: paper });
+      withFx(e, i, () => {
+        J.drawItem(e, rim); J.drawItem(e, pap);
+        if (key) J.drawItem(e, bare(i, { fill: false, stroke: s * 0.07, strokeColor: key }));
+      }, false);
+    });
+  } });
+
+/* ---- glint sweep / tide: an animated gradient runs through the letters ---- */
+reg('treat', 'gradientSweep', { name: '光沢スイープ', tags: ['pop', 'emotional'], w: 0.7,
+  plan: rng => ({ v: rng.pick(['glint', 'glint', 'tide']), per: rng.range(1.5, 2.3), ph: rng.range(0, 1) }),
+  apply(env, it, P) {
+    if (!alive(it) || inPieces(env, it)) return;
+    const sc = env.sc, col = colOf(env, it);
+    const t = env.ltb / P.per + P.ph;
+    if (P.v === 'tide') {
+      const c2 = accentFor(sc, col, 1.5), u = 0.52 + 0.3 * Math.sin(t * TAU), line = J.mix(c2, '#FFFFFF', 0.45);
+      it.gradient = [[0, col], [u - 0.02, col], [u - 0.02, line], [u + 0.01, line], [u + 0.01, c2], [1, c2]];
+      return;
+    }
+    const hl = J.lum(col) > 0.6 ? firstOK([sc.accent, sc.accent2, sc.ghostA, sc.ghostB], c => J.lum(c) > 0.3 && ctr(c, col) >= 1.3, J.mix(col, sc.bg, 0.45)) : J.mix(col, '#FFFFFF', 0.72);
+    const u = (t % 1) * 1.7 - 0.35, w = 0.13;
+    it.gradient = [[0, col], [clamp(u - w), col], [clamp(u), hl], [clamp(u + w * 0.35), hl], [clamp(u + w * 1.2), col], [1, col]];
+  } });
+
+/* ---- wide tracking: letter-spaced, a size smaller (editorial caption look) ---- */
+reg('treat', 'kerningWide', { name: '字間広め', tags: ['editorial', 'calm', 'emotional'], w: 0.6, safe: true,
+  plan: rng => ({ t: rng.range(0.32, 0.55), grow: rng.range(1.04, 1.14) }),
+  apply(env, it, P) {
+    if (!it.text || glyphN(it.text) < 2) return;
+    const m0 = J.measure(it), a0 = it.vertical ? m0.h : m0.w;
+    it.track = (it.track || 0) + (it.vertical ? P.t * 0.7 : P.t);
+    const m1 = J.measure(it), a1 = it.vertical ? m1.h : m1.w, cap = (it.vertical ? env.H : env.W) * 0.9;
+    let k = Math.min(1, a0 * P.grow / Math.max(1, a1));
+    if (a1 * k > cap && a0 <= cap) k = Math.min(k, cap / a1);
+    it.size *= Math.max(0.55, k);
+  } });
+
+/* ---- manuscript paper (原稿用紙): glyphs snap into equal square cells of a ruled grid ---- */
+reg('treat', 'monoGrid', { name: '原稿用紙風', tags: ['editorial', 'calm', 'emotional'], w: 0.5,
+  plan: rng => ({ pitch: rng.range(1.18, 1.26), c: rng.chance(0.65) ? 1 : 0 }),
+  apply(env, it, P) {
+    if (!alive(it, 0.9)) return;
+    const sc = env.sc, col = colOf(env, it), vert = !!it.vertical;
+    const lc = P.c ? firstOK([sc.accent, sc.accent2], c => ctr(c, sc.bg) >= 1.5, sc.sub) : sc.sub;
+    const lines = String(it.text).split('\n'), nMax = Math.max(1, ...lines.map(l => [...l].length));
+    const m0 = J.measure(it), along0 = vert ? m0.h : m0.w, along1 = nMax * P.pitch * it.size * (vert ? (it.sy || 1) : (it.sx || 1));
+    if (along1 > along0 * 1.06) it.size *= along0 * 1.06 / along1;
+    it.lead = Math.max(it.lead || 1.3, P.pitch + 0.16);
+    const tgt = (g, sz) => {
+      const p = P.pitch * sz;
+      if (it.align === 'left') return (g.ci + 0.5) * p;
+      if (it.align === 'right' && !vert) return -(g.n - g.ci - 0.5) * p;
+      return (g.ci - (g.n - 1) / 2) * p;
+    };
+    it.charFns.push((gi, g) => (vert ? { dy: (tgt(g, g.w) - g.y) * (it.sy || 1), s: 0.86 } : { dx: (tgt(g, g.h) - g.x) * (it.sx || 1), s: 0.86 }));
+    if (glyphN(it.text) < 2 || onPlate(sc, col)) return;             // one-glyph items (scatter…) / text on a plate: just the snapping
+    const tint = J.mix(sc.bg, lc, isDark(sc.bg) ? 0.1 : 0.08);
+    addPre(it, (e, i) => withFx(e, i, () => {
+      const q = E.outCubic(inP(e, i, 0, 0.45)) * (1 - E.inCubic(e.pOut));
+      if (q <= 0.01) return;
+      const lay = J.layoutText(i), s = i.size, sx = i.sx || 1, sy = i.sy || 1, a = (i.alpha ?? 1) * q, ctx = e.ctx, main = e.pass === 'main';
+      const cell = P.pitch * s, lw = Math.max(1, s * 0.013), gut = cell * 0.24;
+      const rows = new Map();
+      for (const g of lay) if (!rows.has(g.li)) rows.set(g.li, g);
+      // rect in item space: (u0..u1 along the line, v0..v1 across it)
+      const R = (u0, u1, v0, v1) => (vert ? [v0 * sx, u0 * sy, (v1 - v0) * sx, (u1 - u0) * sy] : [u0 * sx, v0 * sy, (u1 - u0) * sx, (v1 - v0) * sy]);
+      const L = (u0, u1, v) => (vert ? [[v * sx, u0 * sy], [v * sx, u1 * sy]] : [[u0 * sx, v * sy], [u1 * sx, v * sy]]);
+      for (const g of rows.values()) {
+        const n = g.n; if (!n) continue;
+        const c0 = tgt({ ci: 0, n }, s) - cell / 2, len = n * cell * q, cross = vert ? g.x : g.y;
+        const v0 = cross - cell / 2, v1 = cross + cell / 2;
+        if (main) { const r = R(c0, c0 + len, v0, v1); ctx.globalAlpha = a * 0.9; ctx.fillStyle = tint; ctx.fillRect(r[0], r[1], r[2], r[3]); ctx.globalAlpha = 1; }
+        e.line(L(c0, c0 + len, v0), lc, lw, a * 0.85, false);
+        e.line(L(c0, c0 + len, v1), lc, lw, a * 0.85, false);
+        // ruby gutter: a second rule beside the row (above horizontal rows, right of vertical columns)
+        e.line(L(c0 - cell * 0.1, c0 + len + cell * 0.1, vert ? v1 + gut : v0 - gut), lc, lw, a * 0.55, false);
+        for (let k = 0; k <= n; k++) { const p = c0 + k * cell; if (p - c0 > len + 0.5) break; e.line(vert ? [[v0 * sx, p * sy], [v1 * sx, p * sy]] : [[p * sx, v0 * sy], [p * sx, v1 * sy]], lc, lw, a * 0.85, false); }
+      }
+    }));
+  } });
+
+/* ---- misregistered print: hollow outline on top, solid colour fill knocked off-register ---- */
+reg('treat', 'outlineOffset', { name: '版ズレ袋文字', tags: ['pop', 'graphic', 'editorial'], w: 0.8,
+  plan: rng => ({ d: rng.range(0.055, 0.08), dir: rng.pick([[1, 1], [1, 1], [-1, 1], [1, 0.35], [0.4, 1]]), k: rng.range(0.022, 0.03) }),
+  apply(env, it, P) {
+    if (!alive(it) || inPieces(env, it)) return;
+    const sc = env.sc, col = colOf(env, it), fc = accentFor(sc, col, 1.4);
+    it.fill = false; it.strokeColor = col;
+    sized(it, env, i => { i.stroke = Math.max(1.4, i.size * P.k); });
+    addPre(it, (e, i) => {
+      if (e.pass !== 'main' || tracing(i)) return;
+      const d = i.size * P.d;
+      withFx(e, i, () => J.drawItem(e, bare(i, { fill: true, stroke: 0, color: fc, x: i.x + P.dir[0] * d, y: i.y + P.dir[1] * d })), false);
+    });
+  } });
+
+/* ---- screen-tone shadow: an offset shadow printed as dots / hatching (manga tone) ---- */
+reg('treat', 'toneShadow', { name: 'トーン影', tags: ['pop', 'graphic', 'editorial'], w: 0.7,
+  plan: rng => ({ v: rng.pick(['dots', 'dots', 'hatch', 'stripes']), d: rng.range(0.09, 0.12), dir: rng.pick([[1, 1], [1, 1], [-1, 1], [1, 0.6]]) }),
+  apply(env, it, P) {
+    if (!alive(it)) return;
+    const sc = env.sc, col = colOf(env, it);
+    const tc = firstOK([sc.accent, sc.accent2, sc.fg, sc.ink], c => ctr(c, sc.bg) >= 2.2 && ctr(c, col) >= 1.3, markCol(sc, col));
+    addPre(it, (e, i) => {
+      if (e.pass !== 'main' || tracing(i) || inPieces(e, i)) return;
+      const d = i.size * P.d;
+      withFx(e, i, () => J.drawItem(e, bare(i, { x: i.x + P.dir[0] * d, y: i.y + P.dir[1] * d, color: tc, stroke: 0, pattern: P.v, patternColor: tc, patternBg: null })), false);
+    });
+  } });
+
+/* ---- fade: glyph opacity trails off along the line (or toward both ends) ---- */
+reg('treat', 'fadeChars', { name: '余韻', tags: ['emotional', 'calm'], w: 0.5, safe: true,
+  plan: rng => ({ v: rng.pick(['tail', 'tail', 'both', 'head']), lo: rng.range(0.3, 0.4) }),
+  apply(env, it, P) {
+    if (!alive(it, 0.9)) return;
+    it.charFns.push((gi, g) => {
+      if (g.n < 3) return null;
+      const u = g.ci / (g.n - 1);
+      const f = P.v === 'both' ? Math.pow(Math.abs(u - 0.5) * 2, 1.4) : P.v === 'head' ? E.inQuad(1 - u) : E.inQuad(u);
+      return { a: 1 - (1 - P.lo) * f };
+    });
+  } });
+
+/* ---- cut & shift: every glyph is sliced through, the lower (vertical: right) half slides off ---- */
+reg('treat', 'cutShift', { name: '断ち切り', tags: ['graphic', 'glitch', 'pop'], w: 0.7,
+  plan: rng => ({ at: rng.range(-0.08, 0.06), d: rng.range(0.11, 0.16) * (rng.chance(0.5) ? 1 : -1), line: rng.chance(0.6) }),
+  apply(env, it, P) {
+    if (!alive(it) || inPieces(env, it)) return;
+    const sc = env.sc, vert = !!it.vertical, lc = accentFor(sc, colOf(env, it), 1.6);
+    const topFn = () => (vert ? { clipX: [-0.75, P.at] } : { clipY: [-0.75, P.at] });
+    it.charFns.push(topFn);
+    const amt = e => E.outBack(inP(e, it, e.cut.inDur * 0.55, 0.3), 2.2) * (1 - E.inCubic(e.pOut));
+    addPre(it, (e, i) => {
+      if (tracing(i)) return;
+      const q = amt(e), s = i.size, d = s * P.d * q;
+      const botFn = (gi, g) => (vert ? { clipX: [P.at, 0.75], dy: d } : { clipY: [P.at, 0.75], dx: d });
+      const c = bare(i, { charFn: J.combineChar(i.charFns.filter(f => f !== topFn).concat([botFn])) });
+      withFx(e, i, () => J.drawItem(e, c), false);
+      if (P.line && e.pass === 'main' && q > 0.02) {
+        withFx(e, i, () => {
+          const lw = Math.max(1.2, s * 0.012), ex = s * 0.35 * q;
+          for (const L of lineSpans(i)) {
+            const cp = L.c + P.at * s * (vert ? (i.sx || 1) : (i.sy || 1));
+            if (vert) e.line([[cp, L.a0 - ex], [cp, L.a1 + ex + d]], lc, lw, (i.alpha ?? 1) * Math.min(1, q), false);
+            else e.line([[L.a0 - ex, cp], [L.a1 + ex + d, cp]], lc, lw, (i.alpha ?? 1) * Math.min(1, q), false);
+          }
+        });
+      }
+    });
+  } });
+
+/* ---- rack focus: a band of sharpness travels through the line, the rest is soft ---- */
+reg('treat', 'focusPull', { name: 'ぼかし送り', tags: ['emotional', 'calm', 'editorial'], w: 0.6,
+  plan: rng => ({ b: rng.range(0.035, 0.05), rev: rng.chance(0.3) }),
+  apply(env, it, P) {
+    if (!alive(it, 0.9)) return;
+    const cut = env.cut, lay = J.layoutText(it), N = lay.N, whole = glyphN(cut.text), mi = it.mi;
+    // position of each glyph along the lyric (0..1): within the item, or — for one-glyph items — by motion index
+    let pos;
+    if (N >= 3) pos = gi => gi / (N - 1);
+    else if (whole >= 3 && mi != null && mi === Math.round(mi) && mi < whole) pos = () => mi / (whole - 1);
+    else return;
+    const f0 = clamp((env.lt - cut.inDur * 0.4) / Math.max(0.4, cut.dur - cut.outDur - cut.inDur * 0.4));
+    const f = J.lerp(-0.15, 1.15, P.rev ? 1 - f0 : f0);
+    it.charFns.push((gi, g) => {
+      const d = clamp(Math.abs(pos(gi) - f) * 2.4 - 0.2);
+      if (d <= 0.02) return null;
+      return { blur: Math.min(g.w, g.h) * P.b * d, a: 1 - 0.35 * d };
+    });
+  } });
+
+const SPOT = new WeakMap();
+/* ---- spotlight glyph: one character (a kanji) is set in an accent disc / square / diamond ---- */
+reg('treat', 'spotChar', { name: '一字マーク', tags: ['pop', 'graphic', 'editorial', 'emotional'], w: 0.7,
+  plan: rng => ({ v: rng.pick(['disc', 'disc', 'square', 'diamond']), k: rng.range(1.06, 1.14), r: rng.range(0, 1) }),
+  apply(env, it, P) {
+    if (!alive(it, 0.9)) return;
+    if (SPOT.get(env)) return;                                       // one spotlight per lyric
+    const lay = J.layoutText(it), gs = lay.filter(g => !isSp(g.ch) && !J.isPunct(g.ch));
+    if (!gs.length) return;
+    const choose = list => { const k = list.filter(g => J.isKanji(g.ch)), t = list.filter(g => J.isKata(g.ch)), pool = k.length ? k : t.length ? t : list; return pool[Math.floor(P.r * pool.length) % pool.length]; };
+    let T;
+    if (gs.length === 1) {
+      // one-glyph items (mixed / scatter layouts): only the item that holds the chosen glyph of the whole lyric
+      const all = [...String(env.cut.text)].filter(c => !isSp(c)).map((ch, i) => ({ ch, i })).filter(g => !J.isPunct(g.ch));
+      if (!all.length) return;
+      const pick = choose(all);
+      if (it.mi !== pick.i || gs[0].ch !== pick.ch) return;
+      T = gs[0].i;
+    } else T = choose(gs).i;
+    SPOT.set(env, true);
+    const sc = env.sc, col = colOf(env, it);
+    if (onPlate(sc, col)) return;
+    const pc = firstOK([sc.accent, sc.accent2, sc.ink, sc.fg], c => ctr(c, sc.bg) >= 2 && ctr(c, col) >= 1.4, accentFor(sc, col, 1.6));
+    const tc = textOn(pc, col, sc);
+    const qOf = e => E.outBack(inP(e, it, e.cut.inDur * 0.5, 0.3), 1.8) * (1 - E.inCubic(clamp(e.pOut * 1.3)));
+    it.charFns.push(gi => (gi !== T ? null : qOf(env) > 0.5 && tc !== col ? { s: P.k, color: tc } : { s: P.k }));
+    addPre(it, (e, i) => withFx(e, i, () => {
+      const G = glyphList(i).find(x => x.g.i === T); if (!G) return;
+      const q = qOf(e); if (q <= 0.01) return;
+      const s = i.size * Math.min(i.sx || 1, i.sy || 1) * (G.s / P.k) * P.k, a = (i.alpha ?? 1) * G.a, ctx = e.ctx;
+      if (P.v === 'disc') { e.circle(G.x, G.y, s * 0.64 * q, pc, null, 0, a, true); return; }
+      ctx.save(); ctx.translate(G.x, G.y); ctx.rotate(((P.v === 'diamond' ? 45 : -6) + G.rot + (1 - q) * 40) * DEG);
+      const h = s * (P.v === 'diamond' ? 0.68 : 0.6) * q;
+      e.rect(-h, -h, h * 2, h * 2, pc, a, true);
+      ctx.restore();
+    }));
+  } });
+
+/* ---- ransom note (切り抜き文字): every glyph on its own scrap of paper, tilted and resized ---- */
+reg('treat', 'ransom', { name: '切り貼り文字', tags: ['pop', 'glitch', 'graphic'], w: 0.6,
+  plan: rng => ({ s: rng.int(1, 1e6) }),
+  apply(env, it, P) {
+    if (!alive(it, 0.9)) return;
+    const sc = env.sc, col = colOf(env, it), s0 = J.h(P.s, it.mi | 0, 53);
+    if (onPlate(sc, col)) return;
+    const plates = [];
+    for (const c of [sc.ink, sc.fg, sc.accent, sc.accent2, sc.sub, sc.ghostB]) if (c && ctr(c, sc.bg) >= 1.5 && plates.every(p => ctr(p, c) >= 1.2)) plates.push(c);
+    if (!plates.length) plates.push(J.fitContrast(sc.accent, sc.bg, 2));
+    const lay = J.layoutText(it), N = lay.N;
+    const R = [];
+    for (let k = 0; k < N; k++) {
+      const pc = plates[J.h(s0, k, 1) % plates.length];
+      const alt = best([sc.bg, col, sc.fg, sc.ink, '#111111', '#FFFFFF'].filter(c => c !== pc), pc);
+      R.push({ pc, tc: ctr(col, pc) >= 3 && J.r(s0, k, 2) < 0.5 ? col : alt, rot: J.rs(s0, k, 3) * 8, s: J.rr(0.84, 1.02, s0, k, 4), dy: J.rs(s0, k, 5) * 0.05,
+        pad: [J.rr(0.06, 0.16, s0, k, 6), J.rr(0.06, 0.16, s0, k, 7), J.rr(0.06, 0.16, s0, k, 8), J.rr(0.06, 0.16, s0, k, 9)], j: [0, 1, 2, 3].map(q => J.rs(s0, k, 10 + q) * 0.06) });
+    }
+    const qOf = (e, gi) => E.outBack(clamp((e.lt - (it.delay || 0) - gi * 0.03) / 0.22), 1.5) * (1 - E.inCubic(clamp(e.pOut * 1.4 - gi * 0.03)));
+    it.charFns.push((gi, g) => { const r = R[gi]; if (!r || isSp(g.ch)) return null; return { rot: r.rot, s: r.s, dy: r.dy * g.h, color: qOf(env, gi) > 0.5 ? r.tc : null }; });
+    addPre(it, (e, i) => withFx(e, i, () => {
+      const ctx = e.ctx, a = i.alpha ?? 1;
+      for (const G of glyphList(i)) {
+        const r = R[G.g.i]; if (!r) continue;
+        const q = qOf(e, G.g.i); if (q <= 0.01) continue;
+        const w = Math.max(G.w, i.size * 0.55 * (i.sx || 1)) / 2, h = i.size * (i.sy || 1) / 2, p = r.pad, jj = r.j, S = i.size;
+        ctx.save(); ctx.translate(G.x, G.y); ctx.rotate(G.rot * DEG); ctx.scale(G.s * q, G.s * q);
+        e.poly([[-w - p[0] * S, -h - p[1] * S + jj[0] * S], [w + p[2] * S, -h - p[1] * S + jj[1] * S], [w + p[2] * S + jj[2] * S, h + p[3] * S], [-w - p[0] * S + jj[3] * S, h + p[3] * S]], r.pc, a * G.a, true);
+        ctx.restore();
+      }
+    }));
+  } });
+
+
+/* ================= CUT-TO-CUT TRANSITIONS (カット間のつなぎ) =================
+   draw(ctx, A, B, p, I): A = previous cut's resting frame, B = this cut's frame, both device-pixel canvases.
+   The wrapper guarantees p<=0 → exactly A and p>=1 → exactly B, and a clean ctx state afterwards. */
+const bell = k => Math.sin(Math.PI * clamp(k));
+const ioQuart = k => (k < 0.5 ? 8 * k * k * k * k : 1 - 8 * Math.pow(1 - k, 4));
+const minD = I => Math.min(I.cw, I.ch);
+const lwOf = (I, k = 0.006) => Math.max(2, minD(I) * k);
+// an accent that reads against both backgrounds
+const tAcc = (I, second) => {
+  const sc = I.sc, pb = (I.scPrev || sc).bg;
+  const list = second ? [sc.accent2, sc.accent, sc.fg] : [sc.accent, sc.accent2, sc.fg];
+  return firstOK(list, c => ctr(c, sc.bg) >= 1.8 && ctr(c, pb) >= 1.4, sc.fg);
+};
+// copy the sub-rectangle (x, y, w, h) of canvas C to the same place (+dx, dy), clamped to the canvas
+const part = (ctx, C, x, y, w, h, dx = 0, dy = 0) => {
+  let x0 = Math.max(0, Math.floor(x)), y0 = Math.max(0, Math.floor(y));
+  const x1 = Math.min(C.width, Math.ceil(x + w)), y1 = Math.min(C.height, Math.ceil(y + h));
+  if (x1 - x0 < 1 || y1 - y0 < 1) return;
+  ctx.drawImage(C, x0, y0, x1 - x0, y1 - y0, x0 + dx, y0 + dy, x1 - x0, y1 - y0);
+};
+const scaled = (ctx, C, cw, ch, s, cx = cw / 2, cy = ch / 2) => ctx.drawImage(C, cx - cx * s, cy - cy * s, cw * s, ch * s);
+const trReg = (k, d) => reg('trans', k, Object.assign({}, d, {
+  draw(ctx, A, B, p, I) {
+    ctx.save();
+    try {
+      if (!(p > 0)) ctx.drawImage(A, 0, 0);
+      else if (p >= 1) ctx.drawImage(B, 0, 0);
+      else d.draw(ctx, A, B, p, I, I.P || {});
+    } finally { ctx.restore(); }
+  } }));
+const dirPick = (rng, list = ['L', 'R', 'U', 'D'], w) => (w ? rng.wpick(list.map((k, i) => [k, w[i]])) : rng.pick(list));
+
+/* ---- straight wipe with a bright leading edge ---- */
+trReg('wipe', { name: 'エッジワイプ', tags: ['graphic', 'editorial', 'pop'], w: 1.2, dur: 0.35,
+  plan: rng => ({ dir: dirPick(rng, ['L', 'R', 'U', 'D'], [3, 2, 1.4, 0.8]) }),
+  draw(ctx, A, B, p, I, P) {
+    const { cw, ch } = I, e = E.inOutCubic(p), lw = lwOf(I, 0.007), ac = tAcc(I);
+    ctx.drawImage(A, 0, 0);
+    let bar;
+    if (P.dir === 'R') { const x = cw * e; part(ctx, B, 0, 0, x, ch); bar = [x - lw / 2, 0, lw, ch, -1]; }
+    else if (P.dir === 'U') { const y = ch * (1 - e); part(ctx, B, 0, y, cw, ch - y); bar = [0, y - lw / 2, cw, lw, 1]; }
+    else if (P.dir === 'D') { const y = ch * e; part(ctx, B, 0, 0, cw, y); bar = [0, y - lw / 2, cw, lw, -1]; }
+    else { const x = cw * (1 - e); part(ctx, B, x, 0, cw - x, ch); bar = [x - lw / 2, 0, lw, ch, 1]; }
+    const a = Math.pow(bell(p), 0.6);
+    ctx.globalAlpha = a; ctx.fillStyle = ac; ctx.fillRect(bar[0], bar[1], bar[2], bar[3]);
+    // a thin trailing hairline on the B side
+    const off = lw * 3.2 * bar[4];
+    ctx.globalAlpha = a * 0.5;
+    if (bar[2] === lw) ctx.fillRect(bar[0] + off, 0, Math.max(1, lw * 0.35), ch); else ctx.fillRect(0, bar[1] + off, cw, Math.max(1, lw * 0.35));
+  } });
+
+/* ---- slanted wipe: an accent band runs ahead of the new cut ---- */
+trReg('diagonalWipe', { name: '斜め帯ワイプ', tags: ['pop', 'graphic'], w: 1, dur: 0.35,
+  plan: rng => ({ k: rng.range(0.3, 0.55) * (rng.chance(0.5) ? 1 : -1), rev: rng.chance(0.4) }),
+  draw(ctx, A, B, p, I, P) {
+    const { cw, ch } = I, e = E.inOutCubic(p), sl = P.k * ch, band = minD(I) * 0.07 * bell(p);
+    const span = cw + Math.abs(sl) + band * 2 + 4;
+    let X = -Math.abs(sl) / 2 - band - 2 + span * e;                  // the boundary (B side = left of it)
+    const poly = (x0, x1) => { ctx.beginPath(); ctx.moveTo(x0 - sl / 2, 0); ctx.lineTo(x1 - sl / 2, 0); ctx.lineTo(x1 + sl / 2, ch); ctx.lineTo(x0 + sl / 2, ch); ctx.closePath(); };
+    ctx.drawImage(A, 0, 0);
+    if (P.rev) { ctx.translate(cw, 0); ctx.scale(-1, 1); }            // mirrored geometry (the images are drawn un-mirrored below)
+    ctx.save(); poly(-cw * 2, X); ctx.clip();
+    if (P.rev) { ctx.translate(cw, 0); ctx.scale(-1, 1); }
+    ctx.drawImage(B, 0, 0); ctx.restore();
+    if (band > 0.5) {
+      ctx.fillStyle = tAcc(I); poly(X, X + band); ctx.fill();
+      ctx.fillStyle = tAcc(I, true); ctx.globalAlpha = 0.85; poly(X + band * 1.35, X + band * 1.6); ctx.fill();
+    }
+  } });
+
+/* ---- clock wipe: a radial sweep from 12 o'clock ---- */
+trReg('clockWipe', { name: 'クロックワイプ', tags: ['graphic', 'pop', 'editorial'], w: 0.7, dur: 0.45,
+  plan: rng => ({ dir: rng.chance(0.7) ? 1 : -1, a0: rng.pick([-90, -90, 0, 180]) }),
+  draw(ctx, A, B, p, I, P) {
+    const { cw, ch } = I, e = E.inOutCubic(p), cx = cw / 2, cy = ch / 2, R = Math.hypot(cw, ch) / 2 + 4;
+    const a0 = P.a0 * DEG, a1 = a0 + e * TAU * P.dir;
+    ctx.drawImage(A, 0, 0);
+    ctx.save(); ctx.beginPath(); ctx.moveTo(cx, cy); ctx.arc(cx, cy, R, a0, a1, P.dir < 0); ctx.closePath(); ctx.clip(); ctx.drawImage(B, 0, 0); ctx.restore();
+    const a = Math.pow(bell(p), 0.5), lw = lwOf(I, 0.006);
+    ctx.globalAlpha = a; ctx.strokeStyle = tAcc(I); ctx.lineWidth = lw; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.cos(a1) * R, cy + Math.sin(a1) * R); ctx.stroke();
+    ctx.fillStyle = tAcc(I); ctx.beginPath(); ctx.arc(cx, cy, lw * 2.2, 0, TAU); ctx.fill();
+  } });
+
+/* ---- iris: a circle opens on the new cut, rimmed with two accent rings ---- */
+trReg('irisOpen', { name: 'アイリスイン', tags: ['emotional', 'pop', 'editorial'], w: 0.8, dur: 0.4,
+  plan: rng => ({ x: 0.5 + rng.range(-0.12, 0.12), y: 0.5 + rng.range(-0.1, 0.1) }),
+  draw(ctx, A, B, p, I, P) {
+    const { cw, ch } = I, cx = cw * P.x, cy = ch * P.y, e = E.inOutCubic(p);
+    const R = Math.hypot(Math.max(cx, cw - cx), Math.max(cy, ch - cy)) + 4, r = R * e;
+    ctx.drawImage(A, 0, 0);
+    if (r > 0.5) { ctx.save(); ctx.beginPath(); ctx.arc(cx, cy, r, 0, TAU); ctx.clip(); ctx.drawImage(B, 0, 0); ctx.restore(); }
+    const a = Math.pow(bell(p), 0.6), lw = lwOf(I, 0.009);
+    ctx.globalAlpha = a; ctx.strokeStyle = tAcc(I); ctx.lineWidth = lw;
+    ctx.beginPath(); ctx.arc(cx, cy, r + lw / 2, 0, TAU); ctx.stroke();
+    ctx.globalAlpha = a * 0.6; ctx.strokeStyle = tAcc(I, true); ctx.lineWidth = lw * 0.4;
+    ctx.beginPath(); ctx.arc(cx, cy, r * 1.06 + lw * 2.5, 0, TAU); ctx.stroke();
+  } });
+
+/* ---- push: the new cut shoves the old one out ---- */
+trReg('pushSlide', { name: 'プッシュ', tags: ['graphic', 'pop', 'editorial'], w: 1, dur: 0.35,
+  plan: rng => ({ dir: dirPick(rng, ['L', 'R', 'U', 'D'], [3, 1.6, 1.4, 0.6]) }),
+  draw(ctx, A, B, p, I, P) {
+    const { cw, ch } = I, e = E.inOutCubic(p), h = P.dir === 'L' || P.dir === 'R';
+    const L = h ? cw : ch, sg = P.dir === 'L' || P.dir === 'U' ? -1 : 1, off = Math.round(e * L) * sg;
+    if (h) { ctx.drawImage(A, off, 0); ctx.drawImage(B, off - sg * cw, 0); } else { ctx.drawImage(A, 0, off); ctx.drawImage(B, 0, off - sg * ch); }
+    const lw = lwOf(I, 0.005), q = h ? (sg < 0 ? cw + off : off) : (sg < 0 ? ch + off : off);
+    ctx.globalAlpha = Math.pow(bell(p), 0.6); ctx.fillStyle = tAcc(I);
+    if (h) ctx.fillRect(q - lw / 2, 0, lw, ch); else ctx.fillRect(0, q - lw / 2, cw, lw);
+  } });
+
+/* ---- cover: the new cut slides in over the old one, which dims and drifts back ---- */
+trReg('cover', { name: 'カバー', tags: ['editorial', 'graphic', 'calm'], w: 0.9, dur: 0.35,
+  plan: rng => ({ dir: dirPick(rng, ['L', 'R', 'U', 'D'], [2, 2, 1.5, 1]) }),
+  draw(ctx, A, B, p, I, P) {
+    const { cw, ch } = I, e = E.inOutCubic(p), h = P.dir === 'L' || P.dir === 'R', sg = P.dir === 'L' || P.dir === 'U' ? -1 : 1;
+    const L = h ? cw : ch, bo = Math.round((1 - e) * L) * -sg, ao = Math.round(e * L * 0.18) * sg;
+    if (h) ctx.drawImage(A, ao, 0); else ctx.drawImage(A, 0, ao);
+    ctx.fillStyle = '#000000'; ctx.globalAlpha = 0.45 * e; ctx.fillRect(0, 0, cw, ch); ctx.globalAlpha = 1;
+    // soft shadow ahead of the incoming edge
+    const sw = minD(I) * 0.06, edge = (h ? (sg > 0 ? cw + bo : bo) : (sg > 0 ? ch + bo : bo));
+    const g = h ? ctx.createLinearGradient(edge, 0, edge + sg * sw, 0) : ctx.createLinearGradient(0, edge, 0, edge + sg * sw);
+    g.addColorStop(0, 'rgba(0,0,0,0.45)'); g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g; ctx.globalAlpha = bell(p);
+    if (h) ctx.fillRect(sg > 0 ? edge : edge - sw, 0, sw, ch); else ctx.fillRect(0, sg > 0 ? edge : edge - sw, cw, sw);
+    ctx.globalAlpha = 1;
+    if (h) ctx.drawImage(B, bo, 0); else ctx.drawImage(B, 0, bo);
+  } });
+
+/* ---- uncover: the old cut slides away and uncovers the new one waiting underneath ---- */
+trReg('uncover', { name: 'アンカバー', tags: ['editorial', 'calm', 'emotional'], w: 0.8, dur: 0.35,
+  plan: rng => ({ dir: dirPick(rng, ['L', 'R', 'U', 'D'], [2, 2, 1.6, 1]) }),
+  draw(ctx, A, B, p, I, P) {
+    const { cw, ch } = I, e = E.inOutCubic(p), h = P.dir === 'L' || P.dir === 'R', sg = P.dir === 'L' || P.dir === 'U' ? -1 : 1;
+    const s = 1.05 - 0.05 * E.outCubic(p);
+    ctx.fillStyle = I.sc.bg; ctx.fillRect(0, 0, cw, ch);
+    scaled(ctx, B, cw, ch, s);
+    ctx.fillStyle = '#000000'; ctx.globalAlpha = 0.4 * (1 - e); ctx.fillRect(0, 0, cw, ch); ctx.globalAlpha = 1;
+    const L = h ? cw : ch, ao = Math.round(e * L) * sg, edge = h ? (sg > 0 ? ao : cw + ao) : (sg > 0 ? ao : ch + ao), sw = minD(I) * 0.07;
+    const g = h ? ctx.createLinearGradient(edge, 0, edge - sg * sw, 0) : ctx.createLinearGradient(0, edge, 0, edge - sg * sw);
+    g.addColorStop(0, 'rgba(0,0,0,0.5)'); g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g; ctx.globalAlpha = bell(p);
+    if (h) ctx.fillRect(sg > 0 ? edge - sw : edge, 0, sw, ch); else ctx.fillRect(0, sg > 0 ? edge - sw : edge, cw, sw);
+    ctx.globalAlpha = 1;
+    if (h) ctx.drawImage(A, ao, 0); else ctx.drawImage(A, 0, ao);
+  } });
+
+/* ---- zoom through: the old cut rushes past the camera while the new one settles in ---- */
+trReg('zoomThrough', { name: 'ズームスルー', tags: ['pop', 'emotional', 'glitch'], w: 1, dur: 0.35,
+  plan: rng => ({ z: rng.range(1.5, 2.2) }),
+  draw(ctx, A, B, p, I, P) {
+    const { cw, ch } = I, sa = 1 + (P.z - 1) * Math.pow(p, 1.4), aa = 1 - E.inCubic(clamp(p * 1.12)), sb = 0.86 + 0.14 * E.outCubic(p);
+    ctx.fillStyle = I.sc.bg; ctx.fillRect(0, 0, cw, ch);
+    scaled(ctx, B, cw, ch, sb);
+    if (aa > 0.003) {
+      ctx.globalAlpha = aa; scaled(ctx, A, cw, ch, sa);
+      if (I.allowFilter && p > 0.08 && aa > 0.15) { ctx.globalAlpha = aa * 0.35; scaled(ctx, A, cw, ch, sa * (1 + 0.08 * p)); }
+    }
+  } });
+
+/* ---- doors: the old cut splits down the middle and swings open ---- */
+trReg('doorsOpen', { name: '観音開き', tags: ['graphic', 'pop', 'emotional'], w: 0.7, dur: 0.4,
+  plan: rng => ({ vert: rng.chance(0.3) }),
+  draw(ctx, A, B, p, I, P) {
+    const { cw, ch } = I, e = E.inOutCubic(p), lw = lwOf(I, 0.005), ac = tAcc(I);
+    const sb = 0.93 + 0.07 * E.outCubic(p);
+    ctx.fillStyle = I.sc.bg; ctx.fillRect(0, 0, cw, ch);
+    scaled(ctx, B, cw, ch, sb);
+    ctx.fillStyle = '#000000'; ctx.globalAlpha = 0.35 * (1 - e); ctx.fillRect(0, 0, cw, ch); ctx.globalAlpha = 1;
+    const a = Math.pow(bell(p), 0.5);
+    if (!P.vert) {
+      const hw = Math.floor(cw / 2), off = Math.round(e * (cw - hw + lw * 2));
+      part(ctx, A, 0, 0, hw, ch, -off, 0); part(ctx, A, hw, 0, cw - hw, ch, off, 0);
+      ctx.globalAlpha = a; ctx.fillStyle = ac; ctx.fillRect(hw - off - lw, 0, lw, ch); ctx.fillRect(hw + off, 0, lw, ch);
+    } else {
+      const hh = Math.floor(ch / 2), off = Math.round(e * (ch - hh + lw * 2));
+      part(ctx, A, 0, 0, cw, hh, 0, -off); part(ctx, A, 0, hh, cw, ch - hh, 0, off);
+      ctx.globalAlpha = a; ctx.fillStyle = ac; ctx.fillRect(0, hh - off - lw, cw, lw); ctx.fillRect(0, hh + off, cw, lw);
+    }
+  } });
+
+/* ---- blinds: slats flip over one after another ---- */
+trReg('blinds', { name: 'ブラインド転換', tags: ['graphic', 'editorial', 'calm'], w: 0.7, dur: 0.4,
+  plan: rng => ({ n: rng.int(7, 12), vert: rng.chance(0.35), rev: rng.chance(0.4) }),
+  draw(ctx, A, B, p, I, P) {
+    const { cw, ch } = I, n = P.n, L = P.vert ? cw : ch, lw = Math.max(1, lwOf(I, 0.003)), ac = tAcc(I);
+    ctx.drawImage(A, 0, 0);
+    ctx.fillStyle = ac;
+    for (let i = 0; i < n; i++) {
+      const k = P.rev ? n - 1 - i : i;
+      const q = E.inOutCubic(clamp(p * 1.55 - k / n * 0.55)), a0 = Math.round(i * L / n), a1 = Math.round((i + 1) * L / n);
+      if (q <= 0) continue;
+      const len = q >= 1 ? a1 - a0 : (a1 - a0) * q;
+      if (P.vert) part(ctx, B, a0, 0, len, ch); else part(ctx, B, 0, a0, cw, len);
+      if (q < 1) { ctx.globalAlpha = 1 - q; if (P.vert) ctx.fillRect(a0 + len, 0, lw, ch); else ctx.fillRect(0, a0 + len, cw, lw); ctx.globalAlpha = 1; }
+    }
+  } });
+
+/* ---- checker: squares open in two chequered waves ---- */
+trReg('checker', { name: '市松転換', tags: ['pop', 'graphic'], w: 0.6, dur: 0.45,
+  plan: rng => ({ n: rng.int(4, 6), rev: rng.chance(0.5) }),
+  draw(ctx, A, B, p, I, P) {
+    const { cw, ch } = I, cell = minD(I) / P.n, cols = Math.ceil(cw / cell), rows = Math.ceil(ch / cell);
+    ctx.drawImage(A, 0, 0);
+    for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
+      const d = ((i + j) % 2) * 0.32 + 0.18 * ((P.rev ? cols - 1 - i : i) + j) / Math.max(1, cols + rows - 2);
+      const t = clamp((p - d) / 0.5);
+      if (t <= 0) continue;
+      const x0 = Math.round(i * cw / cols), x1 = Math.round((i + 1) * cw / cols), y0 = Math.round(j * ch / rows), y1 = Math.round((j + 1) * ch / rows);
+      if (t >= 1) { part(ctx, B, x0, y0, x1 - x0, y1 - y0); continue; }
+      const q = E.outCubic(t);
+      if (q > 0.97) { part(ctx, B, x0, y0, x1 - x0, y1 - y0); continue; }
+      const w = (x1 - x0) * q, h = (y1 - y0) * q;
+      part(ctx, B, (x0 + x1) / 2 - w / 2, (y0 + y1) / 2 - h / 2, w, h);
+    }
+  } });
+
+/* ---- block dissolve: random blocks flip to the new cut, each with a short accent flash ---- */
+trReg('blockDissolve', { name: 'ブロック崩し', tags: ['glitch', 'graphic'], w: 0.8, dur: 0.4,
+  plan: rng => ({ n: rng.int(7, 11), side: rng.pick([0, 0, 1, 2]) }),
+  draw(ctx, A, B, p, I, P) {
+    const { cw, ch } = I, cell = minD(I) / P.n, cols = Math.ceil(cw / cell), rows = Math.ceil(ch / cell), s0 = I.seed | 0, ac = tAcc(I);
+    ctx.drawImage(A, 0, 0);
+    ctx.fillStyle = ac;
+    for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
+      const bias = P.side === 1 ? i / Math.max(1, cols - 1) : P.side === 2 ? j / Math.max(1, rows - 1) : 0.5;
+      const r = 0.02 + 0.84 * (P.side ? 0.55 * J.r(s0, i, j, 5) + 0.45 * bias : J.r(s0, i, j, 5));
+      if (p < r) continue;
+      const x0 = Math.round(i * cw / cols), x1 = Math.round((i + 1) * cw / cols), y0 = Math.round(j * ch / rows), y1 = Math.round((j + 1) * ch / rows);
+      part(ctx, B, x0, y0, x1 - x0, y1 - y0);
+      const f = 1 - (p - r) / 0.1;
+      if (f > 0) { ctx.globalAlpha = f * 0.75; ctx.fillRect(x0, y0, x1 - x0, y1 - y0); ctx.globalAlpha = 1; }
+    }
+  } });
+
+/* ---- whip pan: both frames rush sideways, smeared by motion blur ---- */
+trReg('whipPan', { name: 'ホイップパン', tags: ['pop', 'emotional', 'glitch'], w: 1, dur: 0.3,
+  plan: rng => ({ dir: rng.chance(0.65) ? -1 : 1, vert: rng.chance(0.2) }),
+  draw(ctx, A, B, p, I, P) {
+    const { cw, ch } = I, e = ioQuart(p), L = P.vert ? ch : cw, off = e * L * P.dir;
+    const blur = L * 0.13 * Math.pow(bell(p), 2);
+    const put = (x2, C, o, k) => { if (P.vert) x2.drawImage(C, 0, (o) * k, cw * k, ch * k); else x2.drawImage(C, (o) * k, 0, cw * k, ch * k); };
+    if (blur < 3) { ctx.fillStyle = I.sc.bg; ctx.fillRect(0, 0, cw, ch); put(ctx, A, off, 1); put(ctx, B, off - L * P.dir, 1); return; }
+    const k = 1 / 3, w = Math.max(2, Math.round(cw * k)), h = Math.max(2, Math.round(ch * k)), T = I.tmp(w, h), x = T.getContext('2d');
+    x.save(); x.setTransform(1, 0, 0, 1, 0, 0); x.globalCompositeOperation = 'source-over'; x.globalAlpha = 1; x.filter = 'none';
+    x.fillStyle = I.sc.bg; x.fillRect(0, 0, w, h);
+    const n = I.allowFilter ? 12 : 6;                                   // fewer taps in the fast preview
+    for (let i = 0; i < n; i++) { const o = (i / (n - 1) - 0.5) * blur; x.globalAlpha = 1 / (i + 1); put(x, A, off + o, k); put(x, B, off - L * P.dir + o, k); }
+    x.restore();
+    ctx.imageSmoothingEnabled = true; ctx.drawImage(T, 0, 0, w, h, 0, 0, cw, ch);
+  } });
+
+/* ---- spin out: the old cut spins away into the distance, revealing the new one ---- */
+trReg('spinOut', { name: '回転アウト', tags: ['pop', 'glitch'], w: 0.6, dur: 0.45,
+  plan: rng => ({ rot: rng.range(100, 200) * (rng.chance(0.5) ? 1 : -1) }),
+  draw(ctx, A, B, p, I, P) {
+    const { cw, ch } = I, e = E.inCubic(p), s = 1 - e, sb = 1.08 - 0.08 * E.outCubic(p);
+    ctx.fillStyle = I.sc.bg; ctx.fillRect(0, 0, cw, ch);
+    scaled(ctx, B, cw, ch, sb);
+    ctx.fillStyle = '#000000'; ctx.globalAlpha = 0.4 * (1 - E.outCubic(p)); ctx.fillRect(0, 0, cw, ch); ctx.globalAlpha = 1;
+    if (s < 0.004) return;
+    ctx.translate(cw / 2, ch / 2); ctx.rotate(P.rot * e * DEG); ctx.scale(s, s);
+    ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.fillRect(-cw / 2 + minD(I) * 0.02, -ch / 2 + minD(I) * 0.03, cw, ch);
+    ctx.drawImage(A, -cw / 2, -ch / 2);
+    const lw = lwOf(I, 0.008) / s;
+    ctx.globalAlpha = Math.min(1, p * 6); ctx.strokeStyle = tAcc(I); ctx.lineWidth = lw; ctx.strokeRect(-cw / 2 + lw / 2, -ch / 2 + lw / 2, cw - lw, ch - lw);
+  } });
+
+/* ---- ink blob: an organic splash spreads from a point, rimmed in accent ink ---- */
+const blobPath = (ctx, cx, cy, r, s0, ph, n = 56) => {
+  const pts = [];
+  for (let i = 0; i < n; i++) {
+    const a = i / n * TAU;
+    const w = 1 + 0.13 * Math.sin(a * 3 + J.r(s0, 1) * 6 + ph) + 0.08 * Math.sin(a * 5 + J.r(s0, 2) * 6 - ph * 1.3) + 0.05 * Math.sin(a * 9 + J.r(s0, 3) * 6 + ph * 0.7);
+    pts.push([cx + Math.cos(a) * r * w, cy + Math.sin(a) * r * w]);
+  }
+  ctx.beginPath();
+  const mid = i => [(pts[i % n][0] + pts[(i + 1) % n][0]) / 2, (pts[i % n][1] + pts[(i + 1) % n][1]) / 2];
+  const m0 = mid(0); ctx.moveTo(m0[0], m0[1]);
+  for (let i = 1; i <= n; i++) { const q = pts[i % n], m = mid(i); ctx.quadraticCurveTo(q[0], q[1], m[0], m[1]); }
+  ctx.closePath();
+};
+trReg('inkBlob', { name: 'インク', tags: ['emotional', 'calm', 'pop'], w: 0.7, dur: 0.5,
+  plan: rng => ({ x: rng.pick([0.5, 0.5, 0.15, 0.85]) + rng.range(-0.08, 0.08), y: rng.pick([0.5, 0.25, 0.8]) + rng.range(-0.06, 0.06) }),
+  draw(ctx, A, B, p, I, P) {
+    const { cw, ch } = I, cx = cw * P.x, cy = ch * P.y, s0 = I.seed | 0;
+    const R = Math.hypot(Math.max(cx, cw - cx), Math.max(cy, ch - cy)) * 1.36, e = E.inOutSine(p), r = R * e, ph = p * 2.4;
+    ctx.drawImage(A, 0, 0);
+    const rimA = 1 - J.smooth(0.75, 0.98, p), rim = minD(I) * 0.035 * (0.4 + e);
+    if (rimA > 0.01) {
+      ctx.globalAlpha = rimA; ctx.fillStyle = tAcc(I);
+      blobPath(ctx, cx, cy, r + rim, s0, ph); ctx.fill();
+      for (let k = 0; k < 6; k++) {                                     // droplets ahead of the splash
+        const a = J.r(s0, k, 7) * TAU, d = r * (1.12 + 0.3 * J.r(s0, k, 8)) + rim, rr = minD(I) * (0.008 + 0.02 * J.r(s0, k, 9)) * clamp(p * 4);
+        ctx.beginPath(); ctx.arc(cx + Math.cos(a) * d, cy + Math.sin(a) * d, rr, 0, TAU); ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+    }
+    if (r > 0.5) { ctx.save(); blobPath(ctx, cx, cy, r, s0, ph); ctx.clip(); ctx.drawImage(B, 0, 0); ctx.restore(); }
+  } });
+
+/* ---- shatter: the old cut breaks into tiles that tumble down ---- */
+trReg('shatterTiles', { name: 'タイル崩落', tags: ['glitch', 'pop', 'emotional'], w: 0.6, dur: 0.5,
+  plan: rng => ({ n: rng.int(6, 9), x: rng.range(0.3, 0.7), y: rng.range(0.3, 0.6) }),
+  draw(ctx, A, B, p, I, P) {
+    const { cw, ch } = I, cell = Math.max(cw, ch) / P.n, cols = Math.ceil(cw / cell), rows = Math.ceil(ch / cell), s0 = I.seed | 0;
+    ctx.drawImage(B, 0, 0);
+    ctx.fillStyle = '#000000'; ctx.globalAlpha = 0.3 * (1 - E.outCubic(p)); ctx.fillRect(0, 0, cw, ch); ctx.globalAlpha = 1;
+    const cx = cw * P.x, cy = ch * P.y, D = Math.hypot(cw, ch);
+    const moving = [];
+    ctx.save(); ctx.beginPath(); let any = false;
+    for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
+      const x0 = Math.round(i * cw / cols), x1 = Math.round((i + 1) * cw / cols), y0 = Math.round(j * ch / rows), y1 = Math.round((j + 1) * ch / rows);
+      const d = 0.5 * Math.hypot((x0 + x1) / 2 - cx, (y0 + y1) / 2 - cy) / D * 1.4 + 0.08 * J.r(s0, i, j, 3);
+      const t = clamp((p - Math.min(0.55, d)) / 0.45);
+      if (t <= 0) { ctx.rect(x0, y0, x1 - x0, y1 - y0); any = true; } else moving.push({ x0, y0, x1, y1, t, i, j });
+    }
+    if (any) { ctx.clip(); ctx.drawImage(A, 0, 0); }
+    ctx.restore();
+    const lw = Math.max(1, lwOf(I, 0.002));
+    for (const m of moving) {
+      const { x0, y0, x1, y1, t, i, j } = m, w = x1 - x0, h = y1 - y0, a = 1 - J.smooth(0.7, 1, t);
+      if (a <= 0.003) continue;
+      const dx = J.rs(s0, i, j, 4) * cw * 0.12 * t, dy = (t * t * 1.25 - J.r(s0, i, j, 6) * 0.08 * t) * ch, rot = J.rs(s0, i, j, 5) * 70 * t, s = 1 - 0.25 * t;
+      ctx.save(); ctx.globalAlpha = a; ctx.translate(x0 + w / 2 + dx, y0 + h / 2 + dy); ctx.rotate(rot * DEG); ctx.scale(s, s);
+      ctx.drawImage(A, x0, y0, w, h, -w / 2, -h / 2, w, h);
+      ctx.strokeStyle = 'rgba(0,0,0,0.35)'; ctx.lineWidth = lw; ctx.strokeRect(-w / 2, -h / 2, w, h);
+      ctx.restore();
+    }
+  } });
+
+/* ---- slice shift: horizontal strips slide in alternate directions, trading the old cut for the new ---- */
+trReg('sliceShift', { name: '短冊ずらし', tags: ['glitch', 'graphic', 'pop'], w: 0.8, dur: 0.35,
+  plan: rng => ({ n: rng.int(5, 9), vert: rng.chance(0.25) }),
+  draw(ctx, A, B, p, I, P) {
+    const { cw, ch } = I, n = P.n, L = P.vert ? cw : ch, M = P.vert ? ch : cw, lw = Math.max(1, lwOf(I, 0.003)), ac = tAcc(I);
+    for (let i = 0; i < n; i++) {
+      const a0 = Math.round(i * L / n), a1 = Math.round((i + 1) * L / n), sg = i % 2 ? 1 : -1;
+      const t = E.inOutCubic(clamp((p - (i / Math.max(1, n - 1)) * 0.3) / 0.7)), o = Math.round(t * M) * sg;
+      if (P.vert) { part(ctx, A, a0, 0, a1 - a0, ch, 0, o); part(ctx, B, a0, 0, a1 - a0, ch, 0, o - sg * ch); }
+      else { part(ctx, A, 0, a0, cw, a1 - a0, o, 0); part(ctx, B, 0, a0, cw, a1 - a0, o - sg * cw, 0); }
+    }
+    ctx.globalAlpha = Math.pow(bell(p), 0.7) * 0.9; ctx.fillStyle = ac;
+    for (let i = 1; i < n; i++) { const a = Math.round(i * L / n); if (P.vert) ctx.fillRect(a - lw / 2, 0, lw, ch); else ctx.fillRect(0, a - lw / 2, cw, lw); }
+  } });
+
+/* ---- cube turn: faux-3D rotation — the old cut turns away as the next face comes round ---- */
+trReg('cubeTurn', { name: 'キューブ', tags: ['graphic', 'pop'], w: 0.6, dur: 0.45,
+  plan: rng => ({ dir: rng.chance(0.6) ? 1 : -1 }),
+  draw(ctx, A, B, p, I, P) {
+    const { cw, ch } = I, phi = E.inOutCubic(p) * Math.PI / 2, D = 3.4, f = D - 1, cs = Math.cos(phi), sn = Math.sin(phi);
+    const back = J.mix(J.mix((I.scPrev || I.sc).bg, I.sc.bg, p), '#000000', 0.55);
+    ctx.fillStyle = back; ctx.fillRect(0, 0, cw, ch);
+    // rotate (x, z) of the cube's vertical edges, project to screen x and half-height
+    const prj = (x, z) => { const xr = (x * cs - z * sn) * P.dir, zr = x * sn + z * cs, k = f / (D - zr); return [cw / 2 + xr * k * cw / 2, k * ch / 2]; };
+    const face = (C, e0, e1, shade) => {
+      const N = I.allowFilter ? 28 : 14, q0 = prj(e0[0], e0[1]), q1 = prj(e1[0], e1[1]);
+      if ((q1[0] - q0[0]) * P.dir <= 0.5) return;
+      let prev = q0;
+      for (let k = 1; k <= N; k++) {
+        const u = k / N, q = prj(J.lerp(e0[0], e1[0], u), J.lerp(e0[1], e1[1], u));
+        const xa = Math.min(prev[0], q[0]), xb = Math.max(prev[0], q[0]), hh = (prev[1] + q[1]) / 2;
+        const su = P.dir > 0 ? (k - 1) / N : 1 - k / N;
+        ctx.drawImage(C, su * cw, 0, cw / N, ch, Math.floor(xa), ch / 2 - hh, Math.ceil(xb) - Math.floor(xa) + 1, hh * 2);
+        prev = q;
+      }
+      if (shade > 0.005) {
+        ctx.fillStyle = '#000000'; ctx.globalAlpha = shade;
+        ctx.beginPath(); ctx.moveTo(q0[0], ch / 2 - q0[1]); ctx.lineTo(q1[0], ch / 2 - q1[1]); ctx.lineTo(q1[0], ch / 2 + q1[1]); ctx.lineTo(q0[0], ch / 2 + q0[1]); ctx.closePath(); ctx.fill();
+        ctx.globalAlpha = 1;
+      }
+    };
+    // A = front face (edges (-1,1)→(1,1)); B = side face (edges (1,1)→(1,-1)) — mirrored for dir < 0
+    face(A, [-1, 1], [1, 1], 0.55 * (1 - cs));
+    face(B, [1, 1], [1, -1], 0.55 * (1 - sn));
+  } });
+
+/* ---- flash cross: a quick flash of light carries the cut over ---- */
+trReg('flashCross', { name: 'フラッシュ転換', tags: ['emotional', 'pop', 'calm'], w: 0.9, dur: 0.3,
+  plan: rng => ({ c: rng.chance(0.3) ? 'accent' : 'white' }),
+  draw(ctx, A, B, p, I, P) {
+    const { cw, ch } = I, pb = (I.scPrev || I.sc).bg, light = J.lum(pb) > 0.62 && J.lum(I.sc.bg) > 0.62;
+    const fl = P.c === 'accent' || light ? tAcc(I) : '#FFFFFF';
+    const x = J.smooth(0.3, 0.62, p);
+    ctx.drawImage(A, 0, 0);
+    if (x > 0) { ctx.globalAlpha = x; ctx.drawImage(B, 0, 0); ctx.globalAlpha = 1; }
+    const a = p < 0.45 ? E.inQuad(p / 0.45) : 1 - E.outCubic((p - 0.45) / 0.55);
+    if (a > 0.003) { ctx.globalAlpha = a * 0.92; ctx.fillStyle = fl; ctx.fillRect(0, 0, cw, ch); }
+  } });
+
+/* ---- pixelate: the old cut breaks down into big pixels, the new one resolves out of them ---- */
+trReg('pixelate', { name: 'モザイク転換', tags: ['glitch', 'pop'], w: 0.6, dur: 0.4,
+  plan: rng => ({ k: rng.range(11, 17) }),
+  draw(ctx, A, B, p, I, P) {
+    const { cw, ch } = I, maxB = minD(I) / P.k;
+    const pix = (C, t, alpha) => {
+      const bs = 1 + (maxB - 1) * t;
+      if (alpha <= 0.003) return;
+      ctx.globalAlpha = alpha;
+      if (bs < 1.6) { ctx.drawImage(C, 0, 0); ctx.globalAlpha = 1; return; }
+      const w = Math.max(1, Math.ceil(cw / bs)), h = Math.max(1, Math.ceil(ch / bs)), T = I.tmp(w, h), x = T.getContext('2d');
+      x.setTransform(1, 0, 0, 1, 0, 0); x.globalAlpha = 1; x.globalCompositeOperation = 'copy'; x.imageSmoothingEnabled = true;
+      x.drawImage(C, 0, 0, w, h); x.globalCompositeOperation = 'source-over';
+      ctx.imageSmoothingEnabled = false; ctx.drawImage(T, 0, 0, w, h, 0, 0, w * bs, h * bs); ctx.imageSmoothingEnabled = true;
+      ctx.globalAlpha = 1;
+    };
+    const ta = E.inCubic(clamp(p / 0.55)), tb = E.inCubic(clamp((1 - p) / 0.55)), x = J.smooth(0.4, 0.6, p);
+    pix(A, ta, 1);
+    pix(B, tb, x);
+  } });
+
+})();
+
+// src/11q_sets.js
+/* ============================================================
+   JIZURA — which entries random picks may use
+   1) 追加分 (extra): everything added after the first public
+      version (356 parts, 12 styles). Random picks (planner /
+      おまかせ / シャッフル) use the first version's set unless
+      project.extra === true.
+   2) 和風 (wa): entries built around a traditional Japanese object,
+      pattern or motif. Applied after (1): with project.wa === false
+      they are never picked at random.
+   A line can still be set to any entry by hand (per-line override).
+   3) Part sets with their own switch (not 追加分): ホラー (horror,
+      off by default), 文字PV系 (typo) and キネティック (kinetic),
+      both on by default. Entries carry `set: '<name>'` (or come
+      from a pack of that name).
+   4) 追加分2 (extra2, off by default): the parts added in v0.12. They
+      come from packs whose name starts with 'x2' and carry x2: true.
+      A pack named x2typo… / x2kinetic… / x2horror… belongs to that
+      part set AND to 追加分2: its entries are picked only when both
+      switches are on. 和風 entries of 追加分2 carry wa: true as usual.
+      With 追加分2 off, random picks are exactly what they were before.
+   Pack authors: packs not listed in J.BASE_PACKS count as 追加分;
+   add Japanese-motif keys to J.WA (or set `wa: true` on the def).
+   ============================================================ */
+(() => {
+'use strict';
+J.BASE_PACKS = ['core', undefined, 'layoutsA', 'layoutsB', 'enter', 'exitHold', 'decor', 'looks'];
+J.BASE_STYLES = ['noir', 'crimson', 'caution', 'magenta', 'paper', 'hud', 'mint', 'specimen', 'transit', 'blueprint', 'rouge', 'mono'];
+J.EXTRA_FONTS = ['reggae', 'rampart', 'potta', 'kiwi', 'klee', 'shippori'];
+J.WA = {
+  layout: ['ema', 'chochin', 'noren', 'tanzaku', 'omikuji', 'kakejiku', 'shoji', 'karuta', 'origami', 'postcard', 'letterPaper', 'genkou', 'hanko'],
+  enter: ['fanOpen', 'brushReveal'],
+  exit: ['fanClose'],
+  decor: ['seal', 'kamon', 'seigaiha', 'asanoha', 'chochin', 'shimenawa', 'sensu', 'tsukiKumo', 'momiji', 'namiGashira', 'kasumi', 'brushStroke', 'petals'],
+  bg: ['seigaiha', 'asanoha'],
+  treat: ['monoGrid'],
+  style: ['sakura', 'sumi'],
+};
+J.SETS = { horror: { on: false }, typo: { on: true }, kinetic: { on: true }, extra2: { on: false } };   // on = default (UI labels live in 12_ui.js)
+J.SET_ORDER = Object.keys(J.SETS);
+/* is this part set switched on in the project? (old projects without the flag get the default) */
+J.setOn = (project, set) => { const v = project && project[set]; return typeof v === 'boolean' ? v : !!(J.SETS[set] && J.SETS[set].on); };
+const def = (g, k) => g === 'style' ? J.STYLES[k] : g === 'font' ? J.FONTS[k] : (J.registry(g) || {})[k];
+// 追加分2: packs named x2… (x2typo… / x2kinetic… / x2horror… also join that part set)
+for (const g of J.GROUP_KEYS) for (const k of J.order(g)) {
+  const d = def(g, k); if (!d || !/^x2/.test(d.pack || '')) continue;
+  d.x2 = true;
+  if (!d.set) { const m = /^x2(typo|kinetic|horror)/.exec(d.pack); d.set = m ? m[1] : 'extra2'; }
+}
+for (const k of J.STYLE_ORDER) if (J.STYLES[k].x2 && !J.STYLES[k].set) J.STYLES[k].set = 'extra2';
+// mark the part sets, then 追加分 (set entries are not 追加分: they have their own switch)
+for (const g of J.GROUP_KEYS) for (const k of J.order(g)) { const d = def(g, k); if (d && !d.set && J.SETS[d.pack]) d.set = d.pack; }
+for (const g of J.GROUP_KEYS) for (const k of J.order(g)) { const d = def(g, k); if (d && !d.set && !J.BASE_PACKS.includes(d.pack)) d.extra = true; }
+for (const k of J.STYLE_ORDER) if (!J.BASE_STYLES.includes(k) && !J.STYLES[k].set) J.STYLES[k].extra = true;
+for (const k of J.EXTRA_FONTS) if (J.FONTS[k]) J.FONTS[k].extra = true;
+// mark 和風
+for (const [g, keys] of Object.entries(J.WA)) for (const k of keys) { const d = def(g, k); if (d) d.wa = true; }
+
+J.isWa = (g, k) => { const d = def(g, k); return !!(d && d.wa); };
+J.isExtra = (g, k) => { const d = def(g, k); return !!(d && d.extra); };
+J.setOf = (g, k) => { const d = def(g, k); return (d && d.set) || null; };
+/* may random picks use this entry? (g: a group key, 'style' or 'font') — 追加分 first, then 和風 */
+J.randomOk = (project, g, k) => {
+  const d = def(g, k); if (!d) return false;
+  if (d.extra && !(project && project.extra === true)) return false;
+  if (d.wa && project && project.wa === false) return false;
+  if (d.set && !J.setOn(project, d.set)) return false;
+  if (d.x2 && !J.setOn(project, 'extra2')) return false;
+  return true;
+};
+})();
+
+// src/08b_omakase.js
+/* ============================================================
+   JIZURA — おまかせ (randomise everything into a coherent mood)
+   Each call rolls a mood, a style, effect strengths, a technique
+   subset, fonts, colours and a new seed. Lyrics / timing / output
+   settings and locked lines are left untouched.
+   ============================================================ */
+(() => {
+'use strict';
+
+J.MOODS = {
+  glitch:    { name: 'グリッチ', fx: { motion: [0.6, 0.9], glitch: [0.75, 1], chroma: [0.75, 1], decor: [0.3, 0.6], density: [0.6, 0.9], texture: [0.5, 0.9], bgSwitch: [0.3, 0.6] },
+    layout: ['center', 'condensed', 'huge', 'tile', 'marquee', 'vcols', 'scatter', 'stack'], enter: ['slice', 'scramble', 'assemble', 'flicker', 'zoom', 'stretch'], exit: ['glitch', 'slice', 'explode', 'fall'], styles: ['noir', 'crimson', 'mint', 'mono', 'hud'] },
+  calm:      { name: 'しっとり', fx: { motion: [0.3, 0.55], glitch: [0.05, 0.25], chroma: [0.2, 0.5], decor: [0.2, 0.5], density: [0.25, 0.45], texture: [0.5, 0.85], bgSwitch: [0.1, 0.3] },
+    layout: ['center', 'vcols', 'gloss', 'stack', 'circle', 'type', 'mixed'], enter: ['blur', 'type', 'wipe', 'assemble'], exit: ['blur', 'drift', 'wipe', 'shrink'], styles: ['specimen', 'paper', 'hud', 'noir'], noHold: ['glitchtick', 'jitter'] },
+  pop:       { name: 'ポップ', fx: { motion: [0.7, 1], glitch: [0.1, 0.35], chroma: [0.3, 0.6], decor: [0.6, 1], density: [0.5, 0.8], texture: [0.2, 0.5], bgSwitch: [0.4, 0.8] },
+    layout: ['mixed', 'scatter', 'wave', 'labels', 'pill', 'ring', 'huge', 'diag', 'center'], enter: ['pop', 'drop', 'spin', 'stretch', 'zoom'], exit: ['scatter', 'shrink', 'stretch', 'blur'], styles: ['magenta', 'caution', 'transit', 'blueprint', 'rouge'] },
+  graphic:   { name: 'グラフィック', fx: { motion: [0.5, 0.8], glitch: [0.2, 0.5], chroma: [0.4, 0.7], decor: [0.7, 1], density: [0.5, 0.8], texture: [0.4, 0.7], bgSwitch: [0.3, 0.7] },
+    layout: ['diag', 'labels', 'marquee', 'tile', 'condensed', 'huge', 'circle', 'pill'], enter: ['wipe', 'slice', 'stretch', 'zoom'], exit: ['wipe', 'slice', 'stretch'], styles: ['blueprint', 'caution', 'rouge', 'mint', 'transit'] },
+  editorial: { name: 'エディトリアル', fx: { motion: [0.4, 0.65], glitch: [0.1, 0.3], chroma: [0.2, 0.45], decor: [0.4, 0.7], density: [0.35, 0.6], texture: [0.6, 0.9], bgSwitch: [0.2, 0.4] },
+    layout: ['gloss', 'vcols', 'mixed', 'stack', 'type', 'center', 'circle'], enter: ['type', 'blur', 'wipe', 'assemble'], exit: ['blur', 'drift', 'wipe'], styles: ['specimen', 'paper', 'noir', 'mono', 'hud'] },
+  emotional: { name: 'エモーショナル', fx: { motion: [0.55, 0.85], glitch: [0.3, 0.6], chroma: [0.5, 0.85], decor: [0.3, 0.6], density: [0.4, 0.7], texture: [0.6, 1], bgSwitch: [0.2, 0.5] },
+    layout: ['huge', 'center', 'vcols', 'stack', 'condensed', 'mixed', 'circle'], enter: ['assemble', 'blur', 'zoom', 'wipe', 'slice'], exit: ['drift', 'explode', 'fall', 'blur'], styles: ['noir', 'paper', 'hud', 'mono', 'crimson'] },
+  // ホラー: only offered when the project's ホラー switch is on (the horror set's parts come with it)
+  horror:    { name: 'ホラー', set: 'horror', fx: { motion: [0.35, 0.65], glitch: [0.3, 0.7], chroma: [0.2, 0.5], decor: [0.3, 0.6], density: [0.3, 0.55], texture: [0.7, 1], bgSwitch: [0.1, 0.3] },
+    layout: ['center', 'vcols', 'stack', 'huge', 'type'], enter: ['flicker', 'blur', 'type', 'scramble'], exit: ['blur', 'glitch', 'fall', 'drift'], styles: ['noir', 'mono', 'crimson'], noHold: ['wave'], sprinkle: 0.1 },
+  chaos:     { name: '全部入り', fx: { motion: [0.5, 1], glitch: [0.3, 1], chroma: [0.4, 1], decor: [0.4, 1], density: [0.45, 0.9], texture: [0.3, 1], bgSwitch: [0.3, 0.9] },
+    layout: null, enter: null, exit: null, styles: null },
+};
+
+/* mood tags for the core (pre-pack) items */
+(() => {
+  const add = (g, k, m) => { const d = J.registry(g)[k]; if (!d) return; d.tags = d.tags || []; if (!d.tags.includes(m)) d.tags.push(m); };
+  for (const [m, M] of Object.entries(J.MOODS)) for (const g of ['layout', 'enter', 'exit']) for (const k of (M[g] || [])) add(g, k, m);
+  const extra = {
+    hold: { still: ['calm', 'editorial', 'emotional', 'graphic'], drift: ['calm', 'emotional', 'editorial'], breathe: ['calm', 'emotional'], wave: ['pop'], jitter: ['glitch', 'pop'], glitchtick: ['glitch'] },
+    decor: { brackets: ['graphic', 'editorial'], rings: ['graphic', 'emotional'], dots: ['pop', 'graphic'], arrows: ['pop', 'graphic'], slash: ['glitch', 'graphic'], sparks: ['pop'], leaders: ['editorial', 'calm'],
+      waveform: ['emotional', 'calm'], barcode: ['glitch', 'graphic'], grid: ['graphic', 'editorial'], stripes: ['graphic', 'pop'], blobs: ['pop', 'emotional'], bars: ['graphic', 'glitch'], shapes: ['pop', 'graphic'], counter: ['graphic', 'editorial'] },
+    fx: { chroma: ['glitch', 'emotional', 'pop', 'graphic'], shake: ['pop', 'glitch', 'emotional'], slice: ['glitch'], block: ['glitch'], invert: ['glitch', 'graphic'], flash: ['pop', 'emotional', 'glitch'], zoom: ['pop', 'emotional'], mosaic: ['glitch'] },
+  };
+  for (const [g, map] of Object.entries(extra)) for (const [k, ms] of Object.entries(map)) ms.forEach(m => add(g, k, m));
+})();
+
+/* テーマ: おまかせ within one direction. A theme picks among its moods, turns on the part switches it needs
+   (returned with the result) and always keeps the parts of its set / 和風 as candidates. No theme = the usual おまかせ. */
+J.THEMES = {
+  lyricpv: { name: '文字PV', moods: ['editorial', 'graphic', 'emotional'], set: 'typo' },
+  kinetic: { name: 'キネティック', moods: ['pop', 'graphic', 'glitch'], set: 'kinetic' },
+  wa:      { name: '和風', moods: ['calm', 'emotional', 'editorial'], wa: true },
+  horror:  { name: 'ホラー', moods: ['horror'], set: 'horror' },
+  pop:     { name: 'ポップ', moods: ['pop'] },
+  ballad:  { name: 'バラード', moods: ['calm', 'emotional'], koma: [0, 0, 12] },
+};
+J.THEME_ORDER = Object.keys(J.THEMES);
+
+J.omakase = (project, rnd = Math.random, themeId = null) => {
+  const T = themeId && J.THEMES[themeId] ? J.THEMES[themeId] : null;
+  const switches = {};
+  if (T && T.set) switches[T.set] = true;
+  if (T && T.wa) { switches.wa = true; switches.extra = true; }     // most 和風 parts belong to 追加分
+  if (T) project = Object.assign({}, project, switches);
+  const themePart = d => !!(T && d && ((T.set && d.set === T.set) || (T.wa && d.wa)));
+  const pick = a => a[Math.floor(rnd() * a.length) % a.length];
+  const range = r => +(r[0] + (r[1] - r[0]) * rnd()).toFixed(2);
+  const moodOk = k => !J.MOODS[k].set || (J.setOn && J.setOn(project, J.MOODS[k].set));
+  let moods = Object.keys(J.MOODS).filter(k => k !== project.mood && moodOk(k));
+  if (T) { const tm = T.moods.filter(k => J.MOODS[k] && moodOk(k)); moods = tm.filter(k => k !== project.mood); if (!moods.length) moods = tm.length ? tm : Object.keys(J.MOODS).filter(moodOk); }
+  // with the ホラー switch on, おまかせ leans to the ホラー mood (it may repeat)
+  const mood = !T && moodOk('horror') && rnd() < 0.55 ? 'horror' : pick(moods), M = J.MOODS[mood];
+  // a set tied to a mood (ホラー) is only used in that mood
+  const moodSetOk = d => !(d && d.set) || !Object.values(J.MOODS).some(m => m.set === d.set) || M.set === d.set;
+  // style: mostly one that suits the mood, sometimes anything; never the same twice in a row
+  // (only styles the 追加分 / 和風 switches allow)
+  const okStyle = k => J.STYLES[k] && (!J.randomOk || J.randomOk(project, 'style', k)) && moodSetOk(J.STYLES[k]);
+  const moodStyles = [...new Set([...(M.styles || []), ...J.STYLE_ORDER.filter(k => (J.STYLES[k].moods || []).includes(mood))])].filter(okStyle);
+  let pool = (moodStyles.length && rnd() < 0.72 ? moodStyles : J.STYLE_ORDER.filter(okStyle)).filter(k => k !== project.style);
+  if (T) { const ts = J.STYLE_ORDER.filter(k => okStyle(k) && themePart(J.STYLES[k]) && k !== project.style); if (ts.length && rnd() < 0.8) pool = ts; }
+  if (!pool.length) pool = J.STYLE_ORDER.filter(k => k !== project.style && okStyle(k));
+  if (!pool.length) pool = J.STYLE_ORDER.filter(k => k !== project.style);
+  const style = pick(pool);
+  const fx = Object.assign({}, project.fx);
+  for (const k of Object.keys(M.fx)) fx[k] = range(M.fx[k]);
+  fx.koma = pick(T && T.koma ? T.koma : { horror: [12, 8, 0], glitch: [12, 12, 8], pop: [12, 12, 8, 0], calm: [0, 0, 12], editorial: [0, 12], emotional: [12, 0], graphic: [12, 12, 0] }[mood] || [12, 8, 0]);
+  fx.onTwos = fx.koma > 0; fx.flash = rnd() < 0.65; fx.hud = pick(['auto', 'auto', 'on', 'off']);
+  // technique subset per group: everything tagged with the mood (plus the mood's hand-picked core items),
+  // a sprinkle of everything else, and a minimum count so the planner always has room to vary
+  const enabled = {};
+  const MIN = { layout: 6, enter: 5, exit: 5, hold: 3, decor: 6, treat: 4, bg: 4, cam: 3, fx: 4, trans: 3 };
+  for (const g of J.GROUP_KEYS) {
+    const order = J.order(g).filter(k => !(J.registry(g)[k] || {}).special && (!J.randomOk || J.randomOk(project, g, k)) && moodSetOk(J.registry(g)[k]));
+    const hand = ['layout', 'enter', 'exit'].includes(g) && Array.isArray(M[g]) ? M[g] : [];   // (M.fx holds slider ranges, not a list)
+    const prefer = mood === 'chaos' ? null : new Set([...hand, ...J.taggedWith(g, mood)]);
+    if (prefer && T) for (const k of order) if (themePart(J.registry(g)[k])) prefer.add(k);   // the theme's own parts stay in
+    const on = {};
+    // entries of a set tied to another mood are switched off explicitly (a missing key would count as enabled)
+    for (const k of J.order(g)) if (!moodSetOk(J.registry(g)[k])) on[k] = false;
+    for (const k of order) on[k] = prefer ? (prefer.has(k) || rnd() < (M.sprinkle || 0.22)) : rnd() < 0.8;
+    const offs = order.filter(k => !on[k]);
+    let n = order.length - offs.length;
+    while (n < Math.min(MIN[g] || 3, order.length) && offs.length) { const k = offs.splice(Math.floor(rnd() * offs.length), 1)[0]; on[k] = true; n++; }
+    enabled[g] = on;
+  }
+  enabled.enter.cut = true; enabled.exit.cut = true;
+  if (enabled.treat) enabled.treat.none = true;
+  if (enabled.bg) enabled.bg.none = true;
+  if (enabled.cam) enabled.cam.push = true;
+  for (const k of (M.noHold || [])) if (enabled.hold[k] !== undefined) enabled.hold[k] = false;
+  enabled.hold.still = true;
+  // fonts: sometimes swap the headline / mincho faces for another catalogue face
+  const fonts = {};
+  const faces = Object.entries(J.FONTS).filter(([k, f]) => !f.user && !['mono', 'pixel'].includes(f.kind) && (!J.randomOk || J.randomOk(project, 'font', k)));
+  if (rnd() < 0.4) fonts.display = pick(faces.filter(([k, f]) => f.weight >= 700 || f.kind === 'display' || f.kind === 'round'))[0];
+  if (rnd() < 0.3) fonts.serif = pick(faces.filter(([k, f]) => f.kind === 'mincho' || f.kind === 'brush'))[0];
+  if (mood === 'chaos' && rnd() < 0.2) fonts.display = 'dot';
+  // colours: style palette most of the time, a fresh accent / ghost pair otherwise
+  const colors = Object.assign({}, project.colors, { enabled: false, accentOn: false });
+  if (rnd() < 0.38) {
+    const bg = J.STYLES[style].schemes[0].bg;
+    Object.assign(colors, J.randomPalette(bg, rnd), { accentOn: true });
+    delete colors.mode;
+  }
+  // keep locked lines, drop other per-line picks
+  const overrides = {};
+  for (const [i, o] of Object.entries(project.overrides || {})) if (o.lock) overrides[i] = o; else if (o.cutTime) overrides[i] = { cutTime: o.cutTime };   // cut times are timing, not the look
+  return Object.assign({ mood, style, fx, enabled, fonts, colors, overrides, seed: Math.floor(rnd() * 1e9) }, switches);
+};
 })();

@@ -18,6 +18,7 @@
     "../../src/plugins/player/cacheSaveQueue.ts",
     "../../src/core/player/localMatch.ts",
     "../../src/screens/PlayDetail/lyricStyles.ts",
+    "../../src/screens/PlayDetail/lyricPvPresets.ts",
     "../../src/screens/PlayDetail/lyricPv.ts"
   ]
 }
