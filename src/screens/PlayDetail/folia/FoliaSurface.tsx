@@ -1,4 +1,4 @@
-import { type ComponentProps, type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
+import { type ComponentProps, type ReactNode, createContext, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { AppState, Platform, requireNativeComponent, StyleSheet, Text, View } from 'react-native'
 import RNFS from 'react-native-fs'
 import { State, usePlaybackState } from 'react-native-track-player'
@@ -11,8 +11,10 @@ import { usePlayerMusicInfo, useProgress } from '@/store/player/hook'
 import { useSettingValue } from '@/store/setting/hook'
 import { useTheme } from '@/store/theme/hook'
 import {
-  buildFoliaLines, FOLIA_MODES, type FoliaMessage, type FoliaMode, type FoliaSong,
+  buildFoliaLines, FOLIA_MODES, readFoliaBackground, type FoliaMessage, type FoliaMode, type FoliaSong,
 } from './playback'
+
+export const FoliaBackgroundContext = createContext<((color: string | null) => void) | null>(null)
 
 const ORIGIN = 'https://folia.lx.invalid'
 const PAGE = `${ORIGIN}/index.html`
@@ -57,6 +59,9 @@ function FoliaPane({ mode, canSeek, children }: { mode: FoliaMode; canSeek: bool
   const [ready, setReady] = useState(false)
   const [failed, setFailed] = useState(false)
   const [reason, setReason] = useState('')
+  const updateBackground = useContext(FoliaBackgroundContext)
+  const blendEdges = updateBackground !== null
+  const [backgroundColor, setBackgroundColor] = useState<string | null>(null)
   const stamp = useRef({ sequence: 0, revision: 0, musicId: null as string | null, snapshot: null as object | null })
   const music = usePlayerMusicInfo()
   const progress = useProgress()
@@ -84,9 +89,9 @@ function FoliaPane({ mode, canSeek, children }: { mode: FoliaMode; canSeek: bool
 
   const snapshot = useMemo<Omit<FoliaSong, 'revision'>>(() => ({
     mode, duration: progress.maxPlayTime, lines, title: music.name, artist: music.singer,
-    album: music.album, cover, isDaylight, canSeek,
+    album: music.album, cover, isDaylight, blendEdges, canSeek,
     subtitles: showTranslation ? (showRomanization ? 'both' : 'translation') : (showRomanization ? 'romanization' : 'none'),
-  }), [mode, progress.maxPlayTime, lines, music.name, music.singer, music.album, cover, isDaylight, canSeek, showTranslation, showRomanization])
+  }), [mode, progress.maxPlayTime, lines, music.name, music.singer, music.album, cover, isDaylight, blendEdges, canSeek, showTranslation, showRomanization])
 
   useEffect(() => {
     if (!ready) return
@@ -118,6 +123,12 @@ function FoliaPane({ mode, canSeek, children }: { mode: FoliaMode; canSeek: bool
     return () => clearTimeout(timeout)
   }, [ready, failed])
 
+  useEffect(() => {
+    if (!ready || failed || !backgroundColor || !updateBackground) return
+    updateBackground(backgroundColor)
+    return () => updateBackground(null)
+  }, [ready, failed, backgroundColor, updateBackground])
+
   if (failed) {
     return (
       <View style={styles.frame}>
@@ -136,6 +147,10 @@ function FoliaPane({ mode, canSeek, children }: { mode: FoliaMode; canSeek: bool
       if (message.type === 'ready') {
         stamp.current.snapshot = null
         setReady(true)
+      } else if (message.type === 'background' && ready && blendEdges &&
+        (nativeEvent.url === ORIGIN || nativeEvent.url.startsWith(`${ORIGIN}/`))) {
+        const color = readFoliaBackground(message, stamp.current.revision)
+        if (color) setBackgroundColor(color)
       } else if (message.type === 'error') {
         console.warn('[Folia]', message.message)
         setReason(`页面报错：${String(message.message).slice(0, 140)}`)
@@ -156,7 +171,10 @@ function FoliaPane({ mode, canSeek, children }: { mode: FoliaMode; canSeek: bool
         source={{ uri: PAGE }}
         originWhitelist={[ORIGIN]}
         onMessage={onMessage}
-        onLoadStart={() => setReady(false)}
+        onLoadStart={() => {
+          setReady(false)
+          setBackgroundColor(null)
+        }}
         onError={({ nativeEvent }) => {
           setReason(`WebView 加载错误：${nativeEvent.description || nativeEvent.code || 'unknown'}`)
           setFailed(true)

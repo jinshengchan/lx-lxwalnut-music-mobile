@@ -89,6 +89,11 @@ function FoliaView() {
         const dual = buildBuiltinDualTheme();
         return song?.isDaylight ? dual.light : dual.dark;
     }, [song?.isDaylight]);
+
+    useEffect(() => {
+        if (song?.blendEdges) send('background', { revision: song.revision, color: theme.backgroundColor });
+    }, [song, theme.backgroundColor]);
+
     if (!song) return null;
 
     return (
@@ -115,6 +120,10 @@ function FoliaView() {
                 seed={song.title}
                 onLyricLineSeek={song.canSeek ? (time) => send('seek', { time, revision: song.revision }) : undefined}
             />
+            {song.blendEdges && (
+                <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-20"
+                    style={{ background: `linear-gradient(${theme.backgroundColor} 2px, transparent) top / 100% 28px no-repeat, linear-gradient(to top, ${theme.backgroundColor} 2px, transparent) bottom / 100% 28px no-repeat` }} />
+            )}
         </div>
     );
 }

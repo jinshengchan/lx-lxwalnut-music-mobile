@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs'
 const require = createRequire(import.meta.url)
 const {
   buildFoliaLines, createFoliaClock, FOLIA_MODES, createFoliaRandomPicker, normalizeFoliaRandomModes,
+  readFoliaBackground,
 } = require('../../.tmp/autotest/src/screens/PlayDetail/folia/playback.js')
 
 test('Folia offers all 19 effects and no blank or still option, with localized names', () => {
@@ -50,6 +51,16 @@ test('editing candidates only redraws when the live style leaves the pool', () =
   assert.equal(pick('song-b', true, 'kinetic', ['kinetic']), null)
   assert.equal(pick('song-c', false, 'monet', ['kinetic']), null)
   assert.equal(pick('song-c', true, 'monet', ['kinetic']), 'kinetic')
+})
+
+test('only the current Folia frame can supply an opaque background color', () => {
+  const message = { type: 'background', revision: 3, color: '#594e68' }
+  assert.equal(readFoliaBackground(message, 3), '#594e68')
+  assert.equal(readFoliaBackground(message, 4), null)
+  assert.equal(readFoliaBackground({ ...message, color: 'transparent' }, 3), null)
+  assert.equal(readFoliaBackground({ ...message, color: '#594e68\n' }, 3), null)
+  assert.equal(readFoliaBackground({ ...message, type: 'ready' }, 3), null)
+  assert.equal(readFoliaBackground(null, 3), null)
 })
 
 test('maps word offsets and distinctly labeled alternate lyrics to playback seconds', () => {

@@ -20,6 +20,7 @@ import {
   endPlayDetailProfileSync,
 } from '@/core/playDetailProfile'
 import usePlainBlurBackground from './usePlainBlurBackground'
+import { FoliaBackgroundContext } from './folia/FoliaSurface'
 
 export default ({ componentId }: { componentId: string }) => {
   const isHorizontalMode = useOrientation() === 'horizontal'
@@ -30,6 +31,7 @@ export default ({ componentId }: { componentId: string }) => {
     | undefined
   const plainBlurBackground = usePlainBlurBackground()
   const forceDynamicBg = bgDynamic !== false && !plainBlurBackground
+  const [foliaBackground, setFoliaBackground] = useState<string | null>(null)
 
   const [mountedDirs, setMountedDirs] = useState(() => ({
     vertical: !isHorizontalMode,
@@ -87,14 +89,16 @@ export default ({ componentId }: { componentId: string }) => {
       glassSourceNativeId={PLAY_DETAIL_GLASS_SOURCE_ID}
     >
       <StatusBar />
-      <View style={styles.stack}>
+      <View style={[styles.stack, !isHorizontalMode && foliaBackground ? { backgroundColor: foliaBackground } : null]}>
         <OverlayHostProvider>
           {mountedDirs.vertical ? (
             <View
               style={[styles.layer, isHorizontalMode ? styles.layerHidden : null]}
               pointerEvents={isHorizontalMode ? 'none' : 'auto'}
             >
-              <Vertical key="play-detail-vertical" componentId={componentId} />
+              <FoliaBackgroundContext.Provider value={setFoliaBackground}>
+                <Vertical key="play-detail-vertical" componentId={componentId} />
+              </FoliaBackgroundContext.Provider>
             </View>
           ) : null}
           {mountedDirs.horizontal ? (

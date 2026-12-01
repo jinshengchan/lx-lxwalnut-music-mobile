@@ -113,12 +113,20 @@ export interface FoliaSong {
   album: string
   cover: string | null
   isDaylight: boolean
+  blendEdges?: boolean
   canSeek: boolean
   subtitles: 'both' | 'translation' | 'romanization' | 'none'
 }
 
 export type FoliaMessage = { type: 'song'; song: FoliaSong; clock: FoliaClockAnchor }
   | { type: 'clock'; clock: FoliaClockAnchor }
+
+export function readFoliaBackground(message: unknown, revision: number): string | null {
+  if (!message || typeof message !== 'object') return null
+  const { type, revision: frameRevision, color } = message as Record<string, unknown>
+  if (type !== 'background' || frameRevision !== revision || typeof color !== 'string') return null
+  return color.length === 7 && /^#[0-9a-f]{6}$/i.test(color) ? color : null
+}
 
 export function findFoliaLine(lines: FoliaLine[], seconds: number) {
   let lo = 0
