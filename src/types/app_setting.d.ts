@@ -290,6 +290,7 @@ declare global {
       'playDetail.horizontal.style.lrcFontSize': number
 
       'playDetail.isShowLyricProgressSetting': boolean
+      'playDetail.foliaMode': 'native' | 'monet' | 'hanabi' | 'diorama' | 'nebbia' | 'kinetic'
 
       'playDetail.bgDynamic': boolean
 

@@ -1,0 +1,181 @@
+import { type ComponentProps, type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
+import { AppState, Platform, requireNativeComponent, StyleSheet, View } from 'react-native'
+import RNFS from 'react-native-fs'
+import { State, usePlaybackState } from 'react-native-track-player'
+import WebView, { type WebViewMessageEvent } from 'react-native-webview'
+import Lyric from 'lrc-file-parser'
+import useOrientation from '@/hooks/useOrientation'
+import { PURE_MUSIC_LYRIC } from '@/core/music/utils'
+import { parseWordLyric } from '@/plugins/lyricWord'
+import { usePlayerMusicInfo, useProgress } from '@/store/player/hook'
+import { useSettingValue } from '@/store/setting/hook'
+import { useTheme } from '@/store/theme/hook'
+import {
+  buildFoliaLines, FOLIA_MODES, type FoliaMessage, type FoliaMode, type FoliaSong,
+} from './playback'
+
+const ORIGIN = 'https://folia.lx.invalid'
+const PAGE = `${ORIGIN}/index.html`
+const NativeWebView = Platform.OS === 'android' ? requireNativeComponent('LxFoliaWebView') : undefined
+type WebViewNativeConfig = NonNullable<ComponentProps<typeof WebView>['nativeConfig']>
+const nativeConfig: WebViewNativeConfig = { component: NativeWebView as WebViewNativeConfig['component'] }
+let assetCheck: Promise<boolean> | undefined
+
+export function useFoliaAssets() {
+  const [available, setAvailable] = useState(false)
+  useEffect(() => {
+    if (Platform.OS !== 'android') return
+    let mounted = true
+    assetCheck ??= RNFS.existsAssets('folia/index.html').catch(() => false)
+    void assetCheck.then((value) => { if (mounted) setAvailable(value) })
+    return () => { mounted = false }
+  }, [])
+  return available
+}
+
+function useCover(uri?: string | null) {
+  const [local, setLocal] = useState<{ uri: string; data: string }>()
+  useEffect(() => {
+    setLocal(undefined)
+    if (!uri || !/^(file:\/\/|content:\/\/|\/)/.test(uri)) return
+    let current = true
+    const path = uri.replace(/^file:\/\//, '')
+    void RNFS.stat(path).then((info) => {
+      if (Number(info.size) > 5 * 1024 * 1024) return
+      return RNFS.readFile(path, 'base64').then((data) => {
+        if (current) setLocal({ uri, data: `data:image/jpeg;base64,${data}` })
+      })
+    }).catch(() => {})
+    return () => { current = false }
+  }, [uri])
+  if (uri?.startsWith('https://') || uri?.startsWith('data:image/')) return uri
+  return local && local.uri === uri ? local.data : null
+}
+
+function FoliaPane({ mode, canSeek, children }: { mode: FoliaMode; canSeek: boolean; children: ReactNode }) {
+  const ref = useRef<WebView>(null)
+  const [ready, setReady] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const stamp = useRef({ sequence: 0, revision: 0, musicId: null as string | null, snapshot: null as object | null })
+  const music = usePlayerMusicInfo()
+  const progress = useProgress()
+  const playbackState = usePlaybackState()
+  const rate = useSettingValue('player.playbackRate') || 1
+  const showTranslation = useSettingValue('player.isShowLyricTranslation')
+  const showRomanization = useSettingValue('player.isShowLyricRoma')
+  const showWords = useSettingValue('player.isEnableWordByWordLyric')
+  const isDaylight = !useTheme().isDark
+  const cover = useCover(music.pic)
+
+  const lines = useMemo(() => {
+    const { lrc, tlrc, rlrc, lxlrc } = music
+    if (!lrc || lrc === PURE_MUSIC_LYRIC) return []
+    const parsed = new Lyric({ lyric: lrc, offset: -100 })
+    return buildFoliaLines({
+      lines: parsed.lines,
+      translations: showTranslation && tlrc ? new Lyric({ lyric: lrc, extendedLyrics: [tlrc] }).lines : undefined,
+      romanizations: showRomanization && rlrc ? new Lyric({ lyric: lrc, extendedLyrics: [rlrc] }).lines : undefined,
+      wordLines: lxlrc && (showWords || lxlrc.startsWith('[lx:force-word]')) ? parseWordLyric(lxlrc) : undefined,
+      adjustment: parsed.tags.offset + parsed.offset,
+      duration: progress.maxPlayTime,
+    })
+  }, [music.lrc, music.tlrc, music.rlrc, music.lxlrc, showTranslation, showRomanization, showWords, progress.maxPlayTime])
+
+  const snapshot = useMemo<Omit<FoliaSong, 'revision'>>(() => ({
+    mode, duration: progress.maxPlayTime, lines, title: music.name, artist: music.singer,
+    album: music.album, cover, isDaylight, canSeek,
+    subtitles: showTranslation ? (showRomanization ? 'both' : 'translation') : (showRomanization ? 'romanization' : 'none'),
+  }), [mode, progress.maxPlayTime, lines, music.name, music.singer, music.album, cover, isDaylight, canSeek, showTranslation, showRomanization])
+
+  useEffect(() => {
+    if (!ready) return
+    const state = stamp.current
+    const switched = state.snapshot !== null && state.musicId !== music.id
+    const changed = switched || state.snapshot !== snapshot
+    if (changed) state.revision++
+    const clock = {
+      revision: state.revision,
+      sequence: ++state.sequence,
+      position: switched ? 0 : progress.nowPlayTime,
+      playing: playbackState === State.Playing,
+      rate,
+    }
+    const message: FoliaMessage = changed
+      ? { type: 'song', song: { ...snapshot, revision: state.revision }, clock }
+      : { type: 'clock', clock }
+    state.snapshot = snapshot
+    state.musicId = music.id
+    ref.current?.injectJavaScript(`window.lxFoliaReceive?.(${JSON.stringify(JSON.stringify(message))}); true;`)
+  }, [ready, music.id, snapshot, progress.nowPlayTime, playbackState, rate])
+
+  useEffect(() => {
+    if (ready || failed) return
+    const timeout = setTimeout(() => setFailed(true), 8000)
+    return () => clearTimeout(timeout)
+  }, [ready, failed])
+
+  if (failed) return children
+
+  const onMessage = ({ nativeEvent }: WebViewMessageEvent) => {
+    if (nativeEvent.url !== PAGE) return
+    try {
+      const message = JSON.parse(nativeEvent.data)
+      if (message.type === 'ready') {
+        stamp.current.snapshot = null
+        setReady(true)
+      } else if (message.type === 'error') {
+        console.warn('[Folia]', message.message)
+        setFailed(true)
+      } else if (message.type === 'seek' && canSeek && message.revision === stamp.current.revision &&
+        lines.some((line) => line.startTime === message.time)) {
+        global.app_event.setProgress(message.time)
+      }
+    } catch {}
+  }
+
+  return (
+    <View style={styles.frame}>
+      {ready ? null : children}
+      <WebView
+        ref={ref}
+        nativeConfig={nativeConfig}
+        source={{ uri: PAGE }}
+        originWhitelist={[ORIGIN]}
+        onMessage={onMessage}
+        onLoadStart={() => setReady(false)}
+        onError={() => setFailed(true)}
+        onRenderProcessGone={() => setFailed(true)}
+        allowFileAccess={false}
+        allowFileAccessFromFileURLs={false}
+        allowUniversalAccessFromFileURLs={false}
+        mixedContentMode="never"
+        setSupportMultipleWindows={false}
+        style={styles.browser}
+        containerStyle={[StyleSheet.absoluteFill, !ready && styles.loading]}
+      />
+    </View>
+  )
+}
+
+export default function FoliaSurface({ direction, active = true, canSeek, children }: {
+  direction: 'horizontal' | 'vertical'; active?: boolean; canSeek: boolean; children: ReactNode
+}) {
+  const orientation = useOrientation()
+  const mode = useSettingValue('playDetail.foliaMode')
+  const available = useFoliaAssets()
+  const [foreground, setForeground] = useState(AppState.currentState === 'active')
+  useEffect(() => {
+    if (!available || mode === 'native') return
+    setForeground(AppState.currentState === 'active')
+    const sub = AppState.addEventListener('change', (state) => setForeground(state === 'active'))
+    return () => sub.remove()
+  }, [available, mode])
+  if (!active || !available || !foreground || orientation !== direction || !FOLIA_MODES.some((id) => id === mode)) return children
+  return <FoliaPane key={mode} mode={mode as FoliaMode} canSeek={canSeek}>{children}</FoliaPane>
+}
+
+const styles = StyleSheet.create({
+  frame: { flex: 1 },
+  browser: { backgroundColor: 'transparent' },
+  loading: { opacity: 0 },
+})

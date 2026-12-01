@@ -1,0 +1,53 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { createRequire } from 'node:module'
+
+const require = createRequire(import.meta.url)
+const { buildFoliaLines, createFoliaClock } = require('../../.tmp/autotest/src/screens/PlayDetail/folia/playback.js')
+
+test('maps word offsets and distinctly labeled alternate lyrics to playback seconds', () => {
+  const first = { time: 2000, text: 'Hello world', extendedLyrics: [] }
+  const last = { time: 5000, text: 'End', extendedLyrics: ['duplicate timestamp'] }
+  const lines = buildFoliaLines({
+    lines: [first, last],
+    translations: [first, { ...last, extendedLyrics: [...last.extendedLyrics, '结束'] }],
+    romanizations: [{ ...first, extendedLyrics: ['he lo'] }, last],
+    adjustment: 0,
+    duration: 8,
+    wordLines: [{ time: 2000, words: [
+      { text: 'Hello ', startTime: 0, time: 500 },
+      { text: 'world', startTime: 600, time: 1000 },
+    ] }],
+  })
+
+  assert.deepEqual(lines.map(({ startTime, endTime, translation, romanization }) => (
+    [startTime, endTime, translation, romanization]
+  )), [[2, 3.6, undefined, 'he lo'], [5, 8, '结束', undefined]])
+  assert.deepEqual(lines[0].words, [
+    { text: 'Hello ', startTime: 2, endTime: 2.5 },
+    { text: 'world', startTime: 2.6, endTime: 3.6 },
+  ])
+  assert.deepEqual(lines[1].words, [{ text: 'End', startTime: 5, endTime: 8 }])
+})
+
+test('applies the LRC offset and LX timing adjustment once', () => {
+  const [line] = buildFoliaLines({
+    lines: [{ time: 2000, text: 'End', extendedLyrics: [] }],
+    adjustment: 150,
+    duration: 3,
+  })
+  assert.equal(line.startTime, 1.85)
+  assert.equal(line.endTime, 3)
+})
+
+test('clock rejects late messages across seek, lyric revisions, and song switches', () => {
+  const clock = createFoliaClock()
+  assert.equal(clock.accept({ revision: 1, sequence: 1, position: 10, rate: 1.5, playing: true }, 1000), true)
+  assert.equal(clock.at(2000), 11.5)
+  assert.equal(clock.accept({ revision: 1, sequence: 3, position: 4, rate: 1, playing: false }, 2100), true)
+  assert.equal(clock.accept({ revision: 1, sequence: 2, position: 11.5, rate: 1.5, playing: true }, 2200), false)
+  assert.equal(clock.at(4000), 4)
+  assert.equal(clock.accept({ revision: 3, sequence: 4, position: 0, rate: 2, playing: true }, 5000), true)
+  assert.equal(clock.accept({ revision: 2, sequence: 5, position: 15, rate: 1, playing: true }, 5200), false)
+  assert.equal(clock.at(6000), 2)
+})
