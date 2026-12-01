@@ -36,6 +36,7 @@ const DEEP_KEYS = [
   'player.relayBySource',
   'download.qualityBySource',
   'playDetail.profiles',
+  'playDetail.foliaRandomModes',
   'playDetail.bgTune',
   'online.platformVisibility',
 ]

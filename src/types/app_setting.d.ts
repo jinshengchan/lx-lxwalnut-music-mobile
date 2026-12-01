@@ -292,6 +292,8 @@ declare global {
 
       'playDetail.isShowLyricProgressSetting': boolean
       'playDetail.foliaMode': 'native' | FoliaMode
+      'playDetail.foliaRandom': boolean
+      'playDetail.foliaRandomModes': FoliaMode[]
 
       'playDetail.bgDynamic': boolean
 

@@ -4,7 +4,9 @@ import { createRequire } from 'node:module'
 import { readFileSync } from 'node:fs'
 
 const require = createRequire(import.meta.url)
-const { buildFoliaLines, createFoliaClock, FOLIA_MODES } = require('../../.tmp/autotest/src/screens/PlayDetail/folia/playback.js')
+const {
+  buildFoliaLines, createFoliaClock, FOLIA_MODES, createFoliaRandomPicker, normalizeFoliaRandomModes,
+} = require('../../.tmp/autotest/src/screens/PlayDetail/folia/playback.js')
 
 test('Folia offers all 19 effects and no blank or still option, with localized names', () => {
   const expected = [
@@ -20,6 +22,34 @@ test('Folia offers all 19 effects and no blank or still option, with localized n
       assert.ok(typeof label === 'string' && label.trim(), `${locale}: ${mode}`)
     }
   }
+})
+
+test('the random pool is limited to offered effects and defaults to all of them', () => {
+  assert.deepEqual(normalizeFoliaRandomModes(), FOLIA_MODES)
+  assert.deepEqual(normalizeFoliaRandomModes(['blank', 'still', 'native']), FOLIA_MODES)
+  assert.deepEqual(normalizeFoliaRandomModes(['kinetic', 'hanabi', 'hanabi', 'unknown']), ['hanabi', 'kinetic'])
+})
+
+test('random mode holds for one song and changes to another candidate on a track change', () => {
+  const pick = createFoliaRandomPicker(() => 0)
+  const modes = ['monet', 'hanabi', 'kinetic']
+  assert.equal(pick('song-a', false, 'monet', modes), null)
+  assert.equal(pick('song-a', true, 'monet', modes), null)
+  assert.equal(pick('song-b', true, 'monet', modes), 'hanabi')
+  assert.equal(pick('song-b', true, 'hanabi', modes), null)
+  assert.equal(pick(null, true, 'hanabi', modes), null)
+  assert.equal(pick('song-b', true, 'hanabi', modes), null)
+  assert.equal(pick('song-a', true, 'hanabi', modes), 'monet')
+})
+
+test('editing candidates only redraws when the live style leaves the pool', () => {
+  const pick = createFoliaRandomPicker(() => 0.99)
+  assert.equal(pick('song-a', true, 'native', ['monet', 'hanabi']), 'hanabi')
+  assert.equal(pick('song-a', true, 'hanabi', ['hanabi', 'kinetic']), null)
+  assert.equal(pick('song-a', true, 'hanabi', ['kinetic']), 'kinetic')
+  assert.equal(pick('song-b', true, 'kinetic', ['kinetic']), null)
+  assert.equal(pick('song-c', false, 'monet', ['kinetic']), null)
+  assert.equal(pick('song-c', true, 'monet', ['kinetic']), 'kinetic')
 })
 
 test('maps word offsets and distinctly labeled alternate lyrics to playback seconds', () => {

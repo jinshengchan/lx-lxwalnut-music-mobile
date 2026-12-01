@@ -24,6 +24,7 @@ import { setLastLyric } from '@/core/player/playInfo'
 import { state } from '@/plugins/player/playList'
 import { PURE_MUSIC_LYRIC } from '@/core/music/utils'
 import { log } from '@/utils/log'
+import { createFoliaRandomPicker } from '@/screens/PlayDetail/folia/playback'
 
 const carLyricSetting = 'player.isShowCarLyric'
 
@@ -103,7 +104,25 @@ export default async (setting: LX.AppSetting) => {
     if (settingState.setting[carLyricSetting]) setCarLyrics(null, null)
     stop()
   }
+
+  const pickRandomFoliaMode = createFoliaRandomPicker()
+  const updateRandomFoliaMode = () => {
+    const current = settingState.setting
+    const mode = pickRandomFoliaMode(
+      playerState.musicInfo.id,
+      current['playDetail.foliaRandom'],
+      current['playDetail.foliaMode'],
+      current['playDetail.foliaRandomModes']
+    )
+    if (mode) updateSetting({ 'playDetail.foliaMode': mode })
+  }
+  global.state_event.on('playerMusicInfoChanged', updateRandomFoliaMode)
+  updateRandomFoliaMode()
+
   global.state_event.on('configUpdated', (keys: Array<keyof LX.AppSetting>) => {
+    if (keys.includes('playDetail.foliaRandom') || keys.includes('playDetail.foliaRandomModes')) {
+      updateRandomFoliaMode()
+    }
     if (!keys.includes(carLyricSetting)) return
     if (settingState.setting[carLyricSetting]) updateCarLyrics()
     else setCarLyrics(null, null)

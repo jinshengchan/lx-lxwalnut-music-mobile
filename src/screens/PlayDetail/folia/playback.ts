@@ -82,6 +82,27 @@ export const FOLIA_MODES = [
 ] as const
 export type FoliaMode = (typeof FOLIA_MODES)[number]
 
+export function normalizeFoliaRandomModes(value?: unknown): FoliaMode[] {
+  const selected = Array.isArray(value) ? FOLIA_MODES.filter((mode) => value.includes(mode)) : []
+  return selected.length ? selected : [...FOLIA_MODES]
+}
+
+export function createFoliaRandomPicker(random = Math.random) {
+  let previousSongId: string | null = null
+  return (songId: string | null, enabled: boolean, current: 'native' | FoliaMode, pool: unknown) => {
+    const songChanged = songId !== null && previousSongId !== null && songId !== previousSongId
+    if (!enabled || songId !== null) previousSongId = songId
+    if (!enabled) return null
+
+    const selected = normalizeFoliaRandomModes(pool)
+    if (!songChanged && selected.some((mode) => mode === current)) return null
+    const alternatives = selected.filter((mode) => mode !== current)
+    const candidates = alternatives.length ? alternatives : selected
+    const choice = candidates[Math.floor(random() * candidates.length)]
+    return choice !== current ? choice : null
+  }
+}
+
 export interface FoliaSong {
   revision: number
   mode: FoliaMode
