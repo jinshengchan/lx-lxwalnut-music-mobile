@@ -1,6 +1,8 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { useMotionValue } from 'framer-motion';
+// Install Pixi's non-eval shader and uniform sync before a renderer starts under the WebView CSP.
+import 'pixi.js/unsafe-eval';
 import VisualizerRenderer from '../src/components/visualizer/VisualizerRenderer';
 import { buildBuiltinDualTheme } from '../src/hooks/themeControllerState';
 import { useBridgedAudio } from '../src/entries/useWallpaperBridgedAudio';
