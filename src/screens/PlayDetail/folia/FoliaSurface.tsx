@@ -6,22 +6,26 @@ import WebView, { type WebViewMessageEvent } from 'react-native-webview'
 import Lyric from 'lrc-file-parser'
 import useOrientation from '@/hooks/useOrientation'
 import { PURE_MUSIC_LYRIC } from '@/core/music/utils'
+import { getMvQualities, getMvTargetFromMusicInfo, resolveMvUrl } from '@/core/mv'
 import { parseWordLyric } from '@/plugins/lyricWord'
 import { usePlayerMusicInfo, useProgress } from '@/store/player/hook'
 import playerState from '@/store/player/state'
 import { useSettingValue } from '@/store/setting/hook'
 import { useTheme } from '@/store/theme/hook'
+import useFoliaSpectrum from './useFoliaSpectrum'
 import {
-  buildFoliaLines, FOLIA_MODES, readFoliaBackground, type FoliaMessage, type FoliaMode, type FoliaSong,
+  buildFoliaLines, FOLIA_MODES, isFoliaExternalPage, readFoliaBackground, type FoliaMessage, type FoliaMode, type FoliaSong,
 } from './playback'
 
 export const FoliaBackgroundContext = createContext<((color: string | null) => void) | null>(null)
 
-const ORIGIN = 'https://folia.lx.invalid'
-const PAGE = `${ORIGIN}/index.html`
+export const FOLIA_ORIGIN = 'https://folia.lx.invalid'
+export const FOLIA_PAGE = `${FOLIA_ORIGIN}/index.html`
+const ORIGIN = FOLIA_ORIGIN
+const PAGE = FOLIA_PAGE
 const NativeWebView = Platform.OS === 'android' ? requireNativeComponent('LxFoliaWebView') : undefined
 type WebViewNativeConfig = NonNullable<ComponentProps<typeof WebView>['nativeConfig']>
-const nativeConfig: WebViewNativeConfig = { component: NativeWebView as WebViewNativeConfig['component'] }
+export const foliaNativeConfig: WebViewNativeConfig = { component: NativeWebView as WebViewNativeConfig['component'] }
 let assetCheck: Promise<boolean> | undefined
 
 export function useFoliaAssets() {
@@ -55,6 +59,25 @@ function useCover(uri?: string | null) {
   return local && local.uri === uri ? local.data : null
 }
 
+export function useFoliaLines(music: ReturnType<typeof usePlayerMusicInfo>, duration: number) {
+  const showTranslation = useSettingValue('player.isShowLyricTranslation')
+  const showRomanization = useSettingValue('player.isShowLyricRoma')
+  const showWords = useSettingValue('player.isEnableWordByWordLyric')
+  return useMemo(() => {
+    const { lrc, tlrc, rlrc, lxlrc } = music
+    if (!lrc || lrc === PURE_MUSIC_LYRIC) return []
+    const parsed = new Lyric({ lyric: lrc, offset: -100 })
+    return buildFoliaLines({
+      lines: parsed.lines,
+      translations: showTranslation && tlrc ? new Lyric({ lyric: lrc, extendedLyrics: [tlrc] }).lines : undefined,
+      romanizations: showRomanization && rlrc ? new Lyric({ lyric: lrc, extendedLyrics: [rlrc] }).lines : undefined,
+      wordLines: lxlrc && (showWords || lxlrc.startsWith('[lx:force-word]')) ? parseWordLyric(lxlrc) : undefined,
+      adjustment: parsed.tags.offset + parsed.offset,
+      duration,
+    })
+  }, [music.lrc, music.tlrc, music.rlrc, music.lxlrc, showTranslation, showRomanization, showWords, duration])
+}
+
 function FoliaPane({ mode, foreground, canSeek, children }: {
   mode: FoliaMode; foreground: boolean; canSeek: boolean; children: ReactNode
 }) {
@@ -65,6 +88,9 @@ function FoliaPane({ mode, foreground, canSeek, children }: {
   const updateBackground = useContext(FoliaBackgroundContext)
   const blendEdges = updateBackground !== null
   const [backgroundColor, setBackgroundColor] = useState<string | null>(null)
+  const [mvEnabled, setMvEnabled] = useState(false)
+  const [embeddedPage, setEmbeddedPage] = useState<string | null>(null)
+  const [spectrumEnabled, setSpectrumEnabled] = useState(false)
   const stamp = useRef({ sequence: 0, revision: 0, musicId: null as string | null, snapshot: null as object | null })
   const music = usePlayerMusicInfo()
   const progress = useProgress()
@@ -72,29 +98,17 @@ function FoliaPane({ mode, foreground, canSeek, children }: {
   const rate = useSettingValue('player.playbackRate') || 1
   const showTranslation = useSettingValue('player.isShowLyricTranslation')
   const showRomanization = useSettingValue('player.isShowLyricRoma')
-  const showWords = useSettingValue('player.isEnableWordByWordLyric')
   const isDaylight = !useTheme().isDark
   const cover = useCover(music.pic)
+  useFoliaSpectrum(ready && !failed && foreground && spectrumEnabled && playbackState === State.Playing, music.id, ref)
 
-  const lines = useMemo(() => {
-    const { lrc, tlrc, rlrc, lxlrc } = music
-    if (!lrc || lrc === PURE_MUSIC_LYRIC) return []
-    const parsed = new Lyric({ lyric: lrc, offset: -100 })
-    return buildFoliaLines({
-      lines: parsed.lines,
-      translations: showTranslation && tlrc ? new Lyric({ lyric: lrc, extendedLyrics: [tlrc] }).lines : undefined,
-      romanizations: showRomanization && rlrc ? new Lyric({ lyric: lrc, extendedLyrics: [rlrc] }).lines : undefined,
-      wordLines: lxlrc && (showWords || lxlrc.startsWith('[lx:force-word]')) ? parseWordLyric(lxlrc) : undefined,
-      adjustment: parsed.tags.offset + parsed.offset,
-      duration: progress.maxPlayTime,
-    })
-  }, [music.lrc, music.tlrc, music.rlrc, music.lxlrc, showTranslation, showRomanization, showWords, progress.maxPlayTime])
+  const lines = useFoliaLines(music, progress.maxPlayTime)
 
   const snapshot = useMemo<Omit<FoliaSong, 'revision'>>(() => ({
-    mode, duration: progress.maxPlayTime, lines, title: music.name, artist: music.singer,
+    mode, trackId: music.id, duration: progress.maxPlayTime, lines, title: music.name, artist: music.singer,
     album: music.album, cover, isDaylight, blendEdges, canSeek,
     subtitles: showTranslation ? (showRomanization ? 'both' : 'translation') : (showRomanization ? 'romanization' : 'none'),
-  }), [mode, progress.maxPlayTime, lines, music.name, music.singer, music.album, cover, isDaylight, blendEdges, canSeek, showTranslation, showRomanization])
+  }), [mode, progress.maxPlayTime, lines, music.id, music.name, music.singer, music.album, cover, isDaylight, blendEdges, canSeek, showTranslation, showRomanization])
 
   useEffect(() => {
     if (!ready) return
@@ -133,6 +147,24 @@ function FoliaPane({ mode, foreground, canSeek, children }: {
 
   useEffect(() => () => updateBackground?.(null), [updateBackground])
 
+  useEffect(() => {
+    if (!ready || !foreground || !mvEnabled || failed) return
+    const current = playerState.playMusicInfo.musicInfo
+    const info = current && ('progress' in current ? current.metadata.musicInfo : current)
+    const target = info && getMvTargetFromMusicInfo(info)
+    let active = true
+    if (target) {
+      const qualities = getMvQualities(target.platform, target.id)
+      const quality = qualities.find(item => item.resolution <= 480) ?? qualities[0]
+      void resolveMvUrl(target, quality.resolution).then(url => {
+        if (active && stamp.current.musicId === music.id && url.startsWith('https://')) {
+          ref.current?.injectJavaScript(`window.lxFoliaVideo?.(${JSON.stringify(music.id)},${JSON.stringify(url)}); true;`)
+        }
+      }).catch(() => {})
+    }
+    return () => { active = false }
+  }, [ready, foreground, failed, music.id, mvEnabled])
+
   if (failed) {
     return (
       <View style={styles.frame}>
@@ -145,14 +177,19 @@ function FoliaPane({ mode, foreground, canSeek, children }: {
   }
 
   const onMessage = ({ nativeEvent }: WebViewMessageEvent) => {
-    if (!nativeEvent.url.startsWith(ORIGIN)) return
+    if (nativeEvent.url !== PAGE) return
     try {
       const message = JSON.parse(nativeEvent.data)
       if (message.type === 'ready') {
         stamp.current.snapshot = null
         setReady(true)
-      } else if (message.type === 'background' && ready && blendEdges &&
-        (nativeEvent.url === ORIGIN || nativeEvent.url.startsWith(`${ORIGIN}/`))) {
+      } else if (message.type === 'mv-background' && typeof message.enabled === 'boolean') {
+        setMvEnabled(message.enabled)
+      } else if (message.type === 'url-background') {
+        setEmbeddedPage(isFoliaExternalPage(message.url) ? message.url : null)
+      } else if (message.type === 'spectrum-background' && typeof message.enabled === 'boolean') {
+        setSpectrumEnabled(message.enabled)
+      } else if (message.type === 'background' && ready && blendEdges) {
         const color = readFoliaBackground(message, stamp.current.revision)
         if (color) setBackgroundColor(color)
       } else if (message.type === 'error') {
@@ -169,9 +206,25 @@ function FoliaPane({ mode, foreground, canSeek, children }: {
   return (
     <View style={styles.frame}>
       {ready ? null : children}
+      {ready && foreground && embeddedPage && (
+        <View style={StyleSheet.absoluteFill} pointerEvents="none" importantForAccessibility="no-hide-descendants">
+          <WebView
+            source={{ uri: embeddedPage }}
+            originWhitelist={['*']}
+            onShouldStartLoadWithRequest={({ url }) => isFoliaExternalPage(url)}
+            mixedContentMode="never"
+            allowFileAccess={false}
+            allowFileAccessFromFileURLs={false}
+            allowUniversalAccessFromFileURLs={false}
+            thirdPartyCookiesEnabled={false}
+            setSupportMultipleWindows={false}
+            mediaPlaybackRequiresUserAction
+          />
+        </View>
+      )}
       <WebView
         ref={ref}
-        nativeConfig={nativeConfig}
+        nativeConfig={foliaNativeConfig}
         source={{ uri: PAGE }}
         originWhitelist={[ORIGIN]}
         onMessage={onMessage}
@@ -191,6 +244,7 @@ function FoliaPane({ mode, foreground, canSeek, children }: {
         allowFileAccessFromFileURLs={false}
         allowUniversalAccessFromFileURLs={false}
         mixedContentMode="never"
+        mediaPlaybackRequiresUserAction={false}
         setSupportMultipleWindows={false}
         style={styles.browser}
         containerStyle={[StyleSheet.absoluteFill, !ready && styles.loading]}

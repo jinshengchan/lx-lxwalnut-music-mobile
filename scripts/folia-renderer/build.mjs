@@ -21,7 +21,7 @@ const entry = join(folia, 'lx-folia')
 const publicDir = join(entry, 'public')
 mkdirSync(join(publicDir, 'jizura'), { recursive: true })
 mkdirSync(join(publicDir, 'fonts'), { recursive: true })
-for (const file of ['index.html', 'main.tsx', 'vite.config.ts']) {
+for (const file of ['index.html', 'main.tsx', 'preferences.ts', 'settings.tsx', 'settings.css', 'assets.ts', 'vite.config.ts']) {
   copyFileSync(join(script, file), join(entry, file))
 }
 copyFileSync(join(lx, 'src/screens/PlayDetail/folia/playback.ts'), join(entry, 'playback.ts'))
@@ -40,6 +40,10 @@ const pvHead = `<head>
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data: blob:; connect-src 'self'; base-uri 'none'; form-action 'none'">
 <style>@font-face{font-family:Inter;src:url('/fonts/InterVariable.woff2') format('woff2');font-weight:100 900;font-display:swap}</style>`
 writeFileSync(join(publicDir, 'jizura/render.html'), renderPage.replace('<head>', pvHead).replace(fontDownload, ''))
+const editorPage = readFileSync(join(folia, 'public/jizura/editor.html'), 'utf8')
+const editorHead = `<head>
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' data: blob:; worker-src 'self' blob:; base-uri 'none'; form-action 'none'">`
+writeFileSync(join(publicDir, 'jizura/editor.html'), editorPage.replace('<head>', editorHead))
 copyFileSync(join(folia, 'LICENSE'), join(publicDir, 'LICENSE-Folia.txt'))
 writeFileSync(join(publicDir, 'FOLIA-SOURCE.txt'), `https://github.com/Folia-CE/folia-sonnet/tree/${revision}\n`)
 

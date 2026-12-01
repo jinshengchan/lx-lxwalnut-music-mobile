@@ -83,6 +83,14 @@ export const FOLIA_MODES = [
 ] as const
 export type FoliaMode = (typeof FOLIA_MODES)[number]
 
+export function isFoliaExternalPage(value: unknown): value is string {
+  if (typeof value !== 'string' || /[\s\\]/.test(value)) return false
+  const authority = /^https:\/\/([^/?#]+)/i.exec(value)?.[1]
+  if (!authority) return false
+  const host = /^([a-z0-9.-]+)(?::[0-9]{1,5})?$/i.exec(authority)?.[1]
+  return !!host && host.replace(/\.$/, '').toLowerCase() !== 'folia.lx.invalid'
+}
+
 export function normalizeFoliaRandomModes(value?: unknown): FoliaMode[] {
   const selected = Array.isArray(value) ? FOLIA_MODES.filter((mode) => value.includes(mode)) : []
   return selected.length ? selected : [...FOLIA_MODES]
@@ -105,6 +113,7 @@ export function createFoliaRandomPicker(random = Math.random) {
 }
 
 export interface FoliaSong {
+  trackId?: string | null
   revision: number
   mode: FoliaMode
   duration: number

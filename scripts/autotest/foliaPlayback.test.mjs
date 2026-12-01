@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs'
 const require = createRequire(import.meta.url)
 const {
   buildFoliaLines, createFoliaClock, FOLIA_MODES, createFoliaRandomPicker, normalizeFoliaRandomModes,
-  readFoliaBackground, resolveFoliaSampledTone,
+  isFoliaExternalPage, readFoliaBackground, resolveFoliaSampledTone,
 } = require('../../.tmp/autotest/src/screens/PlayDetail/folia/playback.js')
 
 test('Folia offers all 19 effects and no blank or still option, with localized names', () => {
@@ -61,6 +61,14 @@ test('only the current Folia frame can supply an opaque background color', () =>
   assert.equal(readFoliaBackground({ ...message, color: '#594e68\n' }, 3), null)
   assert.equal(readFoliaBackground({ ...message, type: 'ready' }, 3), null)
   assert.equal(readFoliaBackground(null, 3), null)
+})
+
+test('the embedded background accepts HTTPS pages without entering the Folia bridge origin', () => {
+  assert.equal(isFoliaExternalPage('https://example.com:8443/path?a=1'), true)
+  for (const url of ['http://example.com', 'file:///tmp/index.html', 'https://folia.lx.invalid/index.html',
+    'https://FOLIA.LX.INVALID.:443/index.html', 'https://example.com@folia.lx.invalid/', 'https://example.com\\@other.com']) {
+    assert.equal(isFoliaExternalPage(url), false, url)
+  }
 })
 
 test('Folia background sampling skips empty pixels and keeps controls readable', () => {
