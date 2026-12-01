@@ -59,7 +59,27 @@ export interface FoliaClockAnchor {
   playing: boolean
 }
 
-export const FOLIA_MODES = ['monet', 'hanabi', 'diorama', 'nebbia', 'kinetic'] as const
+export const FOLIA_MODES = [
+  'monet',
+  'hanabi',
+  'diorama',
+  'nebbia',
+  'kinetic',
+  'sonnet',
+  'prompt',
+  'tempera',
+  'lumiere',
+  'machi',
+  'metaphor',
+  'classic',
+  'cadenza',
+  'partita',
+  'fume',
+  'tilt',
+  'claddagh',
+  'pendolo',
+  'cappella',
+] as const
 export type FoliaMode = (typeof FOLIA_MODES)[number]
 
 export interface FoliaSong {

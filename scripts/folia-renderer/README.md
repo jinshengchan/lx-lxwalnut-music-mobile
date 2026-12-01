@@ -15,7 +15,7 @@ npm ci --ignore-scripts
 node scripts/folia-renderer/build.mjs ../folia-sonnet
 ```
 
-产物写入 `.tmp/folia-assets/folia`，Android Gradle 会把它合入 APK 资源。用项目现有的 Android 构建方式生成 APK。安装后在播放页设置的「歌词样式」选择莫奈、花火、镜台、雾笺或文字 PV。常规构建若未生成离线资源，播放页使用默认歌词。
+产物写入 `.tmp/folia-assets/folia`，Android Gradle 会把它合入 APK 资源。用项目现有的 Android 构建方式生成 APK。安装后在播放页设置的「歌词样式」可选择 19 种 Folia 样式或 LX 默认歌词。Folia 的静止和无歌词模式未加入菜单。常规构建若未生成离线资源，播放页使用默认歌词。
 
 Folia 原版主体按固定提交和 npm 锁文件构建。文字 PV 子页的字体加载改用随包 Inter，原版 JIZURA 引擎仍来自同一 Folia 提交。Inter 来自 `rsms/inter` 的 `v4.1`，提交 `e3a3d4c57d5ecc01453a575621882a384c1995a3`，OFL 文本随包。雾笺的笔顺资源由 Folia 原构建插件生成，构建输出同时保留该插件附带的授权说明。对外分发前需要完成 Folia 代码、直接依赖、字体和场景素材的许可清点及对应源码交付。 [Folia 许可证](https://github.com/Folia-CE/folia-sonnet/blob/fe2f2a86a1ffba669f3964555550beacb9bb0140/LICENSE) · [Inter 许可证](https://github.com/rsms/inter/blob/v4.1/LICENSE.txt)
 

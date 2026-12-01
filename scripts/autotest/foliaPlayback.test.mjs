@@ -1,9 +1,26 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
+import { readFileSync } from 'node:fs'
 
 const require = createRequire(import.meta.url)
-const { buildFoliaLines, createFoliaClock } = require('../../.tmp/autotest/src/screens/PlayDetail/folia/playback.js')
+const { buildFoliaLines, createFoliaClock, FOLIA_MODES } = require('../../.tmp/autotest/src/screens/PlayDetail/folia/playback.js')
+
+test('Folia offers all 19 effects and no blank or still option, with localized names', () => {
+  const expected = [
+    'cadenza', 'cappella', 'claddagh', 'classic', 'diorama', 'fume', 'hanabi', 'kinetic',
+    'lumiere', 'machi', 'metaphor', 'monet', 'nebbia', 'partita', 'pendolo', 'prompt',
+    'sonnet', 'tempera', 'tilt',
+  ]
+  assert.deepEqual([...FOLIA_MODES].sort(), expected)
+  for (const locale of ['zh-cn', 'zh-tw']) {
+    const strings = JSON.parse(readFileSync(new URL(`../../src/lang/${locale}.json`, import.meta.url), 'utf8'))
+    for (const mode of ['native', ...expected]) {
+      const label = strings[`play_detail_setting_folia_${mode}`]
+      assert.ok(typeof label === 'string' && label.trim(), `${locale}: ${mode}`)
+    }
+  }
+})
 
 test('maps word offsets and distinctly labeled alternate lyrics to playback seconds', () => {
   const first = { time: 2000, text: 'Hello world', extendedLyrics: [] }

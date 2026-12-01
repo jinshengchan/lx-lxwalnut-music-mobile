@@ -1,4 +1,5 @@
 import type { I18n } from '@/lang/i18n'
+import type { FoliaMode } from '@/screens/PlayDetail/folia/playback'
 import { NAV_ID_Type } from '@/config/constant.ts'
 
 declare global {
@@ -290,7 +291,7 @@ declare global {
       'playDetail.horizontal.style.lrcFontSize': number
 
       'playDetail.isShowLyricProgressSetting': boolean
-      'playDetail.foliaMode': 'native' | 'monet' | 'hanabi' | 'diorama' | 'nebbia' | 'kinetic'
+      'playDetail.foliaMode': 'native' | FoliaMode
 
       'playDetail.bgDynamic': boolean
 
