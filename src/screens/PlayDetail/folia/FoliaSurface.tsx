@@ -1,5 +1,5 @@
 import { type ComponentProps, type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
-import { AppState, Platform, requireNativeComponent, StyleSheet, View } from 'react-native'
+import { AppState, Platform, requireNativeComponent, StyleSheet, Text, View } from 'react-native'
 import RNFS from 'react-native-fs'
 import { State, usePlaybackState } from 'react-native-track-player'
 import WebView, { type WebViewMessageEvent } from 'react-native-webview'
@@ -56,6 +56,7 @@ function FoliaPane({ mode, canSeek, children }: { mode: FoliaMode; canSeek: bool
   const ref = useRef<WebView>(null)
   const [ready, setReady] = useState(false)
   const [failed, setFailed] = useState(false)
+  const [reason, setReason] = useState('')
   const stamp = useRef({ sequence: 0, revision: 0, musicId: null as string | null, snapshot: null as object | null })
   const music = usePlayerMusicInfo()
   const progress = useProgress()
@@ -110,14 +111,26 @@ function FoliaPane({ mode, canSeek, children }: { mode: FoliaMode; canSeek: bool
 
   useEffect(() => {
     if (ready || failed) return
-    const timeout = setTimeout(() => setFailed(true), 8000)
+    const timeout = setTimeout(() => {
+      setReason('8 秒未收到页面 ready（页面脚本未启动或消息通道被拦）')
+      setFailed(true)
+    }, 8000)
     return () => clearTimeout(timeout)
   }, [ready, failed])
 
-  if (failed) return children
+  if (failed) {
+    return (
+      <View style={styles.frame}>
+        {children}
+        <View style={styles.diag} pointerEvents="none">
+          <Text style={styles.diagText}>Folia 未启用：{reason || '未知原因'}</Text>
+        </View>
+      </View>
+    )
+  }
 
   const onMessage = ({ nativeEvent }: WebViewMessageEvent) => {
-    if (nativeEvent.url !== PAGE) return
+    if (!nativeEvent.url.startsWith(ORIGIN)) return
     try {
       const message = JSON.parse(nativeEvent.data)
       if (message.type === 'ready') {
@@ -125,6 +138,7 @@ function FoliaPane({ mode, canSeek, children }: { mode: FoliaMode; canSeek: bool
         setReady(true)
       } else if (message.type === 'error') {
         console.warn('[Folia]', message.message)
+        setReason(`页面报错：${String(message.message).slice(0, 140)}`)
         setFailed(true)
       } else if (message.type === 'seek' && canSeek && message.revision === stamp.current.revision &&
         lines.some((line) => line.startTime === message.time)) {
@@ -143,8 +157,14 @@ function FoliaPane({ mode, canSeek, children }: { mode: FoliaMode; canSeek: bool
         originWhitelist={[ORIGIN]}
         onMessage={onMessage}
         onLoadStart={() => setReady(false)}
-        onError={() => setFailed(true)}
-        onRenderProcessGone={() => setFailed(true)}
+        onError={({ nativeEvent }) => {
+          setReason(`WebView 加载错误：${nativeEvent.description || nativeEvent.code || 'unknown'}`)
+          setFailed(true)
+        }}
+        onRenderProcessGone={({ nativeEvent }) => {
+          setReason(`WebView 渲染进程退出（didCrash=${nativeEvent.didCrash}）`)
+          setFailed(true)
+        }}
         allowFileAccess={false}
         allowFileAccessFromFileURLs={false}
         allowUniversalAccessFromFileURLs={false}
@@ -176,6 +196,11 @@ export default function FoliaSurface({ direction, active = true, canSeek, childr
 
 const styles = StyleSheet.create({
   frame: { flex: 1 },
+  diag: {
+    position: 'absolute', top: 10, left: 14, right: 14,
+    backgroundColor: 'rgba(0,0,0,0.68)', borderRadius: 8, paddingHorizontal: 10, paddingVertical: 8,
+  },
+  diagText: { color: '#ffb74d', fontSize: 12, lineHeight: 17 },
   browser: { backgroundColor: 'transparent' },
   loading: { opacity: 0 },
 })
