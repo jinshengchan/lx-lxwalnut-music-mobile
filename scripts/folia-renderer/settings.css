@@ -57,6 +57,10 @@
 .lx-row select { margin-left: auto; max-width: 60%; padding: 6px 8px; border-radius: 6px; background: var(--st-card); }
 .lx-row > span:not(.lx-row-label), .lx-row input[type="checkbox"] { margin-left: auto; }
 .lx-row input[type="range"] { width: 40%; }
+.lx-row input[type="text"] { margin-left: auto; width: 56%; min-width: 0; padding: 6px 8px; border-radius: 6px; background: var(--st-card); }
+.lx-palette { flex-wrap: wrap; padding: 8px 0; }
+.lx-palette textarea { width: 100%; padding: 6px 8px; border-radius: 6px; background: var(--st-card); }
+.lx-action { min-height: 44px; color: var(--st-accent); }
 .lx-row input { accent-color: var(--st-accent); }
 .lx-segments { display: flex; margin-left: auto; padding: 3px; border-radius: 8px; background: var(--st-card); }
 .lx-segments button { min-height: 36px; padding: 0 10px; border-radius: 6px; color: var(--st-t2); }

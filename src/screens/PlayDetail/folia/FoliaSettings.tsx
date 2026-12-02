@@ -71,6 +71,8 @@ function FoliaSettings({ onClose, available }: { onClose: () => void; available:
         setReady(true)
       } else if (message.type === 'settings-typography') {
         saveFoliaTypographyFromPage(message.typography)
+      } else if (message.type === 'settings-machi-camera' && mode === 'machi') {
+        onClose()
       } else if (message.type === 'settings-mode') {
         if (message.mode === 'random') {
           updateSetting({ 'playDetail.foliaRandom': true })

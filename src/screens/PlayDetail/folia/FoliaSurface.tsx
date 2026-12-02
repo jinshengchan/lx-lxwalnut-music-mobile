@@ -14,6 +14,7 @@ import { useSettingValue } from '@/store/setting/hook'
 import { useTheme } from '@/store/theme/hook'
 import useFoliaSpectrum from './useFoliaSpectrum'
 import { saveFoliaTypographyFromPage, useFoliaTypographyBridge } from './useFoliaTypographyBridge'
+import { FOLIA_MV_RESOLUTIONS, type FoliaMvResolution } from './typography'
 import {
   buildFoliaLines, FOLIA_MODES, isFoliaExternalPage, readFoliaBackground, type FoliaMessage, type FoliaMode, type FoliaSong,
 } from './playback'
@@ -64,19 +65,22 @@ export function useFoliaLines(music: ReturnType<typeof usePlayerMusicInfo>, dura
   const showTranslation = useSettingValue('player.isShowLyricTranslation')
   const showRomanization = useSettingValue('player.isShowLyricRoma')
   const showWords = useSettingValue('player.isEnableWordByWordLyric')
+  const subtitleOptions = useSettingValue('playDetail.foliaTypography')?.text
+  const useAllTracks = !!subtitleOptions &&
+    ((subtitleOptions.subtitleContent !== 'inherit' && subtitleOptions.subtitleContent !== 'none') || !!subtitleOptions.layout)
   return useMemo(() => {
     const { lrc, tlrc, rlrc, lxlrc } = music
     if (!lrc || lrc === PURE_MUSIC_LYRIC) return []
     const parsed = new Lyric({ lyric: lrc, offset: -100 })
     return buildFoliaLines({
       lines: parsed.lines,
-      translations: showTranslation && tlrc ? new Lyric({ lyric: lrc, extendedLyrics: [tlrc] }).lines : undefined,
-      romanizations: showRomanization && rlrc ? new Lyric({ lyric: lrc, extendedLyrics: [rlrc] }).lines : undefined,
+      translations: (showTranslation || useAllTracks) && tlrc ? new Lyric({ lyric: lrc, extendedLyrics: [tlrc] }).lines : undefined,
+      romanizations: (showRomanization || useAllTracks) && rlrc ? new Lyric({ lyric: lrc, extendedLyrics: [rlrc] }).lines : undefined,
       wordLines: lxlrc && (showWords || lxlrc.startsWith('[lx:force-word]')) ? parseWordLyric(lxlrc) : undefined,
       adjustment: parsed.tags.offset + parsed.offset,
       duration,
     })
-  }, [music.lrc, music.tlrc, music.rlrc, music.lxlrc, showTranslation, showRomanization, showWords, duration])
+  }, [music.lrc, music.tlrc, music.rlrc, music.lxlrc, showTranslation, showRomanization, showWords, useAllTracks, duration])
 }
 
 function FoliaPane({ mode, foreground, canSeek, children }: {
@@ -89,7 +93,7 @@ function FoliaPane({ mode, foreground, canSeek, children }: {
   const updateBackground = useContext(FoliaBackgroundContext)
   const blendEdges = updateBackground !== null
   const [backgroundColor, setBackgroundColor] = useState<string | null>(null)
-  const [mvEnabled, setMvEnabled] = useState(false)
+  const [mvResolution, setMvResolution] = useState<FoliaMvResolution | null>(null)
   const [embeddedPage, setEmbeddedPage] = useState<string | null>(null)
   const [spectrumEnabled, setSpectrumEnabled] = useState(false)
   const stamp = useRef({ sequence: 0, revision: 0, musicId: null as string | null, snapshot: null as object | null })
@@ -150,14 +154,15 @@ function FoliaPane({ mode, foreground, canSeek, children }: {
   useEffect(() => () => updateBackground?.(null), [updateBackground])
 
   useEffect(() => {
-    if (!ready || !foreground || !mvEnabled || failed) return
+    if (!ready || !foreground || mvResolution == null || failed) return
     const current = playerState.playMusicInfo.musicInfo
     const info = current && ('progress' in current ? current.metadata.musicInfo : current)
     const target = info && getMvTargetFromMusicInfo(info)
     let active = true
     if (target) {
       const qualities = getMvQualities(target.platform, target.id)
-      const quality = qualities.find(item => item.resolution <= 480) ?? qualities[0]
+      const quality = qualities.find(item => item.resolution <= mvResolution) ?? qualities[qualities.length - 1]
+      if (!quality) return
       void resolveMvUrl(target, quality.resolution).then(url => {
         if (active && stamp.current.musicId === music.id && url.startsWith('https://')) {
           ref.current?.injectJavaScript(`window.lxFoliaVideo?.(${JSON.stringify(music.id)},${JSON.stringify(url)}); true;`)
@@ -165,7 +170,12 @@ function FoliaPane({ mode, foreground, canSeek, children }: {
       }).catch(() => {})
     }
     return () => { active = false }
-  }, [ready, foreground, failed, music.id, mvEnabled])
+  }, [ready, foreground, failed, music.id, mvResolution])
+
+  useEffect(() => {
+    setFailed(false)
+    setReason('')
+  }, [mode])
 
   if (failed) {
     return (
@@ -187,7 +197,8 @@ function FoliaPane({ mode, foreground, canSeek, children }: {
         stamp.current.snapshot = null
         setReady(true)
       } else if (message.type === 'mv-background' && typeof message.enabled === 'boolean') {
-        setMvEnabled(message.enabled)
+        const resolution = FOLIA_MV_RESOLUTIONS.find((value) => value === message.resolution)
+        setMvResolution(message.enabled ? resolution ?? 480 : null)
       } else if (message.type === 'url-background') {
         setEmbeddedPage(isFoliaExternalPage(message.url) ? message.url : null)
       } else if (message.type === 'spectrum-background' && typeof message.enabled === 'boolean') {
@@ -279,7 +290,7 @@ export default function FoliaSurface({ direction, active = true, canSeek, childr
     return () => sub.remove()
   }, [available, mode])
   if (!renderMode) return children
-  return <FoliaPane key={renderMode} mode={renderMode} foreground={foreground} canSeek={canSeek}>{children}</FoliaPane>
+  return <FoliaPane mode={renderMode} foreground={foreground} canSeek={canSeek}>{children}</FoliaPane>
 }
 
 const styles = StyleSheet.create({

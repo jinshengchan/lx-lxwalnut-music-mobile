@@ -37,6 +37,27 @@ test('Folia backup validation rejects unknown versions and sanitizes malformed t
   }), createFoliaTypographyBackup({}))
 })
 
+test('Folia settings restore independent subtitles, safe font stacks, MV quality and motion preferences', () => {
+  const backup = createFoliaTypographyBackup({
+    subtitleContent: 'both', hideBottomSubtitle: true, mvResolution: 720,
+    followSystemMotion: true, animateStyleSwitch: true, staticRendering: true, flatLyrics: true,
+    fontFallbacks: [' Noto Serif CJK SC ', 'Noto Serif CJK SC', 'invalid;css', '思源宋体', 'unused'],
+    subtitleFontFallbacks: ['Roboto'],
+    wordColors: [{ word: '雨爱', color: '#FF88CC' }, { word: 'bad', color: 'url(bad)' }],
+  })
+  assert.deepEqual(backup.text.fontFallbacks, ['Noto Serif CJK SC', '思源宋体'])
+  assert.deepEqual(backup.text.subtitleFontFallbacks, ['Roboto'])
+  assert.deepEqual(backup.text.wordColors, [{ word: '雨爱', color: '#ff88cc' }])
+  assert.equal(backup.text.subtitleContent, 'both')
+  assert.equal(backup.text.hideBottomSubtitle, true)
+  assert.equal(backup.text.mvResolution, 720)
+  for (const key of ['followSystemMotion', 'animateStyleSwitch', 'staticRendering', 'flatLyrics']) {
+    assert.equal(backup.text[key], true)
+  }
+  assert.deepEqual(normalizeFoliaTypographyBackup(JSON.parse(JSON.stringify(backup))), backup)
+  assert.equal(createFoliaTypographyBackup({ mvResolution: 2160 }).text.mvResolution, 480)
+})
+
 test('Folia offers all 19 effects and no blank or still option, with localized names', () => {
   const expected = [
     'cadenza', 'cappella', 'claddagh', 'classic', 'diorama', 'fume', 'hanabi', 'kinetic',

@@ -5,18 +5,25 @@ import { backgroundTuningConfig } from '../src/components/visualizer/tuningRegis
 import type { VisualizerBackgroundConfig } from '../src/components/visualizer/backgrounds/definition';
 import { parseVisualizerFrameRate, setGlobalVisualizerFrameRate, VISUALIZER_FRAME_RATE_STORAGE_KEY } from '../src/utils/frameRateLimiter';
 import { usePlaybackStore } from '../src/stores/usePlaybackStore';
+import { useGyroSettingsStore } from '../src/stores/useGyroSettingsStore';
 import type { FoliaSong } from './playback';
-import { createFoliaTypographyBackup, normalizeFoliaTypographyBackup, type FoliaTypographyBackup } from './typography';
+import { createFoliaTypographyBackup, normalizeFoliaTypographyBackup, type FoliaMvResolution, type FoliaSubtitleContent, type FoliaTypographyBackup } from './typography';
 
 export const settingsChannel = 'lx-folia-appearance';
 const typographyKey = 'lx_folia_typography';
 export const defaultTypography = {
     intensity: 'normal' as Theme['animationIntensity'],
     font: 'sans' as Theme['fontStyle'],
+    fontFallbacks: [] as string[],
     uploadedFont: false,
     weight: 0,
     scale: 1,
     subtitleFont: '' as Theme['fontStyle'] | '',
+    subtitleFontFallbacks: [] as string[],
+    subtitleContent: 'inherit' as FoliaSubtitleContent,
+    hideBottomSubtitle: false,
+    flatLyrics: false,
+    wordColors: [] as NonNullable<Theme['wordColors']>,
     subtitleUploadedFont: false,
     subtitleWeight: 0,
     subtitleScale: 1,
@@ -27,6 +34,10 @@ export const defaultTypography = {
     harmony: false,
     harmonyBackground: false,
     reducedMotion: false,
+    followSystemMotion: false,
+    animateStyleSwitch: false,
+    staticRendering: false,
+    mvResolution: 480 as FoliaMvResolution,
     spectrum: false,
     coverColor: false,
 };
@@ -94,8 +105,14 @@ export function getFoliaSettings(settings: Settings) {
             .filter(([, value]) => typeof value !== 'function')),
         lyricRenderQuality: settings.lyricRenderQuality,
         glowBlurQuantize: settings.glowBlurQuantize,
+        keywordColoringEnabled: settings.keywordColoringEnabled,
+        urlBackgroundList: settings.urlBackgroundList,
+        urlBackgroundSelectedId: settings.urlBackgroundSelectedId,
     };
 }
+
+export const selectFoliaGyro = ({ gyroTiltEnabled, gyroTiltGain, gyroTiltPerMode }: ReturnType<typeof useGyroSettingsStore.getState>) =>
+    ({ gyroTiltEnabled, gyroTiltGain, gyroTiltPerMode });
 
 export function applyFoliaFrameRate() {
     const stored = localStorage.getItem(VISUALIZER_FRAME_RATE_STORAGE_KEY);

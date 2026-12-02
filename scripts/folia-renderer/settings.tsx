@@ -7,6 +7,8 @@ import { getVisualizerModeLabel } from '../src/utils/visualizerModeLabel';
 import { getVisualizerBackgroundRegistryEntry, getVisualizerBackgroundModeLabel } from '../src/components/visualizer/backgrounds/registry';
 import { backgroundTuningActions, collectVisualizerTunings, getVisualizerTuning } from '../src/components/visualizer/tuningRegistry';
 import SubtitleOverlayRowsSetting from '../src/components/visualizer/window/SubtitleOverlayRowsSetting';
+import GyroTiltSettingsCard from '../src/components/visualizer/backgrounds/GyroTiltSettingsCard';
+import { useGyroSettingsStore } from '../src/stores/useGyroSettingsStore';
 import { useVisualizerSettingsStore } from '../src/stores/useVisualizerSettingsStore';
 import { LYRIC_RENDER_SCALES, LYRIC_ANTIALIAS_MODES, DEFAULT_LYRIC_RENDER_QUALITY } from '../src/utils/lyricRenderQuality';
 import { VISUALIZER_FRAME_RATE_OPTIONS } from '../src/utils/frameRateLimiter';
@@ -14,9 +16,9 @@ import type { VisualizerBackgroundMode } from '../src/types';
 import { PlayerState } from '../src/types';
 import { usePlaybackStore } from '../src/stores/usePlaybackStore';
 import { uploadAndRegisterLyricsFont } from '../src/services/customLyricsFont';
-import { FOLIA_MODES, type FoliaMode } from './playback';
-import { defaultTypography, getFoliaBackground, getFoliaSettings, readFoliaTypographyBackup, saveFoliaTypography, settingsChannel, syncFoliaSong, type PlaybackDetails, useFoliaTypography } from './preferences';
-import { createFoliaTypographyBackup } from './typography';
+import { FOLIA_MODES, isFoliaExternalPage, type FoliaMode } from './playback';
+import { defaultTypography, getFoliaBackground, getFoliaSettings, readFoliaTypographyBackup, saveFoliaTypography, selectFoliaGyro, settingsChannel, syncFoliaSong, type PlaybackDetails, useFoliaTypography } from './preferences';
+import { createFoliaTypographyBackup, foliaFontFallbacks, FOLIA_MV_RESOLUTIONS, type FoliaSubtitleContent } from './typography';
 import { useFoliaAssets } from './assets';
 import './settings.css';
 
@@ -42,25 +44,40 @@ function Choice<T extends string | number>({ label, value, choices, change, name
         if (next !== undefined) change(next);
     }}>{choices.map(item => <option key={item} value={item}>{name?.(item) ?? item}</option>)}</select></label>;
 }
-function Range({ label, value, min, max, step, change }: {
-    label: string; value: number; min: number; max: number; step: number; change: (value: number) => void;
+function Range({ label, value, min, max, step, change, disabled }: {
+    label: string; value: number; min: number; max: number; step: number; change: (value: number) => void; disabled?: boolean;
 }) {
     return <label className="lx-row">{label}<span>{value}</span>
-        <input type="range" min={min} max={max} step={step} value={value} onChange={e => change(e.target.valueAsNumber)} />
+        <input type="range" min={min} max={max} step={step} value={value} disabled={disabled} onChange={e => change(e.target.valueAsNumber)} />
     </label>;
+}
+function FontFallbacks({ label, values, change }: { label: string; values: string[]; change: (values: string[]) => void }) {
+    const stored = values.join(', ');
+    return <label className="lx-row">{label}<input type="text" key={stored} defaultValue={stored}
+        placeholder="最多两种，用逗号分隔" maxLength={132}
+        onBlur={event => {
+            const next = foliaFontFallbacks(event.currentTarget.value.split(/[,，]/));
+            event.currentTarget.value = next.join(', ');
+            change(next);
+        }} /></label>;
 }
 const Toggle = ({ label, checked, change }: { label: string; checked: boolean; change: (checked: boolean) => void }) =>
     <label className="lx-row">{label}<input type="checkbox" checked={checked} onChange={e => change(e.target.checked)} /></label>;
 const fonts = ['sans', 'serif', 'mono'] as const;
 const fontName = (font: string) => ({ sans: '无衬线', serif: '衬线', mono: '等宽', '': '跟随主歌词' })[font] ?? font;
+const subtitleOptions: Record<FoliaSubtitleContent, string> = {
+    inherit: '跟随歌词设置', translation: '翻译', romanization: '罗马音', both: '翻译和罗马音', none: '关闭',
+};
 
 export default function Settings() {
     const [state, setState] = useState<SettingsState>();
     const [tab, setTab] = useState<typeof tabs[number]>('样式');
     const settings = useVisualizerSettingsStore();
+    const gyro = useGyroSettingsStore();
     const [text, setText] = useFoliaTypography();
     const assets = useFoliaAssets();
     const [fontError, setFontError] = useState('');
+    const [urlError, setUrlError] = useState(false);
     const assetStamp = JSON.stringify([assets.storedMonetBackgroundImage?.id, assets.storedMonetPortraitImage?.id,
         assets.storedCappellaAvatarPack.map(item => item.id), assets.storedCappellaEmojiPack.map(item => item.id), assets.font]);
     const { t } = useTranslation();
@@ -89,11 +106,11 @@ export default function Settings() {
     }, []);
     useEffect(() => {
         const channel = new BroadcastChannel(settingsChannel);
-        const publish = () => channel.postMessage({ settings: getFoliaSettings(useVisualizerSettingsStore.getState()), text });
+        const publish = () => channel.postMessage({ settings: getFoliaSettings(useVisualizerSettingsStore.getState()), text, gyro: selectFoliaGyro(gyro) });
         channel.onmessage = event => { if (event.data === 'request') publish(); };
         publish();
         return () => channel.close();
-    }, [settings, text]);
+    }, [settings, text, gyro]);
     useEffect(() => {
         const channel = new BroadcastChannel(settingsChannel);
         channel.postMessage('assets');
@@ -121,7 +138,14 @@ export default function Settings() {
     const entry = mode === 'native' ? null : getVisualizerRegistryEntry(mode);
     const tuner = entry && getVisualizerTuning(entry.mode);
     const actions = settings as unknown as Record<string, any>;
+    const tuning = tuner?.read(collectVisualizerTunings(actions));
+    const palette = text.wordColors.map(({ word, color }) => `${word} ${color}`).join('\n');
     const background = getVisualizerBackgroundRegistryEntry(config.mode ?? 'latent');
+    const setPool = (pool: FoliaMode[]) => {
+        if (!pool.length) return;
+        setState({ ...state, pool });
+        post({ type: 'settings-pool', pool });
+    };
     const bgActions = {
         common: {
             onCoverColorChange: (coverColor: boolean) => updateText({ coverColor }),
@@ -130,10 +154,23 @@ export default function Settings() {
             onDisableGeometricChange: settings.handleToggleDisableVisualizerGeometricBackground,
         },
         url: {
-            onAdd: settings.handleAddUrlBackgroundItem,
-            onUpdate: settings.handleUpdateUrlBackgroundItem,
+            onAdd: (item: Parameters<typeof settings.handleAddUrlBackgroundItem>[0]) => {
+                const valid = isFoliaExternalPage(item.url);
+                setUrlError(!valid);
+                if (valid) settings.handleAddUrlBackgroundItem(item);
+            },
+            onUpdate: (id: string, patch: Parameters<typeof settings.handleUpdateUrlBackgroundItem>[1]) => {
+                const valid = patch.url === undefined || isFoliaExternalPage(patch.url);
+                setUrlError(!valid);
+                if (valid) settings.handleUpdateUrlBackgroundItem(id, patch);
+            },
             onDelete: settings.handleDeleteUrlBackgroundItem,
-            onSelect: settings.handleSetUrlBackgroundSelectedId,
+            onSelect: (id: string | null) => {
+                if (id === null || useVisualizerSettingsStore.getState().urlBackgroundList.some(item => item.id === id)) {
+                    settings.handleSetUrlBackgroundSelectedId(id);
+                    setUrlError(false);
+                }
+            },
         },
         customImage: {
             onUpload: settings.handleUploadMonetBackgroundImage,
@@ -147,24 +184,28 @@ export default function Settings() {
     const reset = () => {
         switch (tab) {
             case '样式':
+                if (state.random) {
+                    setPool([...FOLIA_MODES]);
+                    break;
+                }
                 updateText({ intensity: defaultTypography.intensity });
                 if (tuner?.settingsResetterKey) actions[tuner.settingsResetterKey]?.();
                 break;
             case '背景':
                 background.resetSettings?.(bgActions);
-                settings.handleResetVisualizerBackgroundMode();
-                updateText({ spectrum: false, coverColor: false });
+                if (background.mode === 'mv') updateText({ mvResolution: defaultTypography.mvResolution });
                 break;
             case '文字':
                 updateText({ ...defaultTypography, intensity: text.intensity, reducedMotion: text.reducedMotion,
-                    spectrum: text.spectrum, coverColor: text.coverColor });
+                    followSystemMotion: text.followSystemMotion, animateStyleSwitch: text.animateStyleSwitch, staticRendering: text.staticRendering,
+                    mvResolution: text.mvResolution, spectrum: text.spectrum, coverColor: text.coverColor });
                 settings.handleSetVisualizerOpacity(1);
                 break;
             case '性能':
                 settings.handleSetVisualizerFrameRate(30);
                 settings.handleSetLyricRenderQuality(DEFAULT_LYRIC_RENDER_QUALITY);
                 settings.handleToggleGlowBlurQuantize(false);
-                updateText({ reducedMotion: false });
+                updateText({ reducedMotion: false, followSystemMotion: false, animateStyleSwitch: false, staticRendering: false });
                 break;
         }
     };
@@ -188,27 +229,45 @@ export default function Settings() {
                     </div>
                 </div>
                 {state.random && <details><summary>随机候选 · {state.pool.length}/{FOLIA_MODES.length}</summary>
+                    <p>正在使用 {mode === 'native' ? '原生歌词' : getVisualizerModeLabel(mode, t)}</p>
+                    <button type="button" className="lx-action" onClick={() => setPool([...FOLIA_MODES])}>全选</button>
                     {FOLIA_MODES.map(id => <Toggle key={id} label={getVisualizerModeLabel(id, t)} checked={state.pool.includes(id)} change={on => {
                         const pool = on ? [...state.pool, id] : state.pool.filter(item => item !== id);
-                        if (!pool.length) return;
-                        setState({ ...state, pool });
-                        post({ type: 'settings-pool', pool });
+                        setPool(pool);
                     }} />)}
                 </details>}
+                {mode === 'machi' && <button type="button" className="lx-action" onClick={() => {
+                    const channel = new BroadcastChannel(settingsChannel);
+                    channel.postMessage('machi-camera');
+                    channel.close();
+                    post({ type: 'settings-machi-camera' });
+                }}>打开町景取景条</button>}
                 <Suspense fallback={null}>{entry?.renderSettingsPanel?.({ ...panel, settings: { ...settings, ...assets },
-                    tuning: tuner?.read(collectVisualizerTunings(actions)),
-                    onTuningChange: patch => { if (tuner) actions[tuner.settingsSetterKey]?.(patch); } })}</Suspense>
+                    tuning: mode === 'monet' ? { ...settings.monetTuning, keywordColoringEnabled: settings.keywordColoringEnabled } : tuning,
+                    onTuningChange: patch => {
+                        if (mode === 'monet' && typeof patch.keywordColoringEnabled === 'boolean') {
+                            settings.handleSetKeywordColoringEnabled(patch.keywordColoringEnabled);
+                        }
+                        if (tuner) actions[tuner.settingsSetterKey]?.(patch);
+                    } })}</Suspense>
             </>}
             {tab === '背景' && <>
                 <Choice<VisualizerBackgroundMode> label="背景类型" value={config.mode ?? 'latent'} choices={backgrounds}
                     name={id => getVisualizerBackgroundModeLabel(id, t)} change={settings.handleSetVisualizerBackgroundMode} />
                 {entry?.background === false && <p>此样式使用自带背景</p>}
-                {background.mode === 'sonic' && <Toggle label="实时频谱" checked={text.spectrum} change={enabled => {
+                <Toggle label="音频响应（适用的样式和背景）" checked={text.spectrum} change={enabled => {
                     if (enabled) post({ type: 'settings-spectrum-permission' });
                     else updateText({ spectrum: false });
-                }} />}
-                {background.mode === 'mv' ? <p>仅歌曲有可播放的 MV 时显示，视频静音并跟随歌词时间。</p> :
+                }} />
+                {background.mode === 'mv' ? <>
+                    <Choice label="MV 首选清晰度" value={text.mvResolution} choices={FOLIA_MV_RESOLUTIONS}
+                        name={value => `${value}p`} change={mvResolution => updateText({ mvResolution })} />
+                    <p>清晰度取决于音源可用档位。MV 静音播放并跟随歌曲进度。</p>
+                </> :
                     <Suspense fallback={null}>{background.renderSettingsPanel?.({ ...panel, config, actions: bgActions })}</Suspense>}
+                {background.mode === 'url' && urlError && <p role="alert">网页背景需要有效的 HTTPS 地址。</p>}
+                {(mode === 'machi' || background.mode === 'particles' || background.mode === 'sonic') &&
+                    <GyroTiltSettingsCard t={t} />}
             </>}
             {tab === '文字' && <>
                 <h3>主歌词</h3>
@@ -223,9 +282,27 @@ export default function Settings() {
                 }} /></label>
                 {fontError && <p role="status">{fontError}</p>}
                 {assets.font && <Toggle label="主歌词使用导入字体" checked={text.uploadedFont} change={uploadedFont => updateText({ uploadedFont })} />}
-                <Range label="字号倍率" value={text.scale} min={0.5} max={2} step={0.05} change={scale => updateText({ scale })} />
-                <Range label="字重（0 为自动）" value={text.weight} min={0} max={900} step={100} change={weight => updateText({ weight })} />
-                <Range label="透明度" value={settings.visualizerOpacity} min={0.2} max={1} step={0.05} change={settings.handleSetVisualizerOpacity} />
+                <FontFallbacks label="主歌词回退字体" values={text.fontFallbacks} change={fontFallbacks => updateText({ fontFallbacks })} />
+                {entry?.ownFontSizeNoticeKey && <p>{t(entry.ownFontSizeNoticeKey)}</p>}
+                <Range label="字号倍率" value={text.scale} min={0.5} max={2} step={0.05} disabled={!!entry?.ownFontSizeNoticeKey && !state.random} change={scale => updateText({ scale })} />
+                <Toggle label="主歌词自动字重" checked={!text.weight} change={automatic => updateText({ weight: automatic ? 0 : 400 })} />
+                {text.weight > 0 && <Range label="主歌词字重" value={text.weight} min={100} max={900} step={10} change={weight => updateText({ weight })} />}
+                <Range label="歌词画面透明度" value={settings.visualizerOpacity} min={0.2} max={1} step={0.05} change={settings.handleSetVisualizerOpacity} />
+                <Toggle label="扁平化歌词" checked={text.flatLyrics} change={flatLyrics => updateText({ flatLyrics })} />
+                <Toggle label="关键词着色" checked={settings.keywordColoringEnabled} change={settings.handleSetKeywordColoringEnabled} />
+                <label className="lx-row lx-palette">关键词配色
+                    <textarea key={palette} defaultValue={palette} rows={3} maxLength={960}
+                        placeholder="每行一项，如 雨爱 #ff88cc"
+                        onBlur={event => {
+                            const wordColors = event.currentTarget.value.split(/\r?\n/).flatMap(line => {
+                                const match = /^(.*?)\s+(#[\da-f]{6})$/i.exec(line.trim());
+                                return match ? [{ word: match[1], color: match[2] }] : [];
+                            });
+                            const normalized = createFoliaTypographyBackup({ wordColors }).text.wordColors;
+                            event.currentTarget.value = normalized.map(({ word, color }) => `${word} ${color}`).join('\n');
+                            updateText({ wordColors: normalized });
+                        }} />
+                </label>
                 <h3>字幕</h3>
                 <Toggle label="显示翻译" checked={Boolean(state.translation)} change={translation => {
                     setState({ ...state, translation });
@@ -240,13 +317,21 @@ export default function Settings() {
                 {assets.font && <Toggle label="字幕使用导入字体" checked={text.subtitleUploadedFont}
                     change={subtitleUploadedFont => updateText({ subtitleUploadedFont })} />}
                 <Range label="字幕字号倍率" value={text.subtitleScale} min={0.5} max={2} step={0.05} change={subtitleScale => updateText({ subtitleScale })} />
-                <Range label="字幕字重（0 为自动）" value={text.subtitleWeight} min={0} max={900} step={100} change={subtitleWeight => updateText({ subtitleWeight })} />
+                <FontFallbacks label="字幕回退字体" values={text.subtitleFontFallbacks} change={subtitleFontFallbacks => updateText({ subtitleFontFallbacks })} />
+                <Toggle label="字幕自动字重" checked={!text.subtitleWeight} change={automatic => updateText({ subtitleWeight: automatic ? 0 : 400 })} />
+                {text.subtitleWeight > 0 && <Range label="字幕字重" value={text.subtitleWeight} min={100} max={900} step={10}
+                    change={subtitleWeight => updateText({ subtitleWeight })} />}
+                <Choice label="样式内副字幕" value={text.subtitleContent} choices={Object.keys(subtitleOptions) as FoliaSubtitleContent[]}
+                    name={value => subtitleOptions[value]} change={subtitleContent => updateText({ subtitleContent })} />
+                <Toggle label="隐藏底部字幕" checked={text.hideBottomSubtitle}
+                    change={hideBottomSubtitle => updateText({ hideBottomSubtitle })} />
                 <SubtitleOverlayRowsSetting layout={text.layout ?? 'current+translation'} onChange={layout => updateText({ layout })} t={t} />
                 <Range label="字幕透明度" value={text.subtitleOpacity} min={0.2} max={1} step={0.05}
                     change={subtitleOpacity => updateText({ subtitleOpacity })} />
                 <Toggle label="字幕底色" checked={text.subtitleBackground} change={subtitleBackground => updateText({ subtitleBackground })} />
                 <Toggle label="即将播放的歌词虚化" checked={text.upcomingBlur} change={upcomingBlur => updateText({ upcomingBlur })} />
                 <Toggle label="显示和声字幕" checked={text.harmony} change={harmony => updateText({ harmony })} />
+                {text.harmony && <p>和声字幕需要歌词源提供独立和声轨，普通 LRC 歌词仅显示主歌词。</p>}
                 {text.harmony && <Toggle label="和声字幕底色" checked={text.harmonyBackground}
                     change={harmonyBackground => updateText({ harmonyBackground })} />}
             </>}
@@ -258,6 +343,9 @@ export default function Settings() {
                 <Choice label="抗锯齿" value={settings.lyricRenderQuality.antialias} choices={LYRIC_ANTIALIAS_MODES}
                     name={id => ({ auto: '自动', on: '开启', off: '关闭' })[id]} change={antialias => settings.handleSetLyricRenderQuality({ antialias })} />
                 <Toggle label="减少动效" checked={text.reducedMotion} change={reducedMotion => updateText({ reducedMotion })} />
+                <Toggle label="跟随系统减少动效" checked={text.followSystemMotion} change={followSystemMotion => updateText({ followSystemMotion })} />
+                <Toggle label="切换样式和背景时淡入淡出" checked={text.animateStyleSwitch} change={animateStyleSwitch => updateText({ animateStyleSwitch })} />
+                <Toggle label="静态渲染" checked={text.staticRendering} change={staticRendering => updateText({ staticRendering })} />
                 <Toggle label="优化辉光渲染" checked={settings.glowBlurQuantize} change={settings.handleToggleGlowBlurQuantize} />
             </>}
         </section>

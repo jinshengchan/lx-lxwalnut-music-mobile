@@ -5,8 +5,12 @@ import { useMotionValue } from 'framer-motion';
 import 'pixi.js/unsafe-eval';
 import VisualizerRenderer from '../src/components/visualizer/VisualizerRenderer';
 import { useVisualizerSettingsStore } from '../src/stores/useVisualizerSettingsStore';
-import { MOTION_SURFACE_IDS, useMotionSettingsStore } from '../src/stores/useMotionSettingsStore';
-import { collectVisualizerTunings } from '../src/components/visualizer/tuningRegistry';
+import { useMotionSettingsStore } from '../src/stores/useMotionSettingsStore';
+import { useGyroSettingsStore } from '../src/stores/useGyroSettingsStore';
+import { useAppViewStore } from '../src/stores/useAppViewStore';
+import { useLyricFlatSettingsStore } from '../src/stores/useLyricFlatSettingsStore';
+import { collectVisualizerTunings, getVisualizerTuning } from '../src/components/visualizer/tuningRegistry';
+import { openMachiCameraBar } from '../src/components/visualizer/machi/cameraBar';
 import { getVisualizerRegistryEntry } from '../src/components/visualizer/registry';
 import { setGlobalVisualizerFrameRate } from '../src/utils/frameRateLimiter';
 import { setGlowBlurQuantized } from '../src/utils/glowBlurQuantize';
@@ -66,16 +70,19 @@ function FoliaView() {
     const settings = useVisualizerSettingsStore();
     const [text, setText] = useFoliaTypography();
     const assets = useFoliaAssets();
+    const systemReducedMotion = useMotionSettingsStore(state => state.systemPrefersReducedMotion);
+    const reducedMotion = text.reducedMotion || (text.followSystemMotion && systemReducedMotion);
     const background = useMemo(() => {
         const config = getFoliaBackground(settings);
         return { ...config, customImage: assets.monetBackgroundImage, common: { ...config.common, useCoverColorBg: text.coverColor } };
     }, [settings, assets.monetBackgroundImage, text.coverColor]);
     const tunings = useMemo(() => collectVisualizerTunings(settings as unknown as Record<string, unknown>), [settings]);
-    const sharedBackdrop = Boolean(song && getVisualizerRegistryEntry(song.mode).background !== false);
+    const entry = song && getVisualizerRegistryEntry(song.mode);
+    const sharedBackdrop = Boolean(entry && entry.background !== false && (entry.showsBackground?.(tunings) ?? true));
     const embeddedUrl = sharedBackdrop && background.mode === 'url'
         ? background.url?.items?.find(item => item.id === background.url?.selectedId)?.url : undefined;
     const externalPage = isFoliaExternalPage(embeddedUrl) ? embeddedUrl : undefined;
-    const showVideo = sharedBackdrop && background.mode === 'mv' && Boolean(song?.trackId);
+    const showVideo = sharedBackdrop && background.mode === 'mv' && Boolean(song?.trackId) && !text.staticRendering;
     const videoUrl = showVideo && video?.trackId === song?.trackId ? video?.url : undefined;
 
     useLayoutEffect(() => {
@@ -85,24 +92,28 @@ function FoliaView() {
         return () => { delete window.lxFoliaVideo; };
     }, []);
     useEffect(() => {
-        send('mv-background', { enabled: showVideo });
-        if (!showVideo) setVideo(undefined);
-    }, [showVideo]);
+        setVideo(undefined);
+        send('mv-background', { enabled: showVideo, resolution: text.mvResolution });
+    }, [showVideo, text.mvResolution]);
     useLayoutEffect(() => {
         document.documentElement.toggleAttribute('data-lx-folia-external-page', Boolean(externalPage));
         send('url-background', { url: externalPage ?? null });
         return () => { document.documentElement.removeAttribute('data-lx-folia-external-page'); };
     }, [externalPage]);
-    const captureSpectrum = sharedBackdrop && background.mode === 'sonic' && text.spectrum;
+    const audioBackground = sharedBackdrop && ['sonic', 'particles', 'common', 'latent'].includes(background.mode ?? '');
+    const captureSpectrum = text.spectrum && (audioBackground || (song?.mode === 'monet' && settings.monetTuning.showAudioVisualization));
     useEffect(() => { send('spectrum-background', { enabled: captureSpectrum }); }, [captureSpectrum]);
     useEffect(() => {
         const motion = useMotionSettingsStore.getState();
-        MOTION_SURFACE_IDS.forEach(surface => {
-            if (motion.reducedMotionSurfaces[surface] !== text.reducedMotion) {
-                motion.handleToggleReducedMotionSurface(surface, text.reducedMotion);
+        (['uiMicroMotion', 'monetBackground', 'settingsScroll'] as const).forEach(surface => {
+            if (motion.reducedMotionSurfaces[surface] !== reducedMotion) {
+                motion.handleToggleReducedMotionSurface(surface, reducedMotion);
             }
         });
-    }, [text.reducedMotion]);
+    }, [reducedMotion]);
+    useLayoutEffect(() => {
+        useLyricFlatSettingsStore.getState().setFlatLyrics(text.flatLyrics);
+    }, [text.flatLyrics]);
     useEffect(() => {
         const element = videoRef.current;
         if (playing) void element?.play().catch(() => {});
@@ -112,11 +123,16 @@ function FoliaView() {
     useEffect(() => {
         const channel = new BroadcastChannel(settingsChannel);
         channel.onmessage = ({ data }) => {
+            if (data === 'machi-camera') {
+                if (songRef.current?.mode === 'machi') openMachiCameraBar();
+                return;
+            }
             if (!data?.settings || !data.text) return;
             const rate = data.settings.visualizerFrameRate;
             if (rate !== useVisualizerSettingsStore.getState().visualizerFrameRate) setGlobalVisualizerFrameRate(rate);
             if (typeof data.settings.glowBlurQuantize === 'boolean') setGlowBlurQuantized(data.settings.glowBlurQuantize);
             useVisualizerSettingsStore.setState(data.settings);
+            if (data.gyro) useGyroSettingsStore.setState(data.gyro);
             setText(data.text);
         };
         channel.postMessage('request');
@@ -178,12 +194,15 @@ function FoliaView() {
         const dual = buildBuiltinDualTheme();
         return { ...(song?.isDaylight ? dual.light : dual.dark), animationIntensity: text.intensity,
             fontStyle: text.font, fontWeight: text.weight || undefined,
+            fontFamilyStack: text.fontFallbacks, wordColors: text.wordColors,
             fontFamily: text.uploadedFont ? assets.font : undefined };
-    }, [song?.isDaylight, text.intensity, text.font, text.weight, text.uploadedFont, assets.font]);
+    }, [song?.isDaylight, text.intensity, text.font, text.weight, text.uploadedFont, text.fontFallbacks, text.wordColors, assets.font]);
     const subtitleTheme = useMemo(() => ({ ...theme, fontStyle: text.subtitleFont || theme.fontStyle,
         fontFamily: text.subtitleUploadedFont ? assets.font : text.subtitleFont ? undefined : theme.fontFamily,
+        fontFamilyStack: text.subtitleFontFallbacks.length || text.subtitleFont || text.subtitleUploadedFont
+            ? text.subtitleFontFallbacks : theme.fontFamilyStack,
         fontWeight: text.subtitleWeight || (text.subtitleFont ? undefined : theme.fontWeight) }),
-    [theme, text.subtitleFont, text.subtitleUploadedFont, text.subtitleWeight, assets.font]);
+    [theme, text.subtitleFont, text.subtitleUploadedFont, text.subtitleWeight, text.subtitleFontFallbacks, assets.font]);
 
     const blendEdges = Boolean(song?.blendEdges);
     const isDaylight = Boolean(song?.isDaylight);
@@ -231,6 +250,13 @@ function FoliaView() {
     const seekLine = React.useCallback((time: number) => {
         if (song?.canSeek) send('seek', { time, revision: song.revision });
     }, [song]);
+    const onTuningChange = React.useCallback((patch: object) => {
+        const mode = songRef.current?.mode;
+        const tuning = mode && getVisualizerTuning(mode);
+        if (!tuning) return;
+        const state = useVisualizerSettingsStore.getState() as unknown as Record<string, (value: object) => void>;
+        state[tuning.settingsSetterKey]?.(patch);
+    }, []);
     if (!song) return null;
 
     return (
@@ -243,8 +269,11 @@ function FoliaView() {
                     element.playbackRate = videoRate.current;
                     element.currentTime = Math.min(element.duration || Infinity, currentTime.get());
                 }} />}
+            {externalPage && <div aria-hidden="true" className="pointer-events-none absolute inset-0"
+                style={{ background: 'linear-gradient(to bottom, rgba(0,0,0,0.15), rgba(0,0,0,0.35))' }} />}
             <LyricRenderer
                 mode={song.mode}
+                animateStyleSwitch={text.animateStyleSwitch && !reducedMotion}
                 currentTime={currentTime}
                 duration={song.duration}
                 currentLineIndex={lineIndex}
@@ -261,14 +290,17 @@ function FoliaView() {
                 harmonySubtitleBackground={text.harmonyBackground}
                 visualizerOpacity={settings.visualizerOpacity}
                 visualizerTunings={tunings}
+                onVisualizerTuningChange={onTuningChange}
                 monetPortraitImage={assets.monetPortraitImage}
                 cappellaCustomAvatarImages={assets.cappellaCustomAvatarImages}
                 cappellaCustomEmojiImages={assets.cappellaCustomEmojiImages}
                 background={background.mode === 'url' ? { ...background, transparent: true } : background}
-                backgroundStaticMode={text.reducedMotion}
+                staticMode={text.staticRendering}
+                backgroundStaticMode={reducedMotion}
                 isDaylight={song.isDaylight}
-                subtitleContentMode={song.subtitles}
-                showSubtitleTranslation={song.subtitles !== 'none'}
+                hideTranslationSubtitle={text.hideBottomSubtitle}
+                subtitleContentMode={text.subtitleContent === 'inherit' ? song.subtitles : text.subtitleContent}
+                showSubtitleTranslation={(text.subtitleContent === 'inherit' ? song.subtitles : text.subtitleContent) !== 'none'}
                 audioPower={audioPower}
                 audioBands={audioBands}
                 songTitle={song.title}
@@ -295,5 +327,6 @@ if (new URLSearchParams(location.search).has('settings')) {
         root.render(<RenderBoundary><Settings /></RenderBoundary>);
     }).catch((error) => send('error', { message: String(error) }));
 } else {
+    useAppViewStore.getState().setView('player');
     root.render(<RenderBoundary><FoliaView /></RenderBoundary>);
 }
