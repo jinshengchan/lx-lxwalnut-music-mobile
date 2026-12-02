@@ -8,7 +8,7 @@ import { usePlayerMusicInfo, useProgress } from '@/store/player/hook'
 import { useSettingValue } from '@/store/setting/hook'
 import { useTheme } from '@/store/theme/hook'
 import { FOLIA_MODES, normalizeFoliaRandomModes } from './playback'
-import { FOLIA_ORIGIN, FOLIA_PAGE, foliaNativeConfig, useFoliaAssets, useFoliaLines } from './FoliaSurface'
+import { FOLIA_ORIGIN, FOLIA_PAGE, foliaNativeConfig, setFoliaClassicRotation, useFoliaAssets, useFoliaLines } from './FoliaSurface'
 import { saveFoliaTypographyFromPage, useFoliaTypographyBridge } from './useFoliaTypographyBridge'
 
 const PAGE = `${FOLIA_PAGE}?settings`
@@ -71,6 +71,8 @@ function FoliaSettings({ onClose, available }: { onClose: () => void; available:
         setReady(true)
       } else if (message.type === 'settings-typography') {
         saveFoliaTypographyFromPage(message.typography)
+      } else if (message.type === 'settings-classic-rotation' && typeof message.enabled === 'boolean') {
+        setFoliaClassicRotation(message.enabled)
       } else if (message.type === 'settings-machi-camera' && mode === 'machi') {
         onClose()
       } else if (message.type === 'settings-mode') {

@@ -190,6 +190,7 @@ export default function Settings() {
                 }
                 updateText({ intensity: defaultTypography.intensity });
                 if (tuner?.settingsResetterKey) actions[tuner.settingsResetterKey]?.();
+                if (mode === 'classic') post({ type: 'settings-classic-rotation', enabled: useVisualizerSettingsStore.getState().classicTuning.enableWordRotation });
                 break;
             case '背景':
                 background.resetSettings?.(bgActions);
@@ -249,6 +250,9 @@ export default function Settings() {
                             settings.handleSetKeywordColoringEnabled(patch.keywordColoringEnabled);
                         }
                         if (tuner) actions[tuner.settingsSetterKey]?.(patch);
+                        if (mode === 'classic' && typeof patch.enableWordRotation === 'boolean') {
+                            post({ type: 'settings-classic-rotation', enabled: patch.enableWordRotation });
+                        }
                     } })}</Suspense>
             </>}
             {tab === '背景' && <>

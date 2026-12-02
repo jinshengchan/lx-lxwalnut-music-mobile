@@ -32,9 +32,9 @@ export default defineConfig({
     const snapRotation = previousWordRotation.current !== wordRotation;
     React.useLayoutEffect(() => { previousWordRotation.current = wordRotation; }, [wordRotation]);
     const layoutVariants = buildGlowWordLayoutVariants(theme.animationIntensity, wordRotation, snapRotation);`)
-                        .replace(breathing, breathing + '\n    const viewportFit = useClassicViewportFit(!wordRotation, activeLine?.startTime, lyricAreaRef, wordConfigs, viewportWidth, viewportHeight, lyricContainerFloat?.animate);')
+                        .replace(breathing, breathing + '\n    const viewportFit = useClassicViewportFit(activeLine?.startTime, lyricAreaRef, wordConfigs, viewportWidth, viewportHeight, lyricContainerFloat?.animate);')
                         .replace(area, area + '\n                transformTemplate={viewportFit}')
-                        .replace(line, line + ' ${wordRotation ? "" : "relative"}')
+                        .replace(line, line + ' relative')
                         .replace(/^/, "import { useClassicViewportFit } from '../../../../lx-folia/useClassicViewportFit';\n");
                 }
                 if (id.endsWith('/visualizer/glowWordVariants.ts')) {

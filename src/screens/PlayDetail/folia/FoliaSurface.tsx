@@ -32,6 +32,13 @@ export const foliaNativeConfig: WebViewNativeConfig = { component: NativeWebView
 let assetCheck: Promise<boolean> | undefined
 const MAX_COVER_BYTES = 5 * 1024 * 1024
 let coverDownloadId = 0
+let classicRotation: boolean | undefined
+const classicRotationListeners = new Set<(enabled: boolean) => void>()
+
+export function setFoliaClassicRotation(enabled: boolean) {
+  classicRotation = enabled
+  classicRotationListeners.forEach(listener => listener(enabled))
+}
 
 export function useFoliaAssets() {
   const [available, setAvailable] = useState(false)
@@ -112,6 +119,16 @@ function FoliaPane({ mode, foreground, canSeek, children }: {
   const cover = useCover(music.pic)
   useFoliaSpectrum(ready && !failed && foreground && spectrumEnabled && playbackState === State.Playing, music.id, ref)
   useFoliaTypographyBridge(ref, ready)
+
+  useEffect(() => {
+    if (!ready || failed) return
+    const apply = (enabled: boolean) => {
+      ref.current?.injectJavaScript(`window.lxFoliaClassicRotation?.(${enabled}); true;`)
+    }
+    classicRotationListeners.add(apply)
+    if (classicRotation !== undefined) apply(classicRotation)
+    return () => { classicRotationListeners.delete(apply) }
+  }, [ready, failed])
 
   const lines = useFoliaLines(music, progress.maxPlayTime)
 

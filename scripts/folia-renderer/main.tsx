@@ -34,6 +34,7 @@ declare global {
         lxFoliaReceive?: (message: string) => void;
         lxFoliaVideo?: (trackId: string, url: string) => void;
         lxFoliaNomandCover?: (request: number, data: string | null) => void;
+        lxFoliaClassicRotation?: (enabled: boolean) => void;
     }
 }
 
@@ -113,6 +114,7 @@ function FoliaView() {
     const [lineIndex, setLineIndex] = useState(-1);
     const [playing, setPlaying] = useState(false);
     const songRef = useRef<FoliaSong | undefined>(undefined);
+    const nativeClassicRotation = useRef<boolean | undefined>(undefined);
     const videoRef = useRef<HTMLVideoElement>(null);
     const videoRate = useRef(1);
     const [video, setVideo] = useState<{ trackId: string; url: string }>();
@@ -192,7 +194,10 @@ function FoliaView() {
             const rate = data.settings.visualizerFrameRate;
             if (rate !== useVisualizerSettingsStore.getState().visualizerFrameRate) setGlobalVisualizerFrameRate(rate);
             if (typeof data.settings.glowBlurQuantize === 'boolean') setGlowBlurQuantized(data.settings.glowBlurQuantize);
-            useVisualizerSettingsStore.setState(data.settings);
+            const rotation = nativeClassicRotation.current;
+            useVisualizerSettingsStore.setState(rotation !== undefined && data.settings.classicTuning
+                ? { ...data.settings, classicTuning: { ...data.settings.classicTuning, enableWordRotation: rotation } }
+                : data.settings);
             if (data.gyro) useGyroSettingsStore.setState(data.gyro);
             setText(data.text);
         };
@@ -201,6 +206,13 @@ function FoliaView() {
     }, [setText]);
 
     useLayoutEffect(() => {
+        window.lxFoliaClassicRotation = enabled => {
+            nativeClassicRotation.current = enabled;
+            const { classicTuning } = useVisualizerSettingsStore.getState();
+            if (classicTuning.enableWordRotation !== enabled) {
+                useVisualizerSettingsStore.setState({ classicTuning: { ...classicTuning, enableWordRotation: enabled } });
+            }
+        };
         window.lxFoliaReceive = (raw) => {
             const message: FoliaMessage = JSON.parse(raw);
             const now = performance.now();
@@ -229,7 +241,10 @@ function FoliaView() {
             setPlaying(message.clock.playing && visible);
         };
         send('ready', { typography: readFoliaTypographyBackup() });
-        return () => { delete window.lxFoliaReceive; };
+        return () => {
+            delete window.lxFoliaClassicRotation;
+            delete window.lxFoliaReceive;
+        };
     }, [clock, currentTime]);
 
     useEffect(() => {
