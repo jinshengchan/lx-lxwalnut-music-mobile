@@ -15,7 +15,8 @@ import { PlayerState } from '../src/types';
 import { usePlaybackStore } from '../src/stores/usePlaybackStore';
 import { uploadAndRegisterLyricsFont } from '../src/services/customLyricsFont';
 import { FOLIA_MODES, type FoliaMode } from './playback';
-import { defaultTypography, getFoliaBackground, getFoliaSettings, saveFoliaTypography, settingsChannel, syncFoliaSong, type PlaybackDetails, useFoliaTypography } from './preferences';
+import { defaultTypography, getFoliaBackground, getFoliaSettings, readFoliaTypographyBackup, saveFoliaTypography, settingsChannel, syncFoliaSong, type PlaybackDetails, useFoliaTypography } from './preferences';
+import { createFoliaTypographyBackup } from './typography';
 import { useFoliaAssets } from './assets';
 import './settings.css';
 
@@ -77,7 +78,7 @@ export default function Settings() {
         window.addEventListener('kinetic:seek', seek);
         window.addEventListener('kinetic:toggle-play', play);
         void i18n.changeLanguage('zh-CN');
-        post({ type: 'settings-ready' });
+        post({ type: 'settings-ready', typography: readFoliaTypographyBackup() });
         return () => {
             delete window.lxFoliaSettings;
             delete window.lxFoliaEditorSong;
@@ -103,6 +104,10 @@ export default function Settings() {
         const next = { ...text, ...patch };
         saveFoliaTypography(next);
         setText(next);
+        const typography = createFoliaTypographyBackup(next);
+        if (JSON.stringify(typography) !== JSON.stringify(createFoliaTypographyBackup(text))) {
+            post({ type: 'settings-typography', typography });
+        }
     };
     useEffect(() => {
         window.lxFoliaSpectrumPermission = spectrum => updateText({ spectrum });

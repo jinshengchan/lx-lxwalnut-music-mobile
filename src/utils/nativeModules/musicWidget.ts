@@ -4,6 +4,12 @@ const { MusicWidgetModule } = NativeModules
 
 const widgetEmitter = new NativeEventEmitter(MusicWidgetModule)
 
+export const hasProgressWidget = (): Promise<boolean> => MusicWidgetModule.hasProgressWidget()
+export const updateWidgetProgress = (position: number, duration: number): Promise<boolean> =>
+  MusicWidgetModule.updateWidgetProgress(position, duration)
+export const onProgressWidgetChanged = (callback: () => void) =>
+  widgetEmitter.addListener('widget-progress-instances-changed', callback)
+
 /**
  * Update the home screen widgets (4x1 & 4x2) with current playback info
  */

@@ -55,12 +55,39 @@ public class MusicWidgetProvider4x2 extends AppWidgetProvider {
 
     private static final ExecutorService executor = Executors.newSingleThreadExecutor();
     private static final Handler mainHandler = new Handler(Looper.getMainLooper());
+    static final String ACTION_INSTANCES_CHANGED = "com.lxwalnut.music.mobile.widget.PROGRESS_INSTANCES_CHANGED";
 
     @Override
     public void onUpdate(Context context, AppWidgetManager appWidgetManager, int[] appWidgetIds) {
         for (int appWidgetId : appWidgetIds) {
             updateWidget(context, appWidgetManager, appWidgetId);
         }
+        notifyInstancesChanged(context);
+    }
+
+    @Override
+    public void onDisabled(Context context) {
+        super.onDisabled(context);
+        notifyInstancesChanged(context);
+    }
+
+    private void notifyInstancesChanged(Context context) {
+        context.sendBroadcast(new Intent(ACTION_INSTANCES_CHANGED).setPackage(context.getPackageName()));
+    }
+
+    static int[] getInstances(Context context, AppWidgetManager manager) {
+        return manager.getAppWidgetIds(new ComponentName(context, MusicWidgetProvider4x2.class));
+    }
+
+    static boolean updatePlaybackProgress(Context context, double position, double duration) {
+        AppWidgetManager manager = AppWidgetManager.getInstance(context);
+        int[] ids = getInstances(context, manager);
+        for (int id : ids) {
+            RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.widget_music_4x2);
+            setProgress(views, (long) position, (long) duration);
+            manager.partiallyUpdateAppWidget(id, views);
+        }
+        return ids.length > 0;
     }
 
     // Only our own process may drive playback through the widget buttons.
@@ -213,7 +240,7 @@ public class MusicWidgetProvider4x2 extends AppWidgetProvider {
         appWidgetManager.partiallyUpdateAppWidget(appWidgetId, views);
     }
 
-    private void setProgress(RemoteViews views, long position, long duration) {
+    private static void setProgress(RemoteViews views, long position, long duration) {
         int max = (int) Math.max(duration, 1);
         int progress = (int) Math.max(position, 0);
         views.setProgressBar(R.id.widget_progress, max, progress, false);

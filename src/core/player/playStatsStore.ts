@@ -10,6 +10,7 @@ let loaded = false
 let dirty = false
 let readCorrupted = false
 let saveTimer: number | null = null
+let pendingSave = Promise.resolve()
 
 export const loadPlayStats = async (): Promise<LX.Player.PlayStatsItem[]> => {
   if (loaded) return list
@@ -78,11 +79,16 @@ const compact = () => {
   }
 }
 
-export const flushPlayStats = async () => {
+export const flushPlayStats = () => {
   if (saveTimer != null) {
     BackgroundTimer.clearTimeout(saveTimer)
     saveTimer = null
   }
+  pendingSave = pendingSave.then(persistPlayStats)
+  return pendingSave
+}
+
+const persistPlayStats = async () => {
   if (!dirty) return
   if (readCorrupted) {
     console.log(

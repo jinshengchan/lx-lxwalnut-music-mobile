@@ -1,6 +1,6 @@
 import { getLogFilter } from '@/utils/debugLog'
 import { sourceTestLog } from '@/utils/log'
-import { probeGetRangeToFile, BROWSER_USER_AGENT } from '@/utils/urlProbe'
+import { probeAudioRange, BROWSER_USER_AGENT } from '@/utils/urlProbe'
 
 interface ProbeResponse {
   response: Response
@@ -44,7 +44,7 @@ export const probeAudioUrl = async (url: string, sourceTag?: string): Promise<Pr
         `[TEST][probe] HEAD failed (${headResponse.status}), fallback to GET Range`
       )
 
-    let getResult = await probeGetRangeToFile(url)
+    const getResult = await probeAudioRange(url)
     if (getResult) {
       if (detail) {
         sourceTestLog.info(
@@ -61,18 +61,12 @@ export const probeAudioUrl = async (url: string, sourceTag?: string): Promise<Pr
         ok: getResult.status >= 200 && getResult.status < 400,
         headers: getResult.headers as unknown as Headers,
       } as Response
-      if (getResult.totalBytes > 0) {
-        contentLength = String(getResult.totalBytes)
-      } else {
-        const contentRange = getResult.headers.get('content-range')
-        contentLength =
-          contentRange?.match(/\/(\d+)$/)?.[1] ?? getResult.headers.get('content-length')
-      }
+      contentLength = getResult.totalBytes > 0 ? String(getResult.totalBytes) : null
     }
 
     if (!getResult || getResult.status >= 400) {
       if (detail) sourceTestLog.info(`[TEST][probe] probe_without_ua_failed, retry with browser UA`)
-      const uaResult = await probeGetRangeToFile(url, { 'User-Agent': BROWSER_USER_AGENT })
+      const uaResult = await probeAudioRange(url, { 'User-Agent': BROWSER_USER_AGENT })
       if (uaResult) {
         sourceTestLog.info(
           `[TEST][probe] UA retry -> status=${uaResult.status} ct=${uaResult.headers.get('content-type')} cl=${uaResult.headers.get('content-length')} cr=${uaResult.headers.get('content-range')}`
@@ -83,13 +77,7 @@ export const probeAudioUrl = async (url: string, sourceTag?: string): Promise<Pr
           ok: uaResult.status >= 200 && uaResult.status < 400,
           headers: uaResult.headers as unknown as Headers,
         } as Response
-        if (uaResult.totalBytes > 0) {
-          contentLength = String(uaResult.totalBytes)
-        } else {
-          const contentRange = uaResult.headers.get('content-range')
-          contentLength =
-            contentRange?.match(/\/(\d+)$/)?.[1] ?? uaResult.headers.get('content-length')
-        }
+        contentLength = uaResult.totalBytes > 0 ? String(uaResult.totalBytes) : null
       }
     }
   } else if (
@@ -104,11 +92,9 @@ export const probeAudioUrl = async (url: string, sourceTag?: string): Promise<Pr
     const rangeProbe = async (
       extraHeaders: Record<string, string> = {}
     ): Promise<string | null> => {
-      const r = await probeGetRangeToFile(url, extraHeaders)
+      const r = await probeAudioRange(url, extraHeaders)
       if (!r || r.status < 200 || r.status >= 300) return null
-      const cr = r.headers.get('content-range')
-      const total = cr?.match(/\/(\d+)\s*$/)?.[1] ?? r.headers.get('content-length')
-      return total ?? null
+      return r.totalBytes > 0 ? String(r.totalBytes) : null
     }
     contentLength = await rangeProbe()
     if (!contentLength) {
@@ -131,10 +117,7 @@ export const probeAudioUrl = async (url: string, sourceTag?: string): Promise<Pr
     )
   }
 
-  if (!contentLength) {
-    const contentRange = response.headers.get('content-range')
-    contentLength = contentRange?.match(/\/(\d+)$/)?.[1] ?? response.headers.get('content-length')
-  }
+  if (!contentLength && response === headResponse && headCl && headCl !== '0') contentLength = headCl
   return { response, contentLength }
 }
 

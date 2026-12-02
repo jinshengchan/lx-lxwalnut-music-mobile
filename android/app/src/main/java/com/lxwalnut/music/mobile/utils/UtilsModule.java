@@ -45,10 +45,19 @@ import com.facebook.react.bridge.Promise;
 import com.facebook.react.bridge.ReactApplicationContext;
 import com.facebook.react.bridge.ReactContextBaseJavaModule;
 import com.facebook.react.bridge.ReactMethod;
+import com.facebook.react.bridge.ReadableMap;
+import com.facebook.react.bridge.ReadableMapKeySetIterator;
 import com.facebook.react.bridge.UiThreadUtil;
 import com.facebook.react.bridge.WritableArray;
 import com.facebook.react.bridge.WritableMap;
 import com.facebook.react.bridge.WritableNativeArray;
+import com.facebook.react.modules.network.OkHttpClientProvider;
+
+import okhttp3.Call;
+import okhttp3.Callback;
+import okhttp3.Request;
+import okhttp3.Response;
+import okhttp3.ResponseBody;
 
 import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
@@ -1526,6 +1535,53 @@ public class UtilsModule extends ReactContextBaseJavaModule {
     } catch (Exception e) {
       Log.e("UtilsModule", "openAppUninstallActivity failed: " + e.getMessage());
       promise.resolve(false);
+    }
+  }
+
+  @ReactMethod
+  public void probeAudioRange(String url, ReadableMap headers, int timeoutMs, Promise promise) {
+    try {
+      Request.Builder request = new Request.Builder().url(url);
+      ReadableMapKeySetIterator keys = headers.keySetIterator();
+      while (keys.hasNextKey()) {
+        String name = keys.nextKey();
+        request.header(name, headers.getString(name));
+      }
+      request.header("Range", "bytes=0-0").header("Accept-Encoding", "identity");
+      Call probe = OkHttpClientProvider.getOkHttpClient().newCall(request.build());
+      probe.timeout().timeout(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS);
+      probe.enqueue(new Callback() {
+        @Override
+        public void onFailure(Call call, java.io.IOException error) {
+          promise.reject("AUDIO_PROBE_FAILED", error);
+        }
+
+        @Override
+        public void onResponse(Call call, Response response) {
+          try {
+            WritableMap result = Arguments.createMap();
+            result.putInt("status", response.code());
+            WritableMap responseHeaders = Arguments.createMap();
+            for (String name : response.headers().names()) {
+              responseHeaders.putString(name.toLowerCase(java.util.Locale.ROOT), response.header(name));
+            }
+            result.putMap("headers", responseHeaders);
+            ResponseBody body = response.body();
+            // Read one byte to distinguish a playable stream from an empty response.
+            result.putBoolean("hasBody", body != null && response.isSuccessful()
+                && body.contentLength() != 0 && body.source().request(1));
+            promise.resolve(result);
+          } catch (java.io.IOException error) {
+            promise.reject("AUDIO_PROBE_FAILED", error);
+          } finally {
+            // Cancel first: closing an active OkHttp response can drain unread bytes for reuse.
+            call.cancel();
+            response.close();
+          }
+        }
+      });
+    } catch (IllegalArgumentException error) {
+      promise.reject("AUDIO_PROBE_FAILED", error);
     }
   }
 

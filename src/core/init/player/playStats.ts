@@ -1,4 +1,5 @@
 import { AppState } from 'react-native'
+import BackgroundTimer from 'react-native-background-timer'
 import playerState from '@/store/player/state'
 import settingState from '@/store/setting/state'
 import { isOneDriveMusicInfo } from '@/core/oneDrive/utils'
@@ -9,7 +10,7 @@ import {
   markPlayStatsDirty,
 } from '@/core/player/playStatsStore'
 
-const MAX_FRAME_DELTA_MS = 5000
+const CHECKPOINT_MS = 60000
 
 const MODE_ENABLE_KEY: Record<LX.Player.PlayMode, keyof LX.AppSetting> = {
   online: 'playStats.enableOnline',
@@ -35,7 +36,8 @@ let currentMusicInfo: LX.Music.MusicInfo | null = null
 let recordedItem: LX.Player.PlayStatsItem | null = null
 let isRecorded = false
 let accumulatedMs = 0
-let lastTickMs = 0
+let listeningSince: number | null = null
+let checkpoint: number | null = null
 let isPlaying = false
 let thresholdMs = getThresholdMs()
 let currentMode: LX.Player.PlayMode = 'online'
@@ -47,13 +49,12 @@ const statsFingerprint = (musicInfo: LX.Music.MusicInfo) => {
 }
 
 const finalizeSession = () => {
-  if (recordedItem) markPlayStatsDirty()
+  handlePause()
   recordedItem = null
   currentMusicInfo = null
   currentMode = 'online'
   isRecorded = false
   accumulatedMs = 0
-  lastTickMs = 0
 }
 
 const handleMusicToggled = () => {
@@ -81,26 +82,11 @@ const handleMusicToggled = () => {
   thresholdMs = getThresholdMs()
 }
 
-const handlePlayStateChanged = (state: boolean) => {
-  isPlaying = state
-  if (!state && recordedItem) {
-    markPlayStatsDirty()
-    void flushPlayStats()
-  }
-}
-
-const handlePlayProgressChanged = () => {
-  if (!isPlaying || !currentMusicInfo) return
-  if (!modeEnabled(currentMode)) return
+const recordListening = () => {
+  if (listeningSince == null || !currentMusicInfo) return
   const now = Date.now()
-  if (lastTickMs === 0) {
-    lastTickMs = now
-    return
-  }
-  const delta = now - lastTickMs
-  lastTickMs = now
-  if (delta <= 0 || delta > MAX_FRAME_DELTA_MS) return
-  accumulatedMs += delta
+  accumulatedMs += Math.max(0, now - listeningSince)
+  listeningSince = now
 
   if (!isRecorded && accumulatedMs >= thresholdMs) {
     isRecorded = true
@@ -124,22 +110,64 @@ const handlePlayProgressChanged = () => {
       musicInfo: currentMusicInfo,
     }
     recordedItem = addPlayStatsItem(item)
-  } else if (isRecorded && recordedItem) {
+  } else if (recordedItem && recordedItem.playTime !== Math.floor(accumulatedMs / 1000)) {
     recordedItem.playTime = Math.floor(accumulatedMs / 1000)
     markPlayStatsDirty()
   }
+}
+
+const scheduleCheckpoint = () => {
+  if (checkpoint != null) BackgroundTimer.clearTimeout(checkpoint)
+  if (listeningSince == null) {
+    checkpoint = null
+    return
+  }
+  const delay = isRecorded ? CHECKPOINT_MS : Math.min(CHECKPOINT_MS, Math.max(1, thresholdMs - accumulatedMs))
+  checkpoint = BackgroundTimer.setTimeout(() => {
+    checkpoint = null
+    recordListening()
+    scheduleCheckpoint()
+  }, delay)
+}
+
+const handlePlay = () => {
+  isPlaying = true
+  if (listeningSince != null || !currentMusicInfo || !modeEnabled(currentMode)) return
+  listeningSince = Date.now()
+  scheduleCheckpoint()
+}
+
+const stopListening = () => {
+  recordListening()
+  listeningSince = null
+  scheduleCheckpoint()
+  void flushPlayStats()
+}
+
+function handlePause() {
+  isPlaying = false
+  stopListening()
 }
 
 export default async () => {
   await loadPlayStats()
 
   global.app_event.on('musicToggled', handleMusicToggled)
-  global.state_event.on('playStateChanged', handlePlayStateChanged)
-  global.state_event.on('playProgressChanged', handlePlayProgressChanged)
+  global.app_event.on('play', handlePlay)
+  global.app_event.on('pause', handlePause)
+  global.app_event.on('stop', handlePause)
+  global.app_event.on('error', handlePause)
+  global.app_event.on('playerLoadstart', handlePause)
+  global.app_event.on('playerEnded', handlePause)
+  global.state_event.on('configUpdated', (keys: Array<keyof LX.AppSetting>) => {
+    if (!keys.includes(MODE_ENABLE_KEY[currentMode])) return
+    if (!modeEnabled(currentMode)) stopListening()
+    else if (isPlaying) handlePlay()
+  })
 
   AppState.addEventListener('change', (next) => {
-    if (next === 'background' && recordedItem) {
-      markPlayStatsDirty()
+    if (next === 'background') {
+      recordListening()
       void flushPlayStats()
     }
   })

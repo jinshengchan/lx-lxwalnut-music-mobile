@@ -13,6 +13,7 @@ import playerState from '@/store/player/state'
 import { useSettingValue } from '@/store/setting/hook'
 import { useTheme } from '@/store/theme/hook'
 import useFoliaSpectrum from './useFoliaSpectrum'
+import { saveFoliaTypographyFromPage, useFoliaTypographyBridge } from './useFoliaTypographyBridge'
 import {
   buildFoliaLines, FOLIA_MODES, isFoliaExternalPage, readFoliaBackground, type FoliaMessage, type FoliaMode, type FoliaSong,
 } from './playback'
@@ -101,6 +102,7 @@ function FoliaPane({ mode, foreground, canSeek, children }: {
   const isDaylight = !useTheme().isDark
   const cover = useCover(music.pic)
   useFoliaSpectrum(ready && !failed && foreground && spectrumEnabled && playbackState === State.Playing, music.id, ref)
+  useFoliaTypographyBridge(ref, ready)
 
   const lines = useFoliaLines(music, progress.maxPlayTime)
 
@@ -181,6 +183,7 @@ function FoliaPane({ mode, foreground, canSeek, children }: {
     try {
       const message = JSON.parse(nativeEvent.data)
       if (message.type === 'ready') {
+        saveFoliaTypographyFromPage(message.typography, true)
         stamp.current.snapshot = null
         setReady(true)
       } else if (message.type === 'mv-background' && typeof message.enabled === 'boolean') {

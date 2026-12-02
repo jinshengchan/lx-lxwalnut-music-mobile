@@ -19,7 +19,6 @@ import {
 import { LIST_IDS } from '@/config/constant'
 import { setActiveList, setUserList } from '@/core/list'
 import listState from '@/store/list/state'
-import { logOperation } from '@/core/sync/opQueue'
 const markListsChanged = () => global.app_event.webdavSyncChanged('lists')
 
 const updateUserList = async (userLists: LX.List.UserListInfo[]) => {
@@ -78,10 +77,7 @@ class ListEvent extends Event {
     global.app_event.myListMusicUpdate(changedIds)
     this.emit('list_data_overwrite', listData, isRemote)
     checkListExist(changedIds)
-    if (!isRemote) {
-      await logOperation({ action: 'list_data_overwrite', data: listData })
-      markListsChanged()
-    }
+    if (!isRemote) markListsChanged()
   }
 
   async list_create(position: number, lists: LX.List.UserListInfo[], isRemote: boolean = false) {
@@ -91,10 +87,7 @@ class ListEvent extends Event {
     }
     await updateUserList(userLists)
     this.emit('list_create', position, lists, isRemote)
-    if (!isRemote) {
-      await logOperation({ action: 'list_create', data: { position, listInfos: lists } })
-      markListsChanged()
-    }
+    if (!isRemote) markListsChanged()
   }
 
   async list_remove(ids: string[], isRemote: boolean = false) {
@@ -104,28 +97,19 @@ class ListEvent extends Event {
     this.emit('list_remove', ids, isRemote)
     global.app_event.myListMusicUpdate(changedIds)
     checkListExist(changedIds)
-    if (!isRemote) {
-      await logOperation({ action: 'list_remove', data: ids })
-      markListsChanged()
-    }
+    if (!isRemote) markListsChanged()
   }
   async list_update(lists: LX.List.UserListInfo[], isRemote: boolean = false) {
     userListsUpdate(lists)
     await updateUserList(userLists)
     this.emit('list_update', lists, isRemote)
-    if (!isRemote) {
-      await logOperation({ action: 'list_update', data: lists })
-      markListsChanged()
-    }
+    if (!isRemote) markListsChanged()
   }
   async list_update_position(position: number, ids: string[], isRemote: boolean = false) {
     userListsUpdatePosition(position, ids)
     await updateUserList(userLists)
     this.emit('list_update_position', position, ids, isRemote)
-    if (!isRemote) {
-      await logOperation({ action: 'list_update_position', data: { position, ids } })
-      markListsChanged()
-    }
+    if (!isRemote) markListsChanged()
   }
   async list_music_overwrite(
     listId: string,
@@ -135,10 +119,7 @@ class ListEvent extends Event {
     const changedIds = await listMusicOverwrite(listId, musicInfos)
     await checkUpdateList(changedIds)
     this.emit('list_music_overwrite', listId, musicInfos, isRemote)
-    if (!isRemote && listId !== LIST_IDS.TEMP) {
-      await logOperation({ action: 'list_music_overwrite', data: { listId, musicInfos } })
-      markListsChanged()
-    }
+    if (!isRemote && listId !== LIST_IDS.TEMP) markListsChanged()
   }
   async list_music_add(
     listId: string,
@@ -149,13 +130,7 @@ class ListEvent extends Event {
     const changedIds = await listMusicAdd(listId, musicInfos, addMusicLocationType)
     await checkUpdateList(changedIds)
     this.emit('list_music_add', listId, musicInfos, addMusicLocationType, isRemote)
-    if (!isRemote) {
-      await logOperation({
-        action: 'list_music_add',
-        data: { id: listId, musicInfos, addMusicLocationType },
-      })
-      markListsChanged()
-    }
+    if (!isRemote) markListsChanged()
   }
   async list_music_move(
     fromId: string,
@@ -167,22 +142,13 @@ class ListEvent extends Event {
     const changedIds = await listMusicMove(fromId, toId, musicInfos, addMusicLocationType)
     await checkUpdateList(changedIds)
     this.emit('list_music_move', fromId, toId, musicInfos, addMusicLocationType, isRemote)
-    if (!isRemote) {
-      await logOperation({
-        action: 'list_music_move',
-        data: { fromId, toId, musicInfos, addMusicLocationType },
-      })
-      markListsChanged()
-    }
+    if (!isRemote) markListsChanged()
   }
   async list_music_remove(listId: string, ids: string[], isRemote: boolean = false) {
     const changedIds = await listMusicRemove(listId, ids)
     await checkUpdateList(changedIds)
     this.emit('list_music_remove', listId, ids, isRemote)
-    if (!isRemote && listId !== LIST_IDS.TEMP) {
-      await logOperation({ action: 'list_music_remove', data: { listId, ids } })
-      markListsChanged()
-    }
+    if (!isRemote && listId !== LIST_IDS.TEMP) markListsChanged()
   }
 
   async list_music_update(musicInfos: LX.List.ListActionMusicUpdate, isRemote: boolean = false) {
@@ -192,19 +158,13 @@ class ListEvent extends Event {
 
     const persistentMusicInfos = musicInfos.filter((item) => item.id !== LIST_IDS.TEMP)
     this.emit('list_music_update', musicInfos, isRemote)
-    if (!isRemote && persistentMusicInfos.length) {
-      await logOperation({ action: 'list_music_update', data: persistentMusicInfos })
-      markListsChanged()
-    }
+    if (!isRemote && persistentMusicInfos.length) markListsChanged()
   }
   async list_music_clear(ids: string[], isRemote: boolean = false) {
     const changedIds = await listMusicClear(ids)
     await checkUpdateList(changedIds)
     this.emit('list_music_clear', ids, isRemote)
-    if (!isRemote) {
-      await logOperation({ action: 'list_music_clear', data: ids })
-      markListsChanged()
-    }
+    if (!isRemote) markListsChanged()
   }
   async list_music_update_position(
     listId: string,
@@ -215,10 +175,7 @@ class ListEvent extends Event {
     const changedIds = await listMusicUpdatePosition(listId, position, ids)
     await checkUpdateList(changedIds)
     this.emit('list_music_update_position', listId, position, ids, isRemote)
-    if (!isRemote && listId !== LIST_IDS.TEMP) {
-      await logOperation({ action: 'list_music_update_position', data: { listId, position, ids } })
-      markListsChanged()
-    }
+    if (!isRemote && listId !== LIST_IDS.TEMP) markListsChanged()
   }
 }
 

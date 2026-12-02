@@ -41,7 +41,7 @@ const getMaxConcurrentDownloads = () => {
 }
 let activeDownloadCount = 0
 const activeDownloadTasks = new Map<string, any>()
-const reuploadPaths = new Map<string, string>()
+const runningTasks = new Set<string>()
 const reservedDownloadPaths = new Set<string>()
 let cacheSaveMetadata = Promise.resolve()
 
@@ -175,7 +175,8 @@ const detectAudioExtension = (header: Buffer): string | null => {
 const renameToAvailablePath = async (
   filePath: string,
   targetPath: string,
-  preserveSidecar = false
+  preserveSidecar = false,
+  owner?: DownloadTask
 ): Promise<string> => {
   const lastSlash = targetPath.lastIndexOf('/')
   const lastDot = targetPath.lastIndexOf('.')
@@ -183,7 +184,7 @@ const renameToAvailablePath = async (
   const name = targetPath.slice(lastSlash + 1, lastDot)
   const ext = targetPath.slice(lastDot + 1)
   while (true) {
-    const path = await reserveDownloadFilePath(dir, name, ext, preserveSidecar)
+    const path = await reserveDownloadFilePath(dir, name, ext, preserveSidecar, owner)
     try {
       if (await renameDownloadFile(filePath, path)) return path
     } finally {
@@ -239,21 +240,20 @@ const getLocalSourceExtension = async (musicInfo: LX.Music.MusicInfo): Promise<s
   return (await existsFile(plainPath).catch(() => false)) ? ext : ''
 }
 
-const isDownloadPathTaken = async (filePath: string) => {
-  if (downloadState.tasks.some((task) => task.filePath === filePath)) return true
-  return existsFile(filePath).catch(() => false)
-}
-
 const reserveDownloadFilePath = async (
   dir: string,
   fileName: string,
   extension: string,
-  preserveSidecar = false
+  preserveSidecar = false,
+  owner?: DownloadTask
 ) => {
+  const isClaimed = (path: string) => downloadState.tasks.some(
+    (task) => task !== owner && task.filePath === path
+  )
   const isTaken = async (path: string) => {
     const sidecar = path.slice(0, path.lastIndexOf('.')) + '.lrc'
     return (
-      (await isDownloadPathTaken(path)) ||
+      (await existsFile(path).catch(() => false)) ||
       (preserveSidecar && (await existsFile(sidecar).catch(() => false)))
     )
   }
@@ -262,7 +262,7 @@ const reserveDownloadFilePath = async (
   while (
     (await isTaken(candidate)) ||
     reservedDownloadPaths.has(candidate) ||
-    downloadState.tasks.some((task) => task.filePath === candidate)
+    isClaimed(candidate)
   ) {
     index += 1
     candidate = `${dir}/${fileName}_${index}.${extension}`
@@ -272,6 +272,7 @@ const reserveDownloadFilePath = async (
 }
 
 const runDownloadTask = async (task: DownloadTask) => {
+  runningTasks.add(task.id)
   console.log(
     `[DOWNLOAD][queue] start_task | id=${task.id} | name=${task.musicInfo.name} | source=${task.musicInfo.source} | quality=${task.quality} | active=${activeDownloadCount} | queue_left=${taskQueue.length}`
   )
@@ -282,12 +283,11 @@ const runDownloadTask = async (task: DownloadTask) => {
       `DOWN_QUEUE event=download_exception task_id=${task.id} error=${error?.message || error}`
     )
     const currentTask = downloadState.tasks.find((t) => t.id === task.id)
-    if (currentTask && currentTask.status === 'paused') {
-      console.log(`DOWN_QUEUE event=download_error_ignored reason=task_paused task_id=${task.id}`)
-    } else {
-      downloadActions.updateTask(task.id, { status: 'error', errorMsg: error.message })
+    if (currentTask === task && task.status === 'downloading') {
+      downloadActions.updateTask(task.id, { status: 'error', errorMsg: error?.message ?? String(error) })
     }
   } finally {
+    runningTasks.delete(task.id)
     activeDownloadCount--
     console.log(
       `[DOWNLOAD][queue] task_finished | id=${task.id} | active=${activeDownloadCount} | queue_left=${taskQueue.length}`
@@ -304,8 +304,9 @@ const processQueue = () => {
     `[DOWNLOAD][queue] process_queue_triggered | active=${activeDownloadCount} | queue_len=${taskQueue.length} | max_concurrent=${max}`
   )
   while (activeDownloadCount < max && taskQueue.length > 0) {
-    const task = taskQueue.shift()
-    if (!task) break
+    const index = taskQueue.findIndex((task) => !runningTasks.has(task.id))
+    if (index < 0) break
+    const [task] = taskQueue.splice(index, 1)
     activeDownloadCount++
     void runDownloadTask(task)
   }
@@ -320,11 +321,12 @@ const startDownload = async (task: DownloadTask) => {
   )
 
   const initialTask = downloadState.tasks.find((t) => t.id === task.id)
-  if (!initialTask || initialTask.status === 'paused') {
+  if (initialTask !== task || task.status !== 'waiting') {
     return
   }
 
   downloadActions.updateTask(task.id, { status: 'downloading' })
+  const isCurrent = () => downloadState.tasks.includes(task) && task.status === 'downloading'
 
   const target = getTaskTarget(task)
   const isRemote = target !== 'local'
@@ -334,11 +336,7 @@ const startDownload = async (task: DownloadTask) => {
   if (target === 'onedrive') {
     await getValidOneDriveAuth()
   } else if (target === 'webdav') {
-    if (!isWebDavConfigured()) {
-      toast('WebDAV 未配置，请在设置中填写 WebDAV 地址、用户名和密码', 'long')
-      removeTask(task.id)
-      return
-    }
+    if (!isWebDavConfigured()) throw new Error('WebDAV 未配置，请先填写 WebDAV 地址、用户名和密码')
   } else if (target === 'wycloud' && !settingState.setting['common.wy_cookie']) {
     toast('未设置网易云 Cookie，请先登录网易云音乐', 'long')
     removeTask(task.id)
@@ -347,7 +345,10 @@ const startDownload = async (task: DownloadTask) => {
 
   let url: string = ''
   let headers: any = getDownloadHeaders(task)
-  if (!reuploadPaths.has(task.id)) {
+  const retainedPath = (target === 'webdav' || target === 'onedrive') && task.localFilePath
+  const reuploadPath = retainedPath && !task.isRemoteSynced && retainedPath.startsWith(cacheDir + '/') &&
+    await existsFile(retainedPath).catch(() => false) ? retainedPath : ''
+  if (!reuploadPath) {
     if (task.musicInfo.source === 'bilibili') {
       try {
         const result = await bilibiliSdk.getMusicUrl(task.musicInfo, task.quality).promise
@@ -360,8 +361,7 @@ const startDownload = async (task: DownloadTask) => {
         // per song failure stays silent (a toast swallows taps and drops frames in batches);
         // the reason goes to the log and stays visible on the task row / error page
         console.error(`[DOWNLOAD] get_url_failed | id=${task.id} | ${error?.message ?? error}`)
-        removeTask(task.id)
-        return
+        throw error
       }
     } else if (task.musicInfo.source === 'qs') {
       url = await getQsOnlineMusicUrl({
@@ -378,37 +378,29 @@ const startDownload = async (task: DownloadTask) => {
   }
 
   const isBilibiliSource = task.musicInfo.source === 'bilibili'
-  let finalFilePath = task.filePath
-
   console.log(
     `[DOWNLOAD][queue] url_acquired | id=${task.id} | url_valid=${!!url} | url=${url ? url : '(empty)'}`
   )
 
-  const currentTask = downloadState.tasks.find((t) => t.id === task.id)
-  if (!currentTask || currentTask.status === 'paused') {
-    return
-  }
+  if (!isCurrent()) return
 
   // 只认 URL 里真实存在的扩展名；汽水这类无扩展名的直链必须保留任务里按音质算出的容器
   const urlExtension = extractAudioExtensionFromUrl(url)
   const taskExt = task.filePath.substring(task.filePath.lastIndexOf('.') + 1).toLowerCase()
-  const taskBaseName = task.filePath
-    .substring(task.filePath.lastIndexOf('/') + 1)
-    .replace(/\.[^.]+$/, '')
+  let finalFilePath = task.isRemoteSynced
+    ? `${downloadDir}/${isRemote ? `lx_upload_${task.id}` : task.fileName}.${taskExt}`
+    : task.filePath
 
-  let downloadFilePath = task.filePath
+  let downloadExt = taskExt
   if (isBilibiliSource && urlExtension) {
-    downloadFilePath = `${downloadDir}/${taskBaseName}.${task.id}.download.${urlExtension}`
-    console.log(`DOWNLOAD event=temp_path_download source=bilibili path=${downloadFilePath}`)
+    downloadExt = urlExtension
   } else if (urlExtension && urlExtension !== taskExt) {
-    downloadFilePath = `${downloadDir}/${taskBaseName}.${task.id}.download.${urlExtension}`
-    finalFilePath = `${downloadDir}/${taskBaseName}.${urlExtension}`
-    console.log(
-      `[DOWNLOAD][file] url_extension_mismatch url_ext=(${urlExtension}) task_ext=(${taskExt}) action=use_real_ext: ${downloadFilePath} -> ${finalFilePath}`
-    )
+    downloadExt = urlExtension
+    finalFilePath = `${finalFilePath.slice(0, finalFilePath.lastIndexOf('.'))}.${urlExtension}`
   }
 
   if (target === 'local') await requestStoragePermission()
+  if (!isCurrent()) return
 
   // the per song "downloading" toast is gone: in a batch every one of them swallowed taps,
   // progress is visible on the download manager page instead
@@ -416,104 +408,102 @@ const startDownload = async (task: DownloadTask) => {
   let lastTime = Date.now()
   let downloadTotal = 0
   let downloadedFilePath: string
+  let temporaryPath: string | undefined
+  let transfer: typeof currentDownloadTask
   try {
-    if (reuploadPaths.has(task.id)) {
-      downloadedFilePath = reuploadPaths.get(task.id)!
-      reuploadPaths.delete(task.id)
+    if (reuploadPath) {
+      downloadedFilePath = reuploadPath
       finalFilePath = downloadedFilePath
       console.log('REUPLOAD event=reuse_local_file action=skip_download path=', downloadedFilePath)
-    } else if (url.startsWith('file://') || url.startsWith('/')) {
-      const sourcePath = url.startsWith('file://') ? url.slice('file://'.length) : url
-      if (!(await RNFetchBlob.fs.exists(sourcePath))) {
-        throw new Error(`本地音频文件不存在: ${sourcePath}`)
-      }
-      if (sourcePath === downloadFilePath) {
-        downloadedFilePath = sourcePath
-      } else {
-        // The source is a file from the user's library. Work on a copy so the upload and the
-        // cleanup below can never move or delete the original (it used to be renamed into the
-        // cache directory and then unlinked).
-        await RNFetchBlob.fs.cp(sourcePath, downloadFilePath).catch(async () => {
-          await unlink(downloadFilePath).catch(() => {})
-          await RNFetchBlob.fs.cp(sourcePath, downloadFilePath)
-        })
-        downloadedFilePath = downloadFilePath
-        console.log(`DOWNLOAD event=copy_local_source ${sourcePath} -> ${downloadFilePath}`)
-      }
     } else {
-      const downloadTask = RNFetchBlob.config({
-        path: downloadFilePath,
-        fileCache: true,
-      }).fetch('GET', url, headers)
-
-      currentDownloadTask = downloadTask
-      activeDownloadTasks.set(task.id, downloadTask)
-      downloadTask.progress({ interval: 500 }, (written, total) => {
-        const currentProgressTask = downloadState.tasks.find((t) => t.id === task.id)
-        if (!currentProgressTask || currentProgressTask.status !== 'downloading') {
-          console.log(
-            `DOWN_QUEUE event=progress_ignored reason=task_paused_or_missing task_id=${task.id}`
-          )
-          return
+      temporaryPath = `${downloadDir}/.lx_download_${task.id}_${Date.now()}_${Math.random()
+        .toString(36).slice(2)}.${downloadExt}`
+      downloadedFilePath = temporaryPath
+      if (url.startsWith('file://') || url.startsWith('/')) {
+        const sourcePath = url.startsWith('file://') ? url.slice('file://'.length) : url
+        if (!(await RNFetchBlob.fs.exists(sourcePath))) {
+          throw new Error(`本地音频文件不存在: ${sourcePath}`)
         }
+        await RNFetchBlob.fs.cp(sourcePath, temporaryPath)
+      } else {
+        const downloadTask = RNFetchBlob.config({
+          path: temporaryPath,
+          fileCache: true,
+        }).fetch('GET', url, headers)
 
-        const now = Date.now()
-        const deltaTime = now - lastTime
-        if (deltaTime === 0) return
+        transfer = downloadTask
+        currentDownloadTask = downloadTask
+        activeDownloadTasks.set(task.id, downloadTask)
+        downloadTask.progress({ interval: 500 }, (written, total) => {
+          if (!isCurrent()) {
+            console.log(
+              `DOWN_QUEUE event=progress_ignored reason=task_paused_or_missing task_id=${task.id}`
+            )
+            return
+          }
 
-        const deltaBytes = written - lastWritten
-        const speed = deltaBytes / (deltaTime / 1000)
+          const now = Date.now()
+          const deltaTime = now - lastTime
+          if (deltaTime === 0) return
 
-        lastWritten = written
-        lastTime = now
-        const percent = total > 0 ? written / total : 0
-        if (total > 0) downloadTotal = total
-        downloadActions.updateTask(task.id, {
-          progress: {
-            ...task.progress,
-            percent,
-            downloaded: written,
-            total,
-            speed: `${sizeFormate(speed)}/s`,
-          },
+          const deltaBytes = written - lastWritten
+          const speed = deltaBytes / (deltaTime / 1000)
+
+          lastWritten = written
+          lastTime = now
+          const percent = total > 0 ? written / total : 0
+          if (total > 0) downloadTotal = total
+          downloadActions.updateTask(task.id, {
+            progress: {
+              ...task.progress,
+              percent,
+              downloaded: written,
+              total,
+              speed: `${sizeFormate(speed)}/s`,
+            },
+          })
         })
-      })
 
-      const res = await downloadTask
-      if (task.musicInfo.source === 'qs') {
-        const status = res.info().status
-        if (status < 200 || status >= 300) {
-          await unlink(res.path()).catch(() => {})
-          throw new Error(`汽水音乐下载失败 HTTP ${status}`)
+        const res = await downloadTask
+        const { status, headers: responseHeaders } = res.info()
+        if (status !== 200) throw new Error(`音频下载失败 HTTP ${status}`)
+        const audio = await RNFetchBlob.fs.stat(temporaryPath)
+        if (!(Number(audio.size) > 0)) throw new Error('音源返回了空文件')
+        const contentType = Object.entries(responseHeaders ?? {}).find(
+          ([key]) => key.toLowerCase() === 'content-type'
+        )?.[1]
+        if (/^(?:text\/(?:html|plain)|application\/(?:problem\+)?json)(?:;|$)/i.test(String(contentType ?? '').trim())) {
+          throw new Error('音源返回了文本错误页，未收到音频文件')
         }
-        const extension = detectAudioExtension(await readFileHeader(res.path()))
-        if (
-          !extension ||
-          (task.quality === 'flac' && extension !== 'flac') ||
-          (task.quality === 'master' && extension !== 'wav' && extension !== 'flac')
-        ) {
-          await unlink(res.path()).catch(() => {})
-          throw new Error('汽水音乐返回的音频格式与所选音质不符')
+        if (task.musicInfo.source === 'qs') {
+          const extension = detectAudioExtension(await readFileHeader(temporaryPath))
+          if (
+            !extension ||
+            (task.quality === 'flac' && extension !== 'flac') ||
+            (task.quality === 'master' && extension !== 'wav' && extension !== 'flac')
+          ) {
+            throw new Error('汽水音乐返回的音频格式与所选音质不符')
+          }
+          if (extension !== finalFilePath.slice(finalFilePath.lastIndexOf('.') + 1) &&
+              !(extension === 'm4a' && finalFilePath.endsWith('.mp4'))) {
+            finalFilePath = `${finalFilePath.slice(0, finalFilePath.lastIndexOf('.'))}.${extension}`
+          }
         }
       }
-      downloadedFilePath = res.path()
-      console.log('DOWNLOAD event=finished path=', downloadedFilePath)
     }
 
+    if (!isCurrent()) return
     if (finalFilePath !== downloadedFilePath) {
-      try {
-        downloadedFilePath = await renameToAvailablePath(downloadedFilePath, finalFilePath)
-        console.log(`DOWNLOAD event=rename_to_final path=${downloadedFilePath}`)
-      } catch (renameError) {
-        console.warn('DOWNLOAD event=rename_failed error=', renameError)
+      downloadedFilePath = await renameToAvailablePath(downloadedFilePath, finalFilePath, true, task)
+      if (!isCurrent()) {
+        await unlink(downloadedFilePath).catch(() => {})
+        return
       }
-    }
-    if (task.musicInfo.source === 'qs') {
-      downloadedFilePath = await ensureAudioFileExtension(downloadedFilePath)
     }
     downloadActions.updateTask(task.id, {
       filePath: downloadedFilePath,
       localFilePath: downloadedFilePath,
+      isRemoteSynced: false,
     })
 
     const qualitySizes = (task.musicInfo as any).meta?._qualitys
@@ -537,19 +527,22 @@ const startDownload = async (task: DownloadTask) => {
       }
     }
 
-    const target = getTaskTarget(task)
     // A local file is uploaded untouched: rewriting tags or cover would change its bytes and
     // size, which is exactly what a playlist export must not do.
-    if (!isBilibiliSource && target !== 'wycloud' && task.musicInfo.source !== 'local') {
-      await handleMetadata(task, downloadedFilePath)
-    } else {
-      downloadActions.updateTask(task.id, {
-        metadataStatus: { cover: 'success', lyric: 'success', tags: 'success' },
-      })
+    if (!reuploadPath) {
+      if (!isBilibiliSource && target !== 'wycloud' && task.musicInfo.source !== 'local') {
+        await handleMetadata(task, downloadedFilePath)
+      } else {
+        downloadActions.updateTask(task.id, {
+          metadataStatus: { cover: 'success', lyric: 'success', tags: 'success' },
+        })
+      }
     }
+    if (isRemote && !isCurrent()) return
 
-    if (getTaskTarget(task) === 'onedrive') {
+    if (target === 'onedrive') {
       const config = await getOneDriveConfig()
+      if (!isCurrent()) return
       const downloadFolder = getOneDriveDownloadFolder(config)
       const uploadFileName = getTaskAudioFileName(task, downloadedFilePath)
       const lyricPath =
@@ -560,6 +553,7 @@ const startDownload = async (task: DownloadTask) => {
           fileName: uploadFileName,
           folder: downloadFolder,
           onProgress(uploaded, total) {
+            if (!isCurrent()) return
             const percent = total > 0 ? uploaded / total : 0
             downloadActions.updateTask(task.id, {
               progress: {
@@ -572,6 +566,7 @@ const startDownload = async (task: DownloadTask) => {
             })
           },
         })
+        if (!isCurrent()) return
 
         if (
           settingState.setting['download.writeLyric'] &&
@@ -584,6 +579,7 @@ const startDownload = async (task: DownloadTask) => {
           })
         }
 
+        if (!isCurrent()) return
         downloadActions.updateTask(task.id, {
           status: 'completed',
           remotePath: result.remotePath,
@@ -598,13 +594,13 @@ const startDownload = async (task: DownloadTask) => {
         await unlink(lyricPath).catch(() => {})
         return
       } catch (uploadError: any) {
-        downloadActions.updateTask(task.id, {
+        if (isCurrent()) downloadActions.updateTask(task.id, {
           status: 'error',
-          error: uploadError?.message ?? String(uploadError),
+          errorMsg: uploadError?.message ?? String(uploadError),
         })
         return
       }
-    } else if (getTaskTarget(task) === 'webdav') {
+    } else if (target === 'webdav') {
       const uploadFileName = getTaskAudioFileName(task, downloadedFilePath)
       const lyricPath =
         downloadedFilePath.substring(0, downloadedFilePath.lastIndexOf('.')) + '.lrc'
@@ -613,6 +609,7 @@ const startDownload = async (task: DownloadTask) => {
           localPath: downloadedFilePath,
           fileName: uploadFileName,
           onProgress(uploaded, total) {
+            if (!isCurrent()) return
             const percent = total > 0 ? uploaded / total : 0
             downloadActions.updateTask(task.id, {
               progress: {
@@ -625,23 +622,19 @@ const startDownload = async (task: DownloadTask) => {
             })
           },
         })
+        if (!isCurrent()) return
 
         if (
           settingState.setting['download.writeLyric'] &&
           (await RNFetchBlob.fs.exists(lyricPath))
         ) {
-          try {
-            await uploadWebDavFile({
-              localPath: lyricPath,
-              fileName: `${task.fileName}.lrc`,
-            })
-          } catch (lyricError: any) {
-            console.error(
-              `[DOWNLOAD] lyric_upload_failed | id=${task.id} | ${lyricError?.message ?? lyricError}`
-            )
-          }
+          await uploadWebDavFile({
+            localPath: lyricPath,
+            fileName: `${task.fileName}.lrc`,
+          })
         }
 
+        if (!isCurrent()) return
         downloadActions.updateTask(task.id, {
           status: 'completed',
           remotePath: result.remotePath,
@@ -656,13 +649,13 @@ const startDownload = async (task: DownloadTask) => {
         await unlink(lyricPath).catch(() => {})
         return
       } catch (uploadError: any) {
-        downloadActions.updateTask(task.id, {
+        if (isCurrent()) downloadActions.updateTask(task.id, {
           status: 'error',
-          error: uploadError?.message ?? String(uploadError),
+          errorMsg: uploadError?.message ?? String(uploadError),
         })
         return
       }
-    } else if (getTaskTarget(task) === 'wycloud') {
+    } else if (target === 'wycloud') {
       const downloadedExtension = downloadedFilePath.slice(downloadedFilePath.lastIndexOf('.') + 1)
       const uploadFileName = `${task.fileName}.${downloadedExtension}`
       const lyricPath =
@@ -673,6 +666,7 @@ const startDownload = async (task: DownloadTask) => {
           uploadFileName,
           {
             onProgress(uploaded: number, total: number) {
+              if (!isCurrent()) return
               const uploadTotal = total
               downloadActions.updateTask(task.id, {
                 progress: {
@@ -692,6 +686,7 @@ const startDownload = async (task: DownloadTask) => {
             matchSongId: task.musicInfo.source === 'wy' ? task.musicInfo.meta.songId : undefined,
           }
         )
+        if (!isCurrent()) return
         downloadActions.updateTask(task.id, {
           status: 'completed',
           remotePath: `网易云盘/${uploadFileName}`,
@@ -710,7 +705,7 @@ const startDownload = async (task: DownloadTask) => {
         return
       } catch (uploadError: unknown) {
         const message = uploadError instanceof Error ? uploadError.message : String(uploadError)
-        downloadActions.updateTask(task.id, { status: 'error', errorMsg: message })
+        if (isCurrent()) downloadActions.updateTask(task.id, { status: 'error', errorMsg: message })
         return
       }
     }
@@ -724,6 +719,8 @@ const startDownload = async (task: DownloadTask) => {
         scanError
       )
     }
+    const completedTask = downloadState.tasks.find((item) => item.id === task.id)
+    if (completedTask !== task) return
     downloadActions.updateTask(task.id, {
       status: 'completed',
       progress: { ...task.progress, percent: 1 },
@@ -732,8 +729,9 @@ const startDownload = async (task: DownloadTask) => {
 
     // the per song "finished" toast is gone: notifyQueueDrained() fires one aggregate toast
   } finally {
-    activeDownloadTasks.delete(task.id)
-    currentDownloadTask = null
+    if (transfer && activeDownloadTasks.get(task.id) === transfer) activeDownloadTasks.delete(task.id)
+    if (currentDownloadTask === transfer) currentDownloadTask = null
+    if (temporaryPath) await unlink(temporaryPath).catch(() => {})
   }
 }
 
@@ -806,8 +804,13 @@ const writeWavMetadata = async (task: DownloadTask, filePath: string, retry = fa
 }
 
 const handleMetadata = async (task: DownloadTask, filePath: string) => {
+  const update = (metadataStatus: DownloadTask['metadataStatus']) => {
+    if (downloadState.tasks.includes(task) && task.filePath === filePath) {
+      downloadActions.updateTask(task.id, { metadataStatus })
+    }
+  }
   if (filePath.toLowerCase().endsWith('.wav')) {
-    downloadActions.updateTask(task.id, { metadataStatus: await writeWavMetadata(task, filePath) })
+    update(await writeWavMetadata(task, filePath))
     return
   }
 
@@ -827,14 +830,10 @@ const handleMetadata = async (task: DownloadTask, filePath: string) => {
         },
         true
       )
-      downloadActions.updateTask(task.id, {
-        metadataStatus: { ...task.metadataStatus, tags: 'success' },
-      })
+      update({ ...task.metadataStatus, tags: 'success' })
     } catch (e: any) {
       console.error('[DOWNLOAD] write_tags_failed', e?.message ?? e)
-      downloadActions.updateTask(task.id, {
-        metadataStatus: { ...task.metadataStatus, tags: 'fail' },
-      })
+      update({ ...task.metadataStatus, tags: 'fail' })
     }
   }
 
@@ -848,14 +847,10 @@ const handleMetadata = async (task: DownloadTask, filePath: string) => {
       await downloadCoverToFile(picUrl, coverTempPath)
       await writePic(filePath, coverTempPath)
       await unlink(coverTempPath)
-      downloadActions.updateTask(task.id, {
-        metadataStatus: { ...task.metadataStatus, cover: 'success' },
-      })
+      update({ ...task.metadataStatus, cover: 'success' })
     } catch (e: any) {
       console.error('[DOWNLOAD] write_cover_failed', e?.message ?? e)
-      downloadActions.updateTask(task.id, {
-        metadataStatus: { ...task.metadataStatus, cover: 'fail' },
-      })
+      update({ ...task.metadataStatus, cover: 'fail' })
       if (coverTempPath) {
         try {
           await unlink(coverTempPath)
@@ -889,14 +884,10 @@ const handleMetadata = async (task: DownloadTask, filePath: string) => {
           await writeFile(lrcPath, finalLyricContent)
         }
       }
-      downloadActions.updateTask(task.id, {
-        metadataStatus: { ...task.metadataStatus, lyric: 'success' },
-      })
+      update({ ...task.metadataStatus, lyric: 'success' })
     } catch (e: any) {
       console.error('[DOWNLOAD] write_lyric_failed', e?.message ?? e)
-      downloadActions.updateTask(task.id, {
-        metadataStatus: { ...task.metadataStatus, lyric: 'fail' },
-      })
+      update({ ...task.metadataStatus, lyric: 'fail' })
     }
   }
 }
@@ -907,14 +898,29 @@ export const savePlaybackCache = async (
   url: string
 ): Promise<boolean> => {
   const id = toMD5(`${musicInfo.id}-${quality}-local`)
-  const persistExistingTask = async () => {
-    if (!downloadState.tasks.some((task) => task.id === id)) return false
-    await downloadActions.persistTasks()
-    return true
+  const checkExistingTask = async () => {
+    const task = downloadState.tasks.find((item) => item.id === id)
+    if (runningTasks.has(id) || taskQueue.some((item) => item.id === id) ||
+        (task && task.status !== 'error' && task.status !== 'completed')) {
+      return { status: 'deferred' } as const
+    }
+    if (!task) return { status: 'ready', task: undefined } as const
+    const filePath = task.filePath
+    const valid = task.status === 'completed' && !!filePath && (await readFileHeader(filePath)).length > 0
+    if (runningTasks.has(id) || !downloadState.tasks.includes(task) ||
+        (task.status !== 'completed' && task.status !== 'error') || task.filePath !== filePath) {
+      return { status: 'deferred' } as const
+    }
+    if (valid && task.status === 'completed') {
+      await downloadActions.persistTasks()
+      return { status: 'saved' } as const
+    }
+    return { status: 'ready', task } as const
   }
   const enabled = () => settingState.setting['player.savePlaybackCache']
   if (!enabled()) return false
-  if (await persistExistingTask()) return true
+  const initialState = await checkExistingTask()
+  if (initialState.status !== 'ready') return initialState.status === 'saved'
 
   const player = NativeModules.TrackPlayerModule
   const dir = getLocalDownloadDir()
@@ -928,15 +934,13 @@ export const savePlaybackCache = async (
     const extension = detectAudioExtension(await readFileHeader(staged))
     if (!extension) return true
     if (!enabled()) return false
-    if (await persistExistingTask()) return true
     const audio = await RNFetchBlob.fs.stat(staged)
     const fileName = getDownloadFileName(musicInfo)
     filePath = await renameToAvailablePath(staged, `${dir}/${fileName}.${extension}`, true)
     if (!enabled()) return false
-    if (downloadState.tasks.some((task) => task.id === id)) {
-      await downloadActions.persistTasks()
-      return true
-    }
+    const existing = await checkExistingTask()
+    if (existing.status !== 'ready') return existing.status === 'saved'
+    if (!enabled()) return false
 
     const task: DownloadTask = {
       id,
@@ -951,22 +955,32 @@ export const savePlaybackCache = async (
       progress: { percent: 1, speed: '', downloaded: Number(audio.size), total: Number(audio.size) },
       metadataStatus: { cover: 'pending', lyric: 'pending', tags: 'pending' },
     }
-    downloadActions.addTask(task)
+    const replaced = existing.task
+    const previousTask = replaced && { ...replaced }
+    const savedTask = replaced ?? task
+    if (replaced) {
+      downloadActions.updateTask(id, { ...task, errorMsg: undefined })
+    } else {
+      downloadActions.addTask(task)
+    }
     try {
       await downloadActions.persistTasks()
     } catch (error) {
-      if (downloadState.tasks.includes(task)) downloadActions.removeTask(id)
+      if (downloadState.tasks.includes(savedTask) && savedTask.filePath === task.filePath) {
+        if (previousTask) downloadActions.updateTask(id, { ...previousTask, localFilePath: previousTask.localFilePath })
+        else downloadActions.removeTask(id)
+      }
       throw error
     }
     filePath = undefined
     cacheSaveMetadata = cacheSaveMetadata.then(async () => {
-      if (!downloadState.tasks.includes(task)) return
+      if (!downloadState.tasks.includes(savedTask) || savedTask.filePath !== task.filePath) return
       if (musicInfo.source === 'local') {
         downloadActions.updateTask(id, {
           metadataStatus: { cover: 'success', lyric: 'success', tags: 'success' },
         })
       } else {
-        await handleMetadata(task, task.filePath)
+        await handleMetadata(savedTask, task.filePath)
       }
       await RNFetchBlob.fs.scanFile([{ path: task.filePath }]).catch(() => {})
     }).catch((error) => console.warn('[CACHE_SAVE] metadata failed', error))
@@ -1107,50 +1121,14 @@ export const retryTask = (taskId: string) => {
   if (!task) return
 
   if (task.status === 'error' || !task.filePath) {
-    toast('正在重新下载...')
-    removeTask(task.id)
-    setTimeout(() => {
-      addTask(task.musicInfo, task.quality, task.isForceCookie, getTaskTarget(task))
-    }, 200)
+    toast('正在重试...')
+    queueTaskAgain(task)
   } else if (Object.values(task.metadataStatus ?? {}).includes('fail')) {
     void retryMetadata(task.id)
   }
 }
 
-export const retryUploadTask = (taskId: string) => {
-  const task = downloadState.tasks.find((item) => item.id === taskId)
-  if (!task) return
-  if (task.target === 'wycloud') {
-    retryTask(taskId)
-    return
-  }
-  if (task.status !== 'error' || task.target === 'local' || !task.localFilePath) {
-    return retryTask(taskId)
-  }
-  const t = task
-  const localPath = t.localFilePath
-  void RNFetchBlob.fs
-    .exists(localPath)
-    .then((exists) => {
-      if (!exists) {
-        retryTask(t.id)
-        return
-      }
-      toast('正在重新上传已下载的文件...')
-      downloadActions.updateTask(t.id, { status: 'downloading', errorMsg: undefined })
-      reuploadPaths.set(t.id, localPath)
-      void startDownload(t).catch((err) => {
-        console.error(
-          'REUPLOAD event=reupload_failed error=',
-          err instanceof Error ? err.message : err
-        )
-        downloadActions.updateTask(t.id, { status: 'error', errorMsg: err?.message || String(err) })
-      })
-    })
-    .catch(() => {
-      retryTask(t.id)
-    })
-}
+export const retryUploadTask = retryTask
 
 export const pauseAllTasks = () => {
   const pausableTasks = downloadState.tasks.filter(
@@ -1197,7 +1175,6 @@ export const clearPendingTasks = async () => {
     }
   }
   for (const task of pendingTasks) {
-    if (!task.filePath) continue
     const activeTask = activeDownloadTasks.get(task.id)
     if (activeTask) {
       await new Promise<void>((resolve) => {
@@ -1208,14 +1185,11 @@ export const clearPendingTasks = async () => {
         })
       })
     }
-    try {
-      await unlink(task.filePath)
-    } catch (error) {
-      console.error(
-        `[Download Manager] Failed to delete pending file: ${
-          error instanceof Error ? error.message : error
-        }`
-      )
+    if (getTaskTarget(task) !== 'local' && !task.isRemoteSynced &&
+        task.localFilePath?.startsWith(RNFetchBlob.fs.dirs.CacheDir + '/')) {
+      const path = task.localFilePath
+      await unlink(path).catch(() => {})
+      await unlink(path.slice(0, path.lastIndexOf('.')) + '.lrc').catch(() => {})
     }
   }
   downloadActions.removeTasks(pendingIds)
@@ -1226,22 +1200,18 @@ export const resumeTask = async (taskId: string) => {
   const task = downloadState.tasks.find((t) => t.id === taskId)
   if (!task) return
   if (task.status !== 'paused') return
+  queueTaskAgain(task)
+}
 
+const queueTaskAgain = (task: DownloadTask) => {
   if (taskQueue.some((t) => t.id === task.id)) {
     return
-  }
-
-  try {
-    await unlink(task.filePath)
-  } catch (error) {
-    // Ignore cleanup failures so we can still restart the download.
   }
 
   downloadActions.updateTask(task.id, {
     status: 'waiting',
     errorMsg: '',
     progress: { percent: 0, speed: '', downloaded: 0, total: 0 },
-    metadataStatus: { cover: 'pending', lyric: 'pending', tags: 'pending' },
   })
   taskQueue.push(task)
   batchTaskIds.push(task.id)
@@ -1306,6 +1276,7 @@ export const addTask = async (
       })
       if (overwrite !== true) return
     }
+    if (!downloadState.tasks.includes(existingTask) || runningTasks.has(id)) return
     await removeTaskInternal(existingTask.id)
   }
 
@@ -1344,30 +1315,27 @@ export const addTask = async (
 
 const removeTaskInternal = async (id: string) => {
   const taskToRemove = downloadState.tasks.find((t) => t.id === id)
+  if (!taskToRemove) return
   const activeTask = activeDownloadTasks.get(id)
-  if (activeTask && taskToRemove && taskToRemove.status === 'downloading') {
-    await new Promise<void>((resolve) => {
-      activeTask.cancel(async () => {
-        try {
-          if (taskToRemove.filePath) await unlink(taskToRemove.filePath)
-        } catch (error) {
-          console.error(
-            `[Download Manager] Failed to delete partial file on remove:`,
-            error instanceof Error ? error.message : error
-          )
-        } finally {
-          if (activeDownloadTasks.get(id) === activeTask) activeDownloadTasks.delete(id)
-          if (currentDownloadTask === activeTask) currentDownloadTask = null
-          resolve()
-        }
-      })
-    })
-  } else if (taskToRemove && taskToRemove.status !== 'completed' && taskToRemove.filePath) {
-    await unlink(taskToRemove.filePath).catch(() => {})
-  }
-  const taskIndex = taskQueue.findIndex((t) => t.id === id)
+  const taskIndex = taskQueue.findIndex((task) => task === taskToRemove)
   if (taskIndex > -1) taskQueue.splice(taskIndex, 1)
   downloadActions.removeTask(id)
+  if (activeTask && taskToRemove.status === 'downloading') {
+    await new Promise<void>((resolve) => {
+      activeTask.cancel(() => {
+        if (activeDownloadTasks.get(id) === activeTask) activeDownloadTasks.delete(id)
+        if (currentDownloadTask === activeTask) currentDownloadTask = null
+        resolve()
+      })
+    })
+  }
+  if (taskToRemove.status !== 'completed' &&
+      getTaskTarget(taskToRemove) !== 'local' && !taskToRemove.isRemoteSynced &&
+      taskToRemove.localFilePath?.startsWith(RNFetchBlob.fs.dirs.CacheDir + '/')) {
+    const path = taskToRemove.localFilePath
+    await unlink(path).catch(() => {})
+    await unlink(path.slice(0, path.lastIndexOf('.')) + '.lrc').catch(() => {})
+  }
   processQueue()
 }
 

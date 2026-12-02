@@ -6,8 +6,11 @@ import com.reactnativenavigation.NavigationApplication;
 import com.facebook.react.ReactNativeHost;
 import com.facebook.react.ReactPackage;
 import com.facebook.react.defaults.DefaultNewArchitectureEntryPoint;
+import com.facebook.react.modules.network.NetworkingModule;
 import com.reactnativenavigation.react.NavigationReactNativeHost;
 import java.util.List;
+import okhttp3.HttpUrl;
+import okhttp3.Request;
 
 import com.lxwalnut.music.mobile.cache.CachePackage;
 import com.lxwalnut.music.mobile.crypto.CryptoPackage;
@@ -81,6 +84,19 @@ public class MainApplication extends NavigationApplication {
 
   @Override
   public void onCreate() {
+    NetworkingModule.setCustomClientBuilder(builder -> builder.addNetworkInterceptor(chain -> {
+      Request request = chain.request();
+      HttpUrl original = chain.call().request().url();
+      HttpUrl destination = request.url();
+      // OkHttp follows redirects with explicit Cookie headers unless they are removed here.
+      if (chain.call().request().header("Cookie") != null
+          && (!original.host().equals(destination.host())
+              || original.port() != destination.port()
+              || !original.scheme().equals(destination.scheme()))) {
+        request = request.newBuilder().removeHeader("Cookie").build();
+      }
+      return chain.proceed(request);
+    }));
     super.onCreate();
     android.util.Log.i("LX_LIFECYCLE", "MainApplication onCreate pid=" + android.os.Process.myPid());
     // Main-thread stall watchdog: dumps the main thread stack to logcat when it stalls >2s.

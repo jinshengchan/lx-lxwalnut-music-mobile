@@ -166,6 +166,25 @@ const handleDeflateRaw = (data) =>
 
 const regx = /(?:\d\w)+/g
 
+const getAccountSource = (url) => {
+  // React Native 0.73's URL implementation does not support hostname or protocol.
+  const host = /^https:\/\/([a-z0-9.-]+)(?::443)?(?:[/?#]|$)/i.exec(url)?.[1]?.toLowerCase()
+  switch (host) {
+    case 'music.163.com':
+    case 'interface.music.163.com':
+    case 'interface3.music.163.com':
+    case 'interfacepc.music.163.com':
+    case 'clientlog.music.163.com':
+      return 'wy'
+    case 'y.qq.com':
+    case 'c.y.qq.com':
+    case 'u.y.qq.com':
+      return 'tx'
+    default:
+      return null
+  }
+}
+
 const handleRequestData = async (
   url,
   { method = 'get', headers = {}, format = 'json', cache = 'no-store', params, ...options }
@@ -182,12 +201,10 @@ const handleRequestData = async (
     tolerates it, playlist and song-detail requests do not, which surfaces as
     "cookie valid but the playlist will not open").
   */
-  if (url.includes('music.163.com')) {
-    if (!headers.cookie)
-      headers.cookie = sanitizeCookieWithLog(settingState.setting['common.wy_cookie'], 'wy')
-  } else if (url.includes('y.qq.com')) {
-    if (!headers.cookie)
-      headers.cookie = sanitizeCookieWithLog(settingState.setting['common.tx_cookie'], 'tx')
+  const accountSource = getAccountSource(url)
+  if (accountSource && !Object.keys(headers).some((name) => name.toLowerCase() === 'cookie')) {
+    const cookie = sanitizeCookieWithLog(settingState.setting[`common.${accountSource}_cookie`], accountSource)
+    if (cookie) headers.cookie = cookie
   }
   options.cache = cache
 
@@ -327,10 +344,11 @@ const fetchData = (url, { timeout = 15000, ...options }) => {
           }
           try {
             const parsedBody = JSON.parse(resp.body)
-            if (parsedBody?.code === 301 && url.includes('music.163.com')) {
+            const accountSource = getAccountSource(resp.url || url)
+            if (parsedBody?.code === 301 && accountSource === 'wy') {
               throw new Error('登录状态已过期')
             }
-            if (parsedBody?.code === 1000 && url.includes('y.qq.com')) {
+            if (parsedBody?.code === 1000 && accountSource === 'tx') {
               throw new Error('登录状态已过期')
             }
             resp.body = parsedBody

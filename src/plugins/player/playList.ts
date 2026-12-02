@@ -1,5 +1,5 @@
 import TrackPlayer, { State } from 'react-native-track-player'
-import { updateWidget } from '@/utils/nativeModules/musicWidget'
+import { hasProgressWidget, onProgressWidgetChanged, updateWidget, updateWidgetProgress } from '@/utils/nativeModules/musicWidget'
 import BackgroundTimer from 'react-native-background-timer'
 import { defaultUrl } from '@/config'
 import { btoa } from 'react-native-quick-base64'
@@ -40,12 +40,14 @@ export const state = {
 }
 
 const widgetSyncInfo: {
+  id: LX.Player.MusicInfo['id']
   title: string
   artist: string
   album: string
   artwork: string | undefined
   isPlaying: boolean
 } = {
+  id: null,
   title: 'LX-X Music',
   artist: '未在播放',
   album: '',
@@ -53,12 +55,20 @@ const widgetSyncInfo: {
   isPlaying: false,
 }
 let widgetSyncTimer: ReturnType<typeof BackgroundTimer.setInterval> | null = null
+let widgetSyncRevision = 0
+let widgetMetaRevision = 0
+let observingProgressWidget = false
 
-const syncWidgetNow = async () => {
-  const [position, duration] = await Promise.all([
+const getWidgetProgress = () =>
+  Promise.all([
     getPosition().catch(() => 0),
     getDuration().catch(() => 0),
   ])
+
+const syncWidgetNow = async () => {
+  const revision = ++widgetMetaRevision
+  const [position, duration] = await getWidgetProgress()
+  if (revision !== widgetMetaRevision) return
   void updateWidget(
     widgetSyncInfo.title,
     widgetSyncInfo.artist,
@@ -68,6 +78,30 @@ const syncWidgetNow = async () => {
     position,
     duration
   ).catch(() => {})
+}
+
+const syncWidgetProgressTimer = async () => {
+  const revision = ++widgetSyncRevision
+  if (widgetSyncTimer != null) {
+    BackgroundTimer.clearInterval(widgetSyncTimer)
+    widgetSyncTimer = null
+  }
+  if (!widgetSyncInfo.isPlaying || !await hasProgressWidget().catch(() => false) ||
+    revision !== widgetSyncRevision) return
+
+  const update = async () => {
+    const [position, duration] = await getWidgetProgress()
+    if (revision !== widgetSyncRevision) return
+    const hasWidget = await updateWidgetProgress(position, duration)
+    if (!hasWidget && revision === widgetSyncRevision && widgetSyncTimer != null) {
+      BackgroundTimer.clearInterval(widgetSyncTimer)
+      widgetSyncTimer = null
+    }
+  }
+  void update().catch(() => {})
+  widgetSyncTimer = BackgroundTimer.setInterval(() => {
+    void update().catch(() => {})
+  }, 1000)
 }
 
 const formatMusicInfo = (musicInfo: LX.Player.PlayMusic) => {
@@ -348,25 +382,28 @@ const updateMetaInfo = async (mInfo: LX.Player.MusicInfo, lyric?: string) => {
   )
 
   // Update home screen widgets (4x1 & 4x2)
-  const widgetTitle = mInfo.name ?? 'LX-X Music'
-  const widgetArtist = mInfo.singer ?? '未在播放'
-  const widgetAlbum = mInfo.album ?? ''
-  widgetSyncInfo.title = widgetTitle
-  widgetSyncInfo.artist = widgetArtist
-  widgetSyncInfo.album = widgetAlbum
-  widgetSyncInfo.artwork = artwork
-  widgetSyncInfo.isPlaying = state.isPlaying
-
-  if (widgetSyncTimer != null) {
-    BackgroundTimer.clearInterval(widgetSyncTimer)
-    widgetSyncTimer = null
-  }
-  void syncWidgetNow()
-  if (state.isPlaying) {
-    widgetSyncTimer = BackgroundTimer.setInterval(() => {
+  if (!observingProgressWidget) {
+    onProgressWidgetChanged(() => {
       void syncWidgetNow()
-    }, 1000)
+      void syncWidgetProgressTimer()
+    })
+    observingProgressWidget = true
   }
+  const nextWidgetInfo = {
+    id: mInfo.id,
+    title: mInfo.name ?? 'LX-X Music',
+    artist: mInfo.singer ?? '未在播放',
+    album: mInfo.album ?? '',
+    artwork,
+    isPlaying: state.isPlaying,
+  }
+  if (widgetSyncInfo.id === nextWidgetInfo.id && widgetSyncInfo.title === nextWidgetInfo.title &&
+    widgetSyncInfo.artist === nextWidgetInfo.artist &&
+    widgetSyncInfo.album === nextWidgetInfo.album && widgetSyncInfo.artwork === nextWidgetInfo.artwork &&
+    widgetSyncInfo.isPlaying === nextWidgetInfo.isPlaying) return
+  Object.assign(widgetSyncInfo, nextWidgetInfo)
+  void syncWidgetNow()
+  void syncWidgetProgressTimer()
 }
 
 const debounceUpdateMetaInfoTools = {

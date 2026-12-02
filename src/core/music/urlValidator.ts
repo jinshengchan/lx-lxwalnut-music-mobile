@@ -1,4 +1,4 @@
-import { probeGetRangeToFile, BROWSER_USER_AGENT, type FileProbeResult } from '@/utils/urlProbe'
+import { probeAudioRange, BROWSER_USER_AGENT, type FileProbeResult } from '@/utils/urlProbe'
 import { isQmcRelayUrl } from '@/core/qmc'
 
 type LogFn = (msg: string) => void
@@ -11,7 +11,7 @@ const probeWithBrowserUA = async (
   logger: LogFn
 ): Promise<FileProbeResult | null> => {
   try {
-    const uaResp = await probeGetRangeToFile(url, { 'User-Agent': BROWSER_USER_AGENT }, timeout)
+    const uaResp = await probeAudioRange(url, { 'User-Agent': BROWSER_USER_AGENT }, timeout)
     if (uaResp) {
       logger(
         `带UA重试GET: status=${uaResp.status} ct=${uaResp.headers.get('content-type')} cl=${uaResp.headers.get('content-length')} cr=${uaResp.headers.get('content-range')}`
@@ -31,10 +31,10 @@ const buildProbeSuccess = (
   logger: LogFn
 ): ValidateResult | null => {
   const getLength = getResp.totalBytes
-  if (getLength <= 0) return null
+  if (!getResp.hasBody || (getResp.status !== 200 && getResp.status !== 206)) return null
   const getHeaders = getResp.headers as unknown as Headers
   const { ext: urlExt } = extractFileExtension(getHeaders, url)
-  if (!urlExt && isNonAudioContentType(getHeaders, url)) {
+  if (isNonAudioContentType(getHeaders, url)) {
     logger(
       `GET响应为非音频Content-Type，URL无效 (ct=${getResp.headers.get('content-type')} url=${url})`
     )
@@ -45,7 +45,7 @@ const buildProbeSuccess = (
   return {
     valid: true,
     ...detectQualityBySize(actualSizeMB, qualitySizes),
-    actualSize: actualSizeMB,
+    actualSize: getLength ? actualSizeMB : undefined,
     format: urlExt,
     httpStatus: getResp.status,
   }
@@ -291,132 +291,29 @@ export const validateAudioUrl = async (
   try {
     const theoreticalSizeMB = getTheoreticalSizeMB(requestedQuality, qualitySizes)
 
-    const timeoutPromise = new Promise<never>((_, reject) => {
-      setTimeout(() => reject(new Error('HEAD请求超时')), timeout)
-    })
-
-    const fetchPromise = fetch(url, {
-      method: 'HEAD',
-    })
-
-    resp = await Promise.race([fetchPromise, timeoutPromise])
-
-    if (!resp.ok) {
-      logger(`HEAD请求失败: ${resp.status} ${resp.statusText}，尝试GET请求验证...`)
-      logger(
-        `HEAD响应 headers: ct=${resp.headers.get('content-type')} cl=${resp.headers.get('content-length')} cd=${resp.headers.get('content-disposition')}`
-      )
-      try {
-        const getResp = await probeGetRangeToFile(url, {}, timeout)
-        if (getResp) {
-          logger(
-            `GET请求: status=${getResp.status} ct=${getResp.headers.get('content-type')} cl=${getResp.headers.get('content-length')} cr=${getResp.headers.get('content-range')}`
-          )
-          if (getResp.status === 200 || getResp.status === 206) {
-            const contentRange = getResp.headers.get('content-range')
-            const getLength = getResp.totalBytes
-            logger(
-              `GET请求完整文件大小: ${getLength || '未知'}${contentRange ? ` (Content-Range: ${contentRange})` : ''}`
-            )
-            if (getLength > 0) {
-              const getHeaders = getResp.headers as unknown as Headers
-              const { ext: urlExt } = extractFileExtension(getHeaders, url)
-              if (!urlExt && isNonAudioContentType(getHeaders, url)) {
-                logger(
-                  `GET响应为非音频Content-Type，URL无效 (headStatus=${resp.status} gettStatus=${getResp.status} ct=${getResp.headers.get('content-type')} url=${url})`
-                )
-                return { valid: false, httpStatus: getResp.status }
-              }
-              logger(`GET请求验证通过，格式: ${urlExt || '未知'}`)
-              const actualSizeMB = getLength / (1024 * 1024)
-              return {
-                valid: true,
-                ...detectQualityBySize(actualSizeMB, qualitySizes),
-                actualSize: actualSizeMB,
-                format: urlExt,
-                httpStatus: getResp.status,
-              }
-            }
-          }
-        }
-        const uaResult = await probeWithBrowserUA(url, timeout, logger)
-        if (uaResult) {
-          const success = buildProbeSuccess(uaResult, url, qualitySizes, logger)
-          if (success) return success
-        }
-      } catch (e) {
-        logger(`GET请求也失败: ${e} (headStatus=${resp.status} url=${url})`)
-      }
-      logger(`状态码异常，URL无效 (headStatus=${resp.status} url=${url})`)
-      logger('========== 验证结束: 无法播放 ==========')
-      return { valid: false, httpStatus: resp.status }
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), timeout)
+    try {
+      resp = await fetch(url, { method: 'HEAD', signal: controller.signal })
+    } finally {
+      clearTimeout(timer)
     }
 
     const cl = resp.headers.get('content-length')
     logger(`HEAD: status=${resp.status} ct=${resp.headers.get('content-type')} cl=${cl || 0}`)
-
-    let effectiveCl = cl
-    if (!cl) {
-      try {
-        const streamResp = await probeGetRangeToFile(url, {}, timeout)
-        if (streamResp && (streamResp.status === 200 || streamResp.status === 206)) {
-          const cr = streamResp.headers.get('content-range')
-          const rangeTotal =
-            cr?.match(/\/(\d+)\s*$/)?.[1] ?? streamResp.headers.get('content-length')
-          if (rangeTotal) {
-            effectiveCl = rangeTotal
-            logger(
-              `HEAD无Content-Length(流式)，GET Range探测: status=${streamResp.status} cr=${cr || '无'} -> 大小=${rangeTotal}`
-            )
-          }
-        }
-      } catch {}
+    if (!resp.ok || cl === '0') {
+      const probe = await probeAudioRange(url, {}, timeout)
+      const result = probe && buildProbeSuccess(probe, url, qualitySizes, logger)
+      if (result) return result
+      const retry = await probeWithBrowserUA(url, timeout, logger)
+      return (retry && buildProbeSuccess(retry, url, qualitySizes, logger)) ??
+        { valid: false, httpStatus: resp.status }
     }
 
-    const contentLength = effectiveCl ? parseInt(effectiveCl) : 0
+    const contentLength = cl
+      ? parseInt(cl, 10)
+      : (await probeAudioRange(url, {}, timeout))?.totalBytes ?? 0
     const actualSizeMB = contentLength > 0 ? contentLength / (1024 * 1024) : 0
-
-    if (cl && contentLength === 0) {
-      logger(`HEAD请求content-length为0，尝试GET请求验证...`)
-      try {
-        const getResp = await probeGetRangeToFile(url, {}, timeout)
-        if (getResp) {
-          logger(
-            `GET请求: status=${getResp.status} ct=${getResp.headers.get('content-type')} cl=${getResp.headers.get('content-length')} cr=${getResp.headers.get('content-range')}`
-          )
-          if (getResp.status === 200 || getResp.status === 206) {
-            const contentRange = getResp.headers.get('content-range')
-            const getLength = getResp.totalBytes
-            logger(
-              `GET请求完整文件大小: ${getLength || '未知'}${contentRange ? ` (Content-Range: ${contentRange})` : ''}`
-            )
-            if (getLength > 0) {
-              const getHeaders = getResp.headers as unknown as Headers
-              const { ext: urlExt } = extractFileExtension(getHeaders, url)
-              logger(`GET请求验证通过，格式: ${urlExt || '未知'}`)
-              const actualSizeMB = getLength / (1024 * 1024)
-              return {
-                valid: true,
-                ...detectQualityBySize(actualSizeMB, qualitySizes),
-                actualSize: actualSizeMB,
-                format: urlExt,
-                httpStatus: getResp.status,
-              }
-            }
-          }
-        }
-        const uaResult = await probeWithBrowserUA(url, timeout, logger)
-        if (uaResult) {
-          const success = buildProbeSuccess(uaResult, url, qualitySizes, logger)
-          if (success) return success
-        }
-      } catch (e) {
-        logger(`GET请求也失败: ${e} (headStatus=${resp.status} url=${url})`)
-      }
-      logger(`文件大小为0且GET请求无内容，URL无效 (headStatus=${resp.status} url=${url})`)
-      logger('========== 验证结束: 无法播放 ==========')
-      return { valid: false, httpStatus: resp.status }
-    }
 
     let { ext: urlExt, source: extSource } = extractFileExtension(resp.headers, url)
     const contentType = (resp.headers.get('content-type') || '').split(';')[0].trim().toLowerCase()

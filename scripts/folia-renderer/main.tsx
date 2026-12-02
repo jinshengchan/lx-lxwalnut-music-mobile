@@ -9,7 +9,8 @@ import { MOTION_SURFACE_IDS, useMotionSettingsStore } from '../src/stores/useMot
 import { collectVisualizerTunings } from '../src/components/visualizer/tuningRegistry';
 import { getVisualizerRegistryEntry } from '../src/components/visualizer/registry';
 import { setGlobalVisualizerFrameRate } from '../src/utils/frameRateLimiter';
-import { applyFoliaFrameRate, getFoliaBackground, settingsChannel, syncFoliaSong, useFoliaTypography } from './preferences';
+import { setGlowBlurQuantized } from '../src/utils/glowBlurQuantize';
+import { applyFoliaFrameRate, getFoliaBackground, readFoliaTypographyBackup, settingsChannel, syncFoliaSong, useFoliaTypography } from './preferences';
 import { useFoliaAssets } from './assets';
 import { buildBuiltinDualTheme } from '../src/hooks/themeControllerState';
 import { useBridgedAudio } from '../src/entries/useWallpaperBridgedAudio';
@@ -87,8 +88,10 @@ function FoliaView() {
         send('mv-background', { enabled: showVideo });
         if (!showVideo) setVideo(undefined);
     }, [showVideo]);
-    useEffect(() => {
+    useLayoutEffect(() => {
+        document.documentElement.toggleAttribute('data-lx-folia-external-page', Boolean(externalPage));
         send('url-background', { url: externalPage ?? null });
+        return () => { document.documentElement.removeAttribute('data-lx-folia-external-page'); };
     }, [externalPage]);
     const captureSpectrum = sharedBackdrop && background.mode === 'sonic' && text.spectrum;
     useEffect(() => { send('spectrum-background', { enabled: captureSpectrum }); }, [captureSpectrum]);
@@ -112,6 +115,7 @@ function FoliaView() {
             if (!data?.settings || !data.text) return;
             const rate = data.settings.visualizerFrameRate;
             if (rate !== useVisualizerSettingsStore.getState().visualizerFrameRate) setGlobalVisualizerFrameRate(rate);
+            if (typeof data.settings.glowBlurQuantize === 'boolean') setGlowBlurQuantized(data.settings.glowBlurQuantize);
             useVisualizerSettingsStore.setState(data.settings);
             setText(data.text);
         };
@@ -147,7 +151,7 @@ function FoliaView() {
             }
             setPlaying(message.clock.playing && visible);
         };
-        send('ready');
+        send('ready', { typography: readFoliaTypographyBackup() });
         return () => { delete window.lxFoliaReceive; };
     }, [clock, currentTime]);
 

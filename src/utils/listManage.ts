@@ -8,7 +8,6 @@ import {
 } from '@/utils/data'
 import { arrPush, arrPushByPosition, arrUnshift } from '@/utils/common'
 import { LIST_IDS } from '@/config/constant'
-import { type ListOperation } from '@/core/sync/opQueue'
 
 export const userLists: LX.List.UserListInfo[] = []
 export const allMusicList = new Map<string, LX.Music.MusicInfo[]>()
@@ -339,7 +338,7 @@ export const listMusicClear = async (ids: string[]): Promise<string[]> => {
 
 export async function applyListOperation(
   currentData: LX.List.ListDataFull,
-  operation: ListOperation
+  operation: LX.Sync.List.ActionList
 ): Promise<LX.List.ListDataFull> {
   const data = JSON.parse(JSON.stringify(currentData))
 

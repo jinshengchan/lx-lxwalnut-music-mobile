@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useLayoutEffect, useState } from 'react';
 import type { SubtitleOverlayLayout, Theme } from '../src/types';
 import { selectVisualizerSettingsSnapshot, useVisualizerSettingsStore } from '../src/stores/useVisualizerSettingsStore';
 import { backgroundTuningConfig } from '../src/components/visualizer/tuningRegistry';
@@ -6,6 +6,7 @@ import type { VisualizerBackgroundConfig } from '../src/components/visualizer/ba
 import { parseVisualizerFrameRate, setGlobalVisualizerFrameRate, VISUALIZER_FRAME_RATE_STORAGE_KEY } from '../src/utils/frameRateLimiter';
 import { usePlaybackStore } from '../src/stores/usePlaybackStore';
 import type { FoliaSong } from './playback';
+import { createFoliaTypographyBackup, normalizeFoliaTypographyBackup, type FoliaTypographyBackup } from './typography';
 
 export const settingsChannel = 'lx-folia-appearance';
 const typographyKey = 'lx_folia_typography';
@@ -45,11 +46,41 @@ export function syncFoliaSong(song: PlaybackDetails) {
 }
 export type Typography = typeof defaultTypography;
 
+declare global {
+    interface Window {
+        lxFoliaTypography?: (backup: FoliaTypographyBackup) => void;
+    }
+}
+
+function readStoredTypography(): Partial<Typography> | null {
+    try {
+        const stored = JSON.parse(localStorage.getItem(typographyKey) ?? 'null');
+        return stored && typeof stored === 'object' && !Array.isArray(stored) ? stored : null;
+    } catch {
+        return null;
+    }
+}
+
+export function readFoliaTypographyBackup() {
+    const stored = readStoredTypography();
+    return stored ? createFoliaTypographyBackup(stored) : null;
+}
+
 export function useFoliaTypography() {
-    return useState<Typography>(() => {
-        try { return { ...defaultTypography, ...JSON.parse(localStorage.getItem(typographyKey) ?? '{}') }; }
-        catch { return defaultTypography; }
-    });
+    const state = useState<Typography>(() => ({ ...defaultTypography, ...readStoredTypography() }));
+    const [, setText] = state;
+    useLayoutEffect(() => {
+        window.lxFoliaTypography = value => {
+            const backup = normalizeFoliaTypographyBackup(value);
+            if (!backup) return;
+            const local = readStoredTypography();
+            const next = { ...defaultTypography, ...local, ...backup.text, layout: backup.text.layout ?? undefined };
+            if (JSON.stringify(local) !== JSON.stringify(next)) saveFoliaTypography(next);
+            setText(current => JSON.stringify(current) === JSON.stringify(next) ? current : next);
+        };
+        return () => { delete window.lxFoliaTypography; };
+    }, [setText]);
+    return state;
 }
 
 export function saveFoliaTypography(value: Typography) {

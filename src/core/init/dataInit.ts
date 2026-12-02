@@ -31,6 +31,8 @@ import {
 import downloadActions from '@/store/download/action'
 import { userLists } from '@/utils/listManage'
 import { saveUserList } from '@/utils/data'
+import { storageDataPrefix } from '@/config/constant'
+import { removeData } from '@/plugins/storage'
 
 const REC_LIST_PREFIX = 'rec_'
 const ALBUM_LIST_MARK = '_album_'
@@ -56,6 +58,7 @@ const migrateRecListOrigins = async (): Promise<{ migrated: number; remaining: n
 
 export default async (appSetting: LX.AppSetting) => {
   void musicSdkInit()
+  void removeData(storageDataPrefix.sync + 'op_queue_v2').catch(() => {})
   // Started first, awaited before the home screen is pushed: the feed must be in memory
   // before the first render, not read on mount.
   const savedFeedSource = appSetting['common.homeFeedSource'] as FeedSource

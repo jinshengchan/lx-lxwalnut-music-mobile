@@ -1,5 +1,6 @@
 package com.lxwalnut.music.mobile.widget;
 
+import android.appwidget.AppWidgetManager;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
@@ -32,6 +33,21 @@ public class MusicWidgetModule extends ReactContextBaseJavaModule {
     @Override
     public String getName() {
         return "MusicWidgetModule";
+    }
+
+    @ReactMethod
+    public void hasProgressWidget(Promise promise) {
+        AppWidgetManager manager = AppWidgetManager.getInstance(reactContext);
+        promise.resolve(MusicWidgetProvider4x2.getInstances(reactContext, manager).length > 0);
+    }
+
+    @ReactMethod
+    public void updateWidgetProgress(double position, double duration, Promise promise) {
+        try {
+            promise.resolve(MusicWidgetProvider4x2.updatePlaybackProgress(reactContext, position, duration));
+        } catch (Exception e) {
+            promise.reject("ERR", e.getMessage());
+        }
     }
 
     /**
@@ -73,6 +89,8 @@ public class MusicWidgetModule extends ReactContextBaseJavaModule {
                     event = "widget-prev";
                 } else if (MusicWidgetProvider.INTERNAL_ACTION_NEXT.equals(action)) {
                     event = "widget-next";
+                } else if (MusicWidgetProvider4x2.ACTION_INSTANCES_CHANGED.equals(action)) {
+                    event = "widget-progress-instances-changed";
                 }
 
                 if (event != null) {
@@ -92,6 +110,7 @@ public class MusicWidgetModule extends ReactContextBaseJavaModule {
         filter.addAction(MusicWidgetProvider.INTERNAL_ACTION_PLAY_PAUSE);
         filter.addAction(MusicWidgetProvider.INTERNAL_ACTION_PREV);
         filter.addAction(MusicWidgetProvider.INTERNAL_ACTION_NEXT);
+        filter.addAction(MusicWidgetProvider4x2.ACTION_INSTANCES_CHANGED);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             reactContext.registerReceiver(widgetActionReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
         } else {

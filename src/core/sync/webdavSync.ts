@@ -7,8 +7,6 @@ import settingState from '@/store/setting/state'
 import defaultSetting from '@/config/defaultSetting'
 import { webDAVLog } from '@/core/webdavMusic/logger'
 import { debounce } from '@/utils/common'
-import { getOperationQueue, clearOperationQueue } from './opQueue'
-import { applyListOperation } from '@/utils/listManage'
 import { overwriteUserApis } from '@/core/userApi'
 import { getPlayStatsList, loadPlayStats, replacePlayStats } from '@/core/player/playStatsStore'
 import {
@@ -143,16 +141,10 @@ function getRemoteUserApisFilePath(): string {
   return `${cleanPath}/user_apis.json`
 }
 
-function getRemoteBackupFilePath(): string {
+function getRemoteBackupDirectory(): string {
   const path = settingState.setting['sync.webdav.path'] || '/LX_Music/'
-  const cleanPath = '/' + path.replace(/^\/|\/$/g, '')
-  return `${cleanPath}/backup.json`
-}
-
-function getRemoteBackupPartPath(name: string): string {
-  const path = settingState.setting['sync.webdav.path'] || '/LX_Music/'
-  const cleanPath = '/' + path.replace(/^\/|\/$/g, '')
-  return `${cleanPath}/${name}`
+  const directory = path.replace(/^\/+|\/+$/g, '')
+  return directory ? `/${directory}` : ''
 }
 
 const getWebDAVSelection = (): LX.ConfigFile.BackupSelection => ({
@@ -165,6 +157,73 @@ const getWebDAVSelection = (): LX.ConfigFile.BackupSelection => ({
   cookies: settingState.setting['sync.webdav.syncCookies'],
   webAccounts: false,
 })
+
+type BackupManifestPart = { batch: string; lastModified: number }
+type BackupManifestParts = Partial<Record<string, BackupManifestPart>>
+type BackupManifest = { version: 1; files: BackupManifestParts; previous?: BackupManifestParts }
+
+const getVersionedName = (name: string, part: BackupManifestPart) =>
+  `.lx-backup-${part.batch}-${name}`
+
+const parseManifest = (content: string): BackupManifest => {
+  let manifest: BackupManifest | null
+  try {
+    manifest = JSON.parse(content) as BackupManifest | null
+  } catch {
+    throw new Error('WebDAV 备份清单格式无效')
+  }
+  const validParts = (files: BackupManifestParts | undefined) =>
+    files && typeof files === 'object' && !Array.isArray(files) &&
+    Object.entries(files).every(([name, part]) =>
+      /^[a-z][a-z_\-]*\.(json|zip)$/.test(name) && part &&
+      typeof part.batch === 'string' && /^[0-9]+-[a-z0-9]+$/.test(part.batch) &&
+      Number.isSafeInteger(part.lastModified) && part.lastModified > 0
+    )
+  if (manifest?.version !== 1 || !validParts(manifest.files) ||
+      (manifest.previous !== undefined && !validParts(manifest.previous))) {
+    throw new Error('WebDAV 备份清单格式无效')
+  }
+  return manifest
+}
+
+const uploadBackup = async (selection: LX.ConfigFile.BackupSelection) => {
+  const directory = getRemoteBackupDirectory()
+  const manifestPath = `${directory}/backup-manifest.json`
+  const saved = await webdav.readBackupManifest(manifestPath)
+  const previous = saved ? parseManifest(saved.content) : undefined
+  const timestamp = Date.now()
+  const part = { batch: `${timestamp}-${Math.random().toString(36).slice(2) || '0'}`, lastModified: timestamp }
+  const files: BackupManifestParts = { ...previous?.files }
+  const data = await getAllDataForSync(selection)
+  const staged: string[] = []
+  const removePart = (path: string) => webdav.removeBackupPart(path).catch(() => {
+    webDAVLog.warn(`backup_part_cleanup_failed path=${path}`)
+  })
+  try {
+    for await (const file of createWebDAVBackupFiles(data, selection, timestamp)) {
+      const path = `${directory}/${getVersionedName(file.name, part)}`
+      staged.push(path)
+      if (file.binary) await webdav.uploadBinaryFile(path, file.content as Uint8Array)
+      else await webdav.uploadFile(path, file.content as string)
+      files[file.name] = part
+    }
+  } catch (error) {
+    await Promise.all(staged.map(removePart))
+    throw error
+  }
+  const manifest: BackupManifest = { version: 1, files, previous: previous?.files }
+  await webdav.writeBackupManifest(manifestPath, JSON.stringify(manifest), saved)
+  // Keep the current and prior parts. Only prune when an ETag guarded publication.
+  if (saved?.etag) {
+    await Promise.all(Object.entries(previous?.previous ?? {}).map(([name, oldPart]) => {
+      if (!oldPart || oldPart.batch === files[name]?.batch || oldPart.batch === previous?.files[name]?.batch)
+        return
+      return removePart(`${directory}/${getVersionedName(name, oldPart)}`)
+    }))
+  }
+  return timestamp
+}
+
 const uploadSelectedBackup = async (): Promise<boolean> => {
   if (isSyncing || !isAutomaticSyncEnabled()) return false
   const selection = getWebDAVSelection()
@@ -172,13 +231,7 @@ const uploadSelectedBackup = async (): Promise<boolean> => {
 
   isSyncing = true
   try {
-    const timestamp = Date.now()
-    const data = await getAllDataForSync(selection)
-    for await (const file of createWebDAVBackupFiles(data, selection, timestamp)) {
-      const path = getRemoteBackupPartPath(file.name)
-      if (file.binary) await webdav.uploadBinaryFile(path, file.content as Uint8Array)
-      else await webdav.uploadFile(path, file.content as string)
-    }
+    const timestamp = await uploadBackup(selection)
     suppressAutoSync = true
     try {
       updateSetting({ 'sync.webdav.lastSyncTimeLists': timestamp })
@@ -433,21 +486,12 @@ export async function manualUploadBackup() {
     message: '这将使用所选本地数据覆盖 WebDAV 云端备份，确定要继续吗？',
     confirmButtonText: '上传',
   })
-  if (!confirm) return
+  if (!confirm || isSyncing) return
   isSyncing = true
   toast('开始上传备份...')
 
   try {
-    const timestamp = Date.now()
-    const data = await getAllDataForSync(selection)
-    for await (const file of createWebDAVBackupFiles(data, selection, timestamp)) {
-      const path = getRemoteBackupPartPath(file.name)
-      if (file.binary) {
-        await webdav.uploadBinaryFile(path, file.content as Uint8Array)
-      } else {
-        await webdav.uploadFile(path, file.content as string)
-      }
-    }
+    const timestamp = await uploadBackup(selection)
     updateSetting({ 'sync.webdav.lastSyncTimeLists': timestamp })
     toast('WebDAV 备份上传成功！')
   } catch (error: unknown) {
@@ -478,13 +522,29 @@ export async function manualDownloadBackup() {
     message: '这将使用 WebDAV 云端备份覆盖所选本地数据，确定要继续吗？',
     confirmButtonText: '下载',
   })
-  if (!confirm) return
+  if (!confirm || isSyncing) return
   isSyncing = true
   toast('开始下载备份...')
 
   try {
+    const directory = getRemoteBackupDirectory()
+    const saved = await webdav.readBackupManifest(`${directory}/backup-manifest.json`)
+    const manifest = saved ? parseManifest(saved.content) : undefined
     const parts = []
     for (const name of getSelectedWebDAVBackupFileNames(selection)) {
+      const committed = manifest?.files[name]
+      if (committed) {
+        const path = `${directory}/${getVersionedName(name, committed)}`
+        const binary = name.endsWith('.zip')
+        const content = binary ? await webdav.downloadBinaryFile(path) : await webdav.downloadFile(path)
+        if (!content) throw new Error(`WebDAV 备份缺少 ${name}，已保留本地数据`)
+        const part = binary ? parseWebDAVZipFile(name, content) : parseWebDAVJsonFile(name, content)
+        if (part.lastModified !== committed.lastModified) {
+          throw new Error(`WebDAV 备份中的 ${name} 与清单不符，已保留本地数据`)
+        }
+        parts.push(part)
+        continue
+      }
       const candidates = [name, WEBDAV_BACKUP_FILE_ALIASES[name]].filter(
         (candidate): candidate is string => !!candidate
       )
@@ -493,8 +553,8 @@ export async function manualDownloadBackup() {
       for (const candidate of candidates) {
         const isZip = candidate.endsWith('.zip')
         content = isZip
-          ? await webdav.downloadBinaryFile(getRemoteBackupPartPath(candidate))
-          : await webdav.downloadFile(getRemoteBackupPartPath(candidate))
+          ? await webdav.downloadBinaryFile(`${directory}/${candidate}`)
+          : await webdav.downloadFile(`${directory}/${candidate}`)
         if (content) {
           resolvedName = candidate
           break
@@ -517,7 +577,7 @@ export async function manualDownloadBackup() {
         lastModified = Math.max(lastModified, part.lastModified)
       }
     } else {
-      const legacyContent = await webdav.downloadFile(getRemoteBackupFilePath())
+      const legacyContent = await webdav.downloadFile(`${directory}/backup.json`)
       if (!legacyContent) {
         toast('云端未找到备份文件')
         return

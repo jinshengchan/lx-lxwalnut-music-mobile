@@ -25,6 +25,7 @@ for (const file of ['index.html', 'main.tsx', 'preferences.ts', 'settings.tsx', 
   copyFileSync(join(script, file), join(entry, file))
 }
 copyFileSync(join(lx, 'src/screens/PlayDetail/folia/playback.ts'), join(entry, 'playback.ts'))
+copyFileSync(join(lx, 'src/screens/PlayDetail/folia/typography.ts'), join(entry, 'typography.ts'))
 for (const file of ['jizura/jizura.engine.js', 'icon.svg']) {
   copyFileSync(join(folia, 'public', file), join(publicDir, file))
 }

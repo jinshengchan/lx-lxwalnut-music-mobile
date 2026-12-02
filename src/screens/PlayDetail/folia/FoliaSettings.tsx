@@ -9,6 +9,7 @@ import { useSettingValue } from '@/store/setting/hook'
 import { useTheme } from '@/store/theme/hook'
 import { FOLIA_MODES, normalizeFoliaRandomModes } from './playback'
 import { FOLIA_ORIGIN, FOLIA_PAGE, foliaNativeConfig, useFoliaAssets, useFoliaLines } from './FoliaSurface'
+import { saveFoliaTypographyFromPage, useFoliaTypographyBridge } from './useFoliaTypographyBridge'
 
 const PAGE = `${FOLIA_PAGE}?settings`
 
@@ -36,6 +37,7 @@ function FoliaSettings({ onClose, available }: { onClose: () => void; available:
   const lines = useFoliaLines(music, progress.maxPlayTime)
   const translation = useSettingValue('player.isShowLyricTranslation')
   const romanization = useSettingValue('player.isShowLyricRoma')
+  useFoliaTypographyBridge(web, ready)
 
   useEffect(() => {
     if (!available || ready || failed) return
@@ -65,7 +67,10 @@ function FoliaSettings({ onClose, available }: { onClose: () => void; available:
     try {
       const message = JSON.parse(nativeEvent.data)
       if (message.type === 'settings-ready') {
+        saveFoliaTypographyFromPage(message.typography, true)
         setReady(true)
+      } else if (message.type === 'settings-typography') {
+        saveFoliaTypographyFromPage(message.typography)
       } else if (message.type === 'settings-mode') {
         if (message.mode === 'random') {
           updateSetting({ 'playDetail.foliaRandom': true })

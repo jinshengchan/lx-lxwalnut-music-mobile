@@ -21,7 +21,7 @@ function getClient() {
 }
 
 const normalizePath = (path: string | undefined, name: string) => {
-  return path ? `${path}/${name}` : `/${name}`
+  return `${path?.replace(/\/+$/, '') ?? ''}/${name}`
 }
 
 const getExt = (name: string) => {
@@ -142,27 +142,18 @@ const scanFolder = async (
     webDAVLog.error(
       `scan_folder_failed stage=list_dir status=${error?.status ?? 'unknown'} reason=${error?.message ?? 'unknown'}`
     )
-    if (error.status === 404 || error.status === 409) {
-      return result
-    }
     throw error
   }
 
   for (const item of contents) {
     const path = normalizePath(folder?.path, item.basename)
     if (item.type === 'directory') {
-      try {
-        result.push(
-          ...(await scanFolder(
-            { id: item.filename, name: item.basename, parentId: folder?.id, path },
-            onProgress
-          ))
-        )
-      } catch (error: any) {
-        webDAVLog.error(
-          `scan_folder_failed stage=scan_recursive url=${path} status=${error?.status ?? 'unknown'} reason=${error?.message ?? 'unknown'}`
-        )
-        // Skip folders that return 403 or other errors
+      const children = await scanFolder(
+        { id: item.filename, name: item.basename, parentId: folder?.id, path },
+        onProgress
+      )
+      for (const child of children) {
+        result.push(child)
       }
       onProgress?.(result.length, path)
       continue
@@ -202,32 +193,25 @@ export const scanWebDAVSongs = async (
 }
 
 export const getWebDAVDownloadUrl = async (musicInfo: LX.WebDAV.MusicInfo) => {
-  let remoteFilePath = musicInfo.id.startsWith('webdav_')
-    ? musicInfo.id.substring('webdav_'.length)
-    : String(musicInfo.meta.remotePath || musicInfo.meta.songId || musicInfo.meta.filePath)
-
-  if (!remoteFilePath.startsWith('/')) {
-    remoteFilePath = '/' + remoteFilePath
-  }
-
-  try {
-    const config = await getWebDAVConfig()
-    const selectedPath = config.selectedFolder?.path
-    if (
-      selectedPath &&
-      !remoteFilePath.startsWith(selectedPath + '/') &&
-      remoteFilePath !== selectedPath
-    ) {
-      const fileName = musicInfo.meta.fileName || remoteFilePath.split('/').pop()
-      if (fileName) {
-        remoteFilePath = `${selectedPath}/${fileName}`
-      }
+  const idPath = musicInfo.id.startsWith('webdav_') ? musicInfo.id.slice('webdav_'.length) : ''
+  const { remotePath, songId, filePath, fileName } = musicInfo.meta
+  let remoteFilePath = [idPath, remotePath, songId, filePath].find(
+    (path): path is string => typeof path === 'string' && path.includes('/')
+  )
+  if (!remoteFilePath) {
+    let selectedPath: string | undefined
+    try {
+      selectedPath = (await getWebDAVConfig()).selectedFolder?.path
+    } catch (error) {
+      webDAVLog.warn(
+        `config_read_failed stage=fix_legacy_path reason=${error instanceof Error ? error.message : String(error)} fallback=use_raw_path`
+      )
     }
-  } catch (error) {
-    webDAVLog.warn(
-      `config_read_failed stage=fix_legacy_path reason=${error instanceof Error ? error.message : String(error)} fallback=use_raw_path`
-    )
+    const basename = fileName || idPath || remotePath || songId || filePath
+    if (!basename) throw new Error('WebDAV 歌曲缺少文件路径')
+    remoteFilePath = normalizePath(selectedPath, String(basename))
   }
+  if (!remoteFilePath.startsWith('/')) remoteFilePath = '/' + remoteFilePath
 
   const rawUrl = getClient().getFileDownloadLink(remoteFilePath)
   const authorityStart = rawUrl.indexOf('//') + 2

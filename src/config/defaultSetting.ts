@@ -187,6 +187,7 @@ const defaultSetting: LX.AppSetting = {
   'playDetail.foliaMode': 'native',
   'playDetail.foliaRandom': false,
   'playDetail.foliaRandomModes': [],
+  'playDetail.foliaTypography': null,
   'playDetail.bgDynamic': true,
   'playDetail.bgMaskStyle': 'original',
   'playDetail.bgTune': cloneOriginalTune(),

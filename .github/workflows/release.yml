@@ -51,6 +51,9 @@ jobs:
       - name: Setup Env
         uses: ./.github/actions/setup
 
+      - name: Run unit tests
+        run: npm run test:unit
+
       - name: Build Packages
         env:
           DISABLE_SVG: 1
@@ -79,7 +82,7 @@ jobs:
         shell: bash
         run: |
           BASE_TAG="v${PACKAGE_VERSION}"
-          if gh release view "${BASE_TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+          if [[ "${GITHUB_REF}" != "refs/heads/main" ]] || gh release view "${BASE_TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
             RELEASE_TAG="${BASE_TAG}-test.${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}"
             RELEASE_NAME="${BASE_TAG} test ${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}"
             RELEASE_PRERELEASE="true"
@@ -139,7 +142,7 @@ jobs:
         run: |
           awk 'BEGIN{RS="---"}{if(NR==1)print $0}' ./publish/changeLog.md > RELEASE_NOTES.md
           if [ "${{ needs.Android.outputs.release_prerelease }}" = "true" ]; then
-            echo -e '\n### Test Build\nThis prerelease was generated because release `${{ needs.Android.outputs.package_version }}` already exists.\n' >> RELEASE_NOTES.md
+            echo -e '\n### Test Build\nThis is a test build of `${{ needs.Android.outputs.package_version }}`.\n' >> RELEASE_NOTES.md
           fi
           echo -e '\n### File MD5\n```' >> RELEASE_NOTES.md
           cd artifacts

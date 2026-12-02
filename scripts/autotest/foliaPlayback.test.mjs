@@ -8,6 +8,34 @@ const {
   buildFoliaLines, createFoliaClock, FOLIA_MODES, createFoliaRandomPicker, normalizeFoliaRandomModes,
   isFoliaExternalPage, readFoliaBackground, resolveFoliaSampledTone,
 } = require('../../.tmp/autotest/src/screens/PlayDetail/folia/playback.js')
+const { createFoliaTypographyBackup, normalizeFoliaTypographyBackup } =
+  require('../../.tmp/autotest/src/screens/PlayDetail/folia/typography.js')
+
+test('Folia backups preserve portable font and subtitle settings without copying device-only choices', () => {
+  const backup = createFoliaTypographyBackup({
+    font: 'serif', scale: 1.35, layout: 'translation+romanization|only', subtitleBackground: true,
+    spectrum: true, uploadedFont: true, subtitleUploadedFont: true,
+  })
+  assert.equal(backup.version, 1)
+  assert.equal(backup.text.font, 'serif')
+  assert.equal(backup.text.scale, 1.35)
+  assert.equal(backup.text.layout, 'translation+romanization|only')
+  assert.equal(backup.text.subtitleBackground, true)
+  for (const key of ['uploadedFont', 'subtitleUploadedFont', 'spectrum']) {
+    assert.equal(Object.hasOwn(backup.text, key), false)
+  }
+  assert.deepEqual(normalizeFoliaTypographyBackup(JSON.parse(JSON.stringify(backup))), backup)
+})
+
+test('Folia backup validation rejects unknown versions and sanitizes malformed typography', () => {
+  assert.equal(normalizeFoliaTypographyBackup(null), null)
+  assert.equal(normalizeFoliaTypographyBackup({ version: 2, text: {} }), null)
+  assert.equal(normalizeFoliaTypographyBackup({ version: 1, text: [] }), null)
+  assert.deepEqual(normalizeFoliaTypographyBackup({
+    version: 1,
+    text: { font: 'bad', scale: 500, layout: 'next+current', subtitleBackground: 1, inject: true },
+  }), createFoliaTypographyBackup({}))
+})
 
 test('Folia offers all 19 effects and no blank or still option, with localized names', () => {
   const expected = [

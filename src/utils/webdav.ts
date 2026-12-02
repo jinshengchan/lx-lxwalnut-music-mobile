@@ -91,17 +91,54 @@ export async function uploadFile(path: string, content: string): Promise<void> {
 
   await ensureDirectoryExists(cli, dirPath)
 
-  await retryLocked(() => cli.putFileContents(path, content, { overwrite: true }), path)
+  const saved = await retryLocked<boolean>(() => cli.putFileContents(path, content, { overwrite: true }), path)
+  if (!saved) throw new Error(`WebDAV 未保存文件 ${path}`)
 }
 
 export async function uploadBinaryFile(path: string, content: Uint8Array): Promise<void> {
   const cli = getClient()
   if (!cli) throw new Error('WebDAV 未配置')
   await ensureDirectoryExists(cli, path.substring(0, path.lastIndexOf('/')))
-  await retryLocked(
+  const saved = await retryLocked<boolean>(
     () => cli.putFileContents(path, Buffer.from(content), { overwrite: true }),
     path
   )
+  if (!saved) throw new Error(`WebDAV 未保存文件 ${path}`)
+}
+
+export async function readBackupManifest(path: string) {
+  const cli = getClient()
+  if (!cli) throw new Error('WebDAV 未配置')
+  try {
+    const result = await retryLocked<{ data: string; headers: Record<string, string> }>(
+      () => cli.getFileContents(path, { format: 'text', details: true }),
+      path
+    )
+    const etag = Object.entries(result.headers).find(([key]) => key.toLowerCase() === 'etag')?.[1]
+    return { content: result.data, etag: etag?.startsWith('"') ? etag : undefined }
+  } catch (error: any) {
+    if (error.status === 404 || error.status === 409) return null
+    throw error
+  }
+}
+
+export async function writeBackupManifest(path: string, content: string, previous: { etag?: string } | null) {
+  const cli = getClient()
+  if (!cli) throw new Error('WebDAV 未配置')
+  const success = await retryLocked<boolean>(
+    () => cli.putFileContents(path, content, {
+      overwrite: previous != null,
+      headers: previous?.etag ? { 'If-Match': previous.etag } : undefined,
+    }),
+    path
+  )
+  if (!success) throw new Error('另一台设备已更新 WebDAV 备份，请重试')
+}
+
+export async function removeBackupPart(path: string) {
+  const cli = getClient()
+  if (!cli) throw new Error('WebDAV 未配置')
+  await cli.deleteFile(path)
 }
 
 /**
@@ -193,12 +230,12 @@ export async function uploadWebDavFile({
   await ensureDirectoryExists(cli, dirPath)
 
   const stat = await RNFetchBlob.fs.stat(localPath)
-  const total = parseInt(stat.size, 10)
+  const total = Number(stat.size)
 
   const fullUrl = `${baseUrl}${remotePath}`
   const auth = Buffer.from(`${username}:${password}`).toString('base64')
 
-  await RNFetchBlob.fetch(
+  const response = await RNFetchBlob.config({ followRedirect: false }).fetch(
     'PUT',
     fullUrl,
     {
@@ -208,6 +245,10 @@ export async function uploadWebDavFile({
     RNFetchBlob.wrap(localPath)
   )
 
+  const status = response.info().status
+  if (!(status >= 200 && status < 300)) {
+    throw new Error(`WebDAV 上传失败 HTTP ${status}`)
+  }
   onProgress?.(total, total)
 
   return { remotePath }

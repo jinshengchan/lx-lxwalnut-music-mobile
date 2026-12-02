@@ -10,12 +10,11 @@ import initLyric from './lyric'
 
 export default async (setting: LX.AppSetting) => {
   await initPlayer(setting)
-  await initLyric(setting)
+  await Promise.all([initLyric(setting), initPlayStats()])
   await initPlayInfo(setting)
   initPlayStatus()
   initPlayerEvent()
   initWatchList()
   initPlayProgress()
-  initPlayStats()
   initPreloadNextMusic()
 }
