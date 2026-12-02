@@ -26,6 +26,7 @@ import {
 } from '@/core/search/search'
 import { startMusicRecognition } from '@/core/musicRecognition'
 import { getList as getHotSearchList } from '@/core/hotSearch'
+import tipSearch from '@/utils/musicSdk/kw/tipSearch'
 
 import { createStyle } from '@/utils/tools'
 import { setSpText } from '@/utils/pixelRatio'
@@ -247,6 +248,7 @@ const Chip = memo(({ label, selected, onPress }: ChipProps) => {
 })
 
 const SEARCH_DEBOUNCE_MS = 300
+const SUGGESTION_LIMIT = 6
 
 let hotCache: string[] = []
 
@@ -275,10 +277,44 @@ const SearchPage = memo(() => {
   const [hotLoading, setHotLoading] = useState(false)
   const [hotError, setHotError] = useState(false)
   const [history, setHistory] = useState<string[]>([])
+  const [searchFocused, setSearchFocused] = useState(false)
+  const [suggestions, setSuggestions] = useState<{ query: string; words: string[] } | null>(null)
 
   const onlineVisibility = useSettingValue('online.platformVisibility')
   const isShowHotSearch = useSettingValue('search.isShowHotSearch')
   const isShowHistorySearch = useSettingValue('search.isShowHistorySearch')
+  const query = keyword.trim()
+  const canFetchSuggestions = isOnlinePlatformVisible('kw', 'search')
+
+  useEffect(() => {
+    if (!searchFocused || !query || !canFetchSuggestions) return
+    let active = true
+    let requested = false
+    const timer = setTimeout(() => {
+      requested = true
+      void tipSearch.search(query).then((words: string[]) => {
+        if (active) setSuggestions({ query, words })
+      }).catch(() => {
+        if (active) setSuggestions({ query, words: [] })
+      })
+    }, SEARCH_DEBOUNCE_MS)
+    return () => {
+      active = false
+      clearTimeout(timer)
+      if (requested) tipSearch.cancelTipSearch()
+    }
+  }, [searchFocused, query, canFetchSuggestions])
+
+  const suggestionWords = useMemo(() => {
+    if (!searchFocused || !query) return []
+    const remote = canFetchSuggestions && suggestions?.query === query ? suggestions.words : []
+    const match = query.toLowerCase()
+    const local = [
+      ...(isShowHistorySearch ? history : []),
+      ...(isShowHotSearch ? hotWords : []),
+    ].filter((word) => word.toLowerCase().includes(match))
+    return [...new Set([...remote, ...local])].slice(0, SUGGESTION_LIMIT)
+  }, [searchFocused, query, canFetchSuggestions, suggestions, isShowHistorySearch, history, isShowHotSearch, hotWords])
   const availableSources = useMemo(() => {
     const runtime = runtimeSources().filter((id) => isOnlinePlatformVisible(id, 'search'))
     return (id: PlatformId) => runtime.includes(id)
@@ -388,6 +424,7 @@ const SearchPage = memo(() => {
       const trimmed = text.trim()
       cancelPendingSearch()
       inputRef.current?.blur()
+      setSearchFocused(false)
       setSelectedList(null)
       keywordRef.current = trimmed
       if (!trimmed) {
@@ -508,6 +545,8 @@ const SearchPage = memo(() => {
               placeholderTextStyle={customFontFamily ? { fontFamily: customFontFamily } : undefined}
               value={keyword}
               returnKeyType="search"
+              onFocus={() => setSearchFocused(true)}
+              onBlur={() => setSearchFocused(false)}
               onChangeText={(text) => {
                 keywordRef.current = text
                 setKeyword(text)
@@ -605,6 +644,20 @@ const SearchPage = memo(() => {
           </View>
         </View>
 
+        {!curtainOpen && suggestionWords.length > 0 && (
+          <ScrollView
+            style={[styles.suggestionList, { backgroundColor: surface.surface, borderColor: surface.border }]}
+            keyboardShouldPersistTaps="always"
+          >
+            {suggestionWords.map((word) => (
+              <TouchableOpacity key={word} accessibilityRole="button" activeOpacity={0.7}
+                style={styles.suggestionRow} onPress={() => handleSubmit(word)}>
+                <Icon name="search-2" size={16} color={theme['c-font-label']} />
+                <Text numberOfLines={1} color={theme['c-font']} style={styles.suggestionWord}>{word}</Text>
+              </TouchableOpacity>
+            ))}
+          </ScrollView>
+        )}
         {showDiscovery ? (
           <ScrollView
             style={styles.content}
@@ -843,6 +896,22 @@ const styles = createStyle({
     flex: 1,
     marginTop: 6,
   },
+  suggestionList: {
+    flexGrow: 0,
+    flexShrink: 1,
+    maxHeight: 240,
+    marginHorizontal: S.pagePaddingH,
+    borderRadius: 12,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  suggestionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    minHeight: 40,
+    paddingHorizontal: 12,
+    gap: 10,
+  },
+  suggestionWord: { flex: 1 },
   sectionRow: {
     flexDirection: 'row',
     alignItems: 'center',

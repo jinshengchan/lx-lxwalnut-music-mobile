@@ -1,11 +1,11 @@
 import { useRef, useImperativeHandle, forwardRef, useState, useEffect } from 'react'
 import Text from '@/components/common/Text'
-import { TouchableOpacity, View } from 'react-native'
+import { Keyboard, TouchableOpacity, View } from 'react-native'
 import SubPanel, {
   type SubPanelType,
 } from '@/screens/PlayDetail/components/SettingPopup/components/SubPanel'
 import { useSurface, useTheme } from '@/store/theme/hook'
-import Input, { type InputType } from '@/components/common/Input'
+import Input from '@/components/common/Input'
 import { createStyle, toast } from '@/utils/tools'
 import {
   cancelTimeoutExit,
@@ -22,7 +22,7 @@ import { updateSetting } from '@/core/common'
 import settingState from '@/store/setting/state'
 
 const MAX_MIN = 1440
-const rxp = /([1-9]\d*)/
+const PRESET_MINUTES = [15, 30, 45, 60]
 const formatTime = (time: number) => {
   // d = d ? d.toString() + ':' : ''
   // time = time % 86400
@@ -56,40 +56,6 @@ const Status = () => {
     </View>
   )
 }
-
-interface TimeInputType {
-  setText: (text: string) => void
-  getText: () => string
-  focus: () => void
-}
-const TimeInput = forwardRef<TimeInputType, {}>((props, ref) => {
-  const theme = useTheme()
-  const [text, setText] = useState('')
-  const inputRef = useRef<InputType>(null)
-  const t = useI18n()
-
-  useImperativeHandle(ref, () => ({
-    getText() {
-      return text.trim()
-    },
-    setText(text) {
-      setText(text)
-    },
-    focus() {
-      inputRef.current?.focus()
-    },
-  }))
-
-  return (
-    <Input
-      ref={inputRef}
-      placeholder={t('timeout_exit_input_tip')}
-      value={text}
-      onChangeText={setText}
-      style={{ ...styles.input, backgroundColor: theme['c-primary-input-background'] }}
-    />
-  )
-})
 
 const Setting = () => {
   const t = useI18n()
@@ -162,7 +128,7 @@ interface TimeoutExitEditModalProps {
 export default forwardRef<TimeoutExitEditModalType, TimeoutExitEditModalProps>(
   ({ timeInfo }, ref) => {
     const subPanelRef = useRef<SubPanelType>(null)
-    const timeInputRef = useRef<TimeInputType>(null)
+    const [minutes, setMinutes] = useState('')
     const t = useI18n()
     const theme = useTheme()
 
@@ -170,11 +136,8 @@ export default forwardRef<TimeoutExitEditModalType, TimeoutExitEditModalProps>(
 
     useImperativeHandle(ref, () => ({
       show() {
+        setMinutes(settingState.setting['player.timeoutExit'] || '')
         subPanelRef.current?.show()
-        requestAnimationFrame(() => {
-          if (settingState.setting['player.timeoutExit'])
-            timeInputRef.current?.setText(settingState.setting['player.timeoutExit'])
-        })
       },
     }))
 
@@ -188,34 +151,56 @@ export default forwardRef<TimeoutExitEditModalType, TimeoutExitEditModalProps>(
       toast(t('timeout_exit_tip_cancel'))
     }
     const handleConfirm = () => {
-      let timeStr = timeInputRef.current?.getText() ?? ''
-      if (rxp.test(timeStr)) {
-        timeStr = RegExp.$1
-        if (parseInt(timeStr) > MAX_MIN) {
-          toast(t('timeout_exit_tip_max', { num: MAX_MIN }))
-          // timeStr = timeStr.substring(0, timeStr.length - 1)
-          return
-        }
-      } else {
-        if (timeStr.length) toast(t('input_error'))
-        timeStr = ''
+      const input = minutes.trim()
+      if (!input) return
+      const time = Number(input)
+      if (!/^\d+$/.test(input) || time <= 0) {
+        toast(t('input_error'))
+        return
       }
-      if (!timeStr) return
-      const time = parseInt(timeStr)
+      if (time > MAX_MIN) {
+        toast(t('timeout_exit_tip_max', { num: MAX_MIN }))
+        return
+      }
       cancelTimeoutExit()
       startTimeoutExit(time * 60)
       toast(t('timeout_exit_tip_on', { time: formatTime(getTimeoutExitTime()) }))
       updateSetting({ 'player.timeoutExit': String(time) })
+      Keyboard.dismiss()
       subPanelRef.current?.hide?.()
     }
 
     return (
-      <SubPanel ref={subPanelRef} title={t('timeout_exit_title')} height={340}>
+      <SubPanel ref={subPanelRef} title={t('timeout_exit_title')} height={340} keyboardAware>
         <View style={{ paddingHorizontal: 16 }}>
           <Status />
           <View style={styles.inputContent}>
-            <TimeInput ref={timeInputRef} />
+            <Input
+              placeholder={t('timeout_exit_input_tip')}
+              value={minutes}
+              onChangeText={setMinutes}
+              keyboardType="number-pad"
+              returnKeyType="done"
+              onSubmitEditing={handleConfirm}
+              style={{ ...styles.input, backgroundColor: theme['c-primary-input-background'] }}
+            />
             <Text style={styles.inputLabel}>{t('timeout_exit_min')}</Text>
+          </View>
+          <View style={styles.presets}>
+            {PRESET_MINUTES.map((preset) => {
+              const selected = minutes === String(preset)
+              return (
+                <TouchableOpacity key={preset} accessibilityRole="button" accessibilityState={{ selected }}
+                  style={[styles.btn, { backgroundColor: selected ? surface.elevated : surface.surface,
+                    borderColor: selected ? theme['c-primary'] : surface.border }]}
+                  onPress={() => {
+                    setMinutes(String(preset))
+                    Keyboard.dismiss()
+                  }}>
+                  <Text size={13} color={theme['c-primary']}>{preset} {t('timeout_exit_min')}</Text>
+                </TouchableOpacity>
+              )
+            })}
           </View>
           <Setting />
           <View style={styles.btnRow}>
@@ -255,10 +240,6 @@ export default forwardRef<TimeoutExitEditModalType, TimeoutExitEditModalProps>(
 )
 
 const styles = createStyle({
-  alertContent: {
-    flexShrink: 1,
-    flexDirection: 'column',
-  },
   tip: {
     marginBottom: 8,
   },
@@ -267,7 +248,6 @@ const styles = createStyle({
   },
   inputContent: {
     marginTop: 8,
-    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
   },
@@ -280,6 +260,12 @@ const styles = createStyle({
   },
   inputLabel: {
     marginLeft: 8,
+  },
+  presets: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginVertical: 10,
   },
 
   btnRow: {

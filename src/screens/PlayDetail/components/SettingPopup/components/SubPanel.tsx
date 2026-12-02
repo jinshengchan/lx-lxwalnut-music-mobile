@@ -57,10 +57,11 @@ export const SubPanelHostContext = createContext<{
 interface Props {
   title: string
   height: number
+  keyboardAware?: boolean
   children: ReactNode
 }
 
-const SubPanel = forwardRef<SubPanelType, Props>(({ title, height, children }, ref) => {
+const SubPanel = forwardRef<SubPanelType, Props>(({ title, height, children, keyboardAware }, ref) => {
   const panelRef = useRef<AnimatedSlideUpPanelType>(null)
 
   const hostContext = useContext(SubPanelHostContext)
@@ -91,6 +92,7 @@ const SubPanel = forwardRef<SubPanelType, Props>(({ title, height, children }, r
       ref={panelRef}
       height={panelHeight}
       inline
+      keyboardAware={keyboardAware}
       onHide={() => (hostContext ? hostContext.show : parentShow)?.()}
     >
       <View style={[styles.container, { backgroundColor: theme['c-root-background'] }]}>

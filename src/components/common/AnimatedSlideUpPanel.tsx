@@ -72,8 +72,8 @@ const AnimatedSlideUpPanel = forwardRef<AnimatedSlideUpPanelType, Props>(
 
     const bottomInset = useBottomInset()
     const { keyboardShown, keyboardHeight } = useKeyboard()
-    const keyboardOffset = keyboardAware && keyboardShown ? keyboardHeight : 0
     const [isVisible, setIsVisible] = useState(false)
+    const [overlayHeight, setOverlayHeight] = useState(0)
     const hideNavigationBar = useSettingValue('common.hideNavigationBar')
     const hideStatusBar = useSettingValue('common.hideStatusBar')
 
@@ -83,6 +83,14 @@ const AnimatedSlideUpPanel = forwardRef<AnimatedSlideUpPanelType, Props>(
         ? windowHeight
         : Dimensions.get('window').height
     )
+    const availableHeight = inline && overlayHeight > 0 ? overlayHeight : hiddenOffset
+    // An inline host may already have resized around the keyboard.
+    const keyboardOffset = keyboardAware && keyboardShown
+      ? Math.max(0, availableHeight - (hiddenOffset - keyboardHeight))
+      : 0
+    const panelHeight = height != null && keyboardAware && keyboardShown
+      ? Math.min(height, Math.max(0, availableHeight - keyboardOffset))
+      : height
 
     const offset = useSharedValue(hiddenOffset)
     const openedRef = useRef(false)
@@ -293,6 +301,7 @@ const AnimatedSlideUpPanel = forwardRef<AnimatedSlideUpPanelType, Props>(
         <View
           style={[styles.overlay, hiddenButKeepMounted && styles.overlayInert]}
           pointerEvents={hiddenButKeepMounted ? 'none' : 'auto'}
+          onLayout={keyboardAware && inline ? ({ nativeEvent }) => setOverlayHeight(nativeEvent.layout.height) : undefined}
         >
           {isVisible ? (
             <TouchableWithoutFeedback onPress={hide}>
@@ -313,7 +322,7 @@ const AnimatedSlideUpPanel = forwardRef<AnimatedSlideUpPanelType, Props>(
                 ? { bottom: keyboardOffset }
                 : { bottom: -bottomInset + keyboardOffset, paddingBottom: bottomInset },
 
-              height == null ? styles.panelAuto : { height },
+              panelHeight == null ? styles.panelAuto : { height: panelHeight },
               panelAnimatedStyle,
             ]}
           >
