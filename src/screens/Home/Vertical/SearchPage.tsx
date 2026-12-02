@@ -247,7 +247,7 @@ const Chip = memo(({ label, selected, onPress }: ChipProps) => {
   )
 })
 
-const SEARCH_DEBOUNCE_MS = 300
+const SUGGESTION_DEBOUNCE_MS = 300
 const SUGGESTION_LIMIT = 6
 
 let hotCache: string[] = []
@@ -263,14 +263,11 @@ const SearchPage = memo(() => {
 
   const listRef = useRef<ListType>(null)
   const inputRef = useRef<RNTextInput>(null)
-  const keywordRef = useRef('')
-  const searchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-
   const [keyword, setKeyword] = useState('')
   const [type, setType] = useState<SearchType>('music')
   const [source, setSource] = useState<PlatformId>('tx')
   const [curtainOpen, setCurtainOpen] = useState(false)
-  const [searchSeq, setSearchSeq] = useState(0)
+  const [submittedSearch, setSubmittedSearch] = useState<{ keyword: string } | null>(null)
   const [selectedList, setSelectedList] = useState<ListInfoItem | null>(null)
 
   const [hotWords, setHotWords] = useState<string[]>(hotCache)
@@ -297,7 +294,7 @@ const SearchPage = memo(() => {
       }).catch(() => {
         if (active) setSuggestions({ query, words: [] })
       })
-    }, SEARCH_DEBOUNCE_MS)
+    }, SUGGESTION_DEBOUNCE_MS)
     return () => {
       active = false
       clearTimeout(timer)
@@ -390,90 +387,45 @@ const SearchPage = memo(() => {
     loadHot()
   }, [loadHot, isShowHotSearch])
 
-  const cancelPendingSearch = useCallback(() => {
-    if (searchTimerRef.current) {
-      clearTimeout(searchTimerRef.current)
-      searchTimerRef.current = null
-    }
-  }, [])
-
-  const runSearch = useCallback(
-    (text: string) => {
-      if (!text) return
-      listRef.current?.loadList(text, source as unknown as LX.OnlineSource, type)
-    },
-    [source, type]
-  )
-
-  const scheduleSearch = useCallback(() => {
-    cancelPendingSearch()
-    searchTimerRef.current = setTimeout(() => {
-      searchTimerRef.current = null
-      runSearch(keywordRef.current)
-    }, SEARCH_DEBOUNCE_MS)
-  }, [cancelPendingSearch, runSearch])
-
-  useEffect(() => cancelPendingSearch, [cancelPendingSearch])
-
   useEffect(() => {
-    runSearch(keywordRef.current)
-  }, [runSearch, searchSeq])
+    if (!submittedSearch || !availableSources(source) || !PLATFORMS_BY_TYPE[type].includes(source)) return
+    listRef.current?.loadList(submittedSearch.keyword, source as unknown as LX.OnlineSource, type)
+  }, [submittedSearch, source, type, availableSources])
 
   const handleSubmit = useCallback(
     (text: string) => {
       const trimmed = text.trim()
-      cancelPendingSearch()
       inputRef.current?.blur()
       setSearchFocused(false)
+      setCurtainOpen(false)
       setSelectedList(null)
-      keywordRef.current = trimmed
-      if (!trimmed) {
-        setKeyword('')
-        return
-      }
       setKeyword(trimmed)
-      setSearchSeq((seq) => seq + 1)
+      setSubmittedSearch(trimmed ? { keyword: trimmed } : null)
+      if (!trimmed) return
       void addHistoryWord(trimmed).then(() => {
         setHistory([...searchState.historyList])
       })
     },
-    [cancelPendingSearch]
-  )
-
-  const handlePickWord = useCallback(
-    (word: string) => {
-      cancelPendingSearch()
-      setCurtainOpen(false)
-      setSelectedList(null)
-      keywordRef.current = word
-      setKeyword(word)
-      setSearchSeq((seq) => seq + 1)
-      void addHistoryWord(word).then(() => {
-        setHistory([...searchState.historyList])
-      })
-    },
-    [cancelPendingSearch]
+    []
   )
 
   const handleTypeChange = useCallback(
     (next: SearchType) => {
-      cancelPendingSearch()
       setCurtainOpen(false)
       setType(next)
       setSelectedList(null)
     },
-    [cancelPendingSearch]
+    []
   )
 
   const handleSourceChange = useCallback(
     (next: PlatformId) => {
-      cancelPendingSearch()
       setSource(next)
       const supported = typesForPlatform(next)
       setType((current) => (supported.includes(current) ? current : supported[0]))
       setSelectedList(null)
     },
-    [cancelPendingSearch]
+    []
   )
 
   const handleClearHistory = useCallback(() => {
@@ -489,14 +441,14 @@ const SearchPage = memo(() => {
   }, [])
 
   const handleClearInput = useCallback(() => {
-    cancelPendingSearch()
-    keywordRef.current = ''
     setKeyword('')
+    setSubmittedSearch(null)
+    setSuggestions(null)
     setSelectedList(null)
     setCurtainOpen(false)
-  }, [cancelPendingSearch])
+  }, [])
 
-  const showDiscovery = keyword.length === 0
+  const showDiscovery = submittedSearch == null
   const boardHostWidth =
     windowWidth -
     S.pagePaddingH * 2 -
@@ -548,14 +500,8 @@ const SearchPage = memo(() => {
               onFocus={() => setSearchFocused(true)}
               onBlur={() => setSearchFocused(false)}
               onChangeText={(text) => {
-                keywordRef.current = text
-                setKeyword(text)
-                if (!text) {
-                  cancelPendingSearch()
-                  setSelectedList(null)
-                  return
-                }
-                scheduleSearch()
+                if (text) setKeyword(text)
+                else handleClearInput()
               }}
               onSubmitEditing={({ nativeEvent }) => handleSubmit(nativeEvent.text)}
             />
@@ -698,7 +644,7 @@ const SearchPage = memo(() => {
                         rowsPerColumn={S.hotRowsPerColumn}
                         hostWidth={boardHostWidth}
                         color={theme['c-font']}
-                        onSelect={handlePickWord}
+                        onSelect={handleSubmit}
                       />
                     ) : hotLoading ? (
                       <Text
@@ -754,7 +700,7 @@ const SearchPage = memo(() => {
                     rowsPerColumn={S.historyRowsPerColumn}
                     hostWidth={boardHostWidth}
                     color={theme['c-font']}
-                    onSelect={handlePickWord}
+                    onSelect={handleSubmit}
                     onLongPress={handleRemoveHistoryWord}
                   />
                 </View>
