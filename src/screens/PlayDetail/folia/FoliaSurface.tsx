@@ -12,6 +12,7 @@ import { usePlayerMusicInfo, useProgress } from '@/store/player/hook'
 import playerState from '@/store/player/state'
 import { useSettingValue } from '@/store/setting/hook'
 import { useTheme } from '@/store/theme/hook'
+import { downloadFile, stopDownload } from '@/utils/fs'
 import useFoliaSpectrum from './useFoliaSpectrum'
 import { saveFoliaTypographyFromPage, useFoliaTypographyBridge } from './useFoliaTypographyBridge'
 import { FOLIA_MV_RESOLUTIONS, type FoliaMvResolution } from './typography'
@@ -29,6 +30,8 @@ const NativeWebView = Platform.OS === 'android' ? requireNativeComponent('LxFoli
 type WebViewNativeConfig = NonNullable<ComponentProps<typeof WebView>['nativeConfig']>
 export const foliaNativeConfig: WebViewNativeConfig = { component: NativeWebView as WebViewNativeConfig['component'] }
 let assetCheck: Promise<boolean> | undefined
+const MAX_COVER_BYTES = 5 * 1024 * 1024
+let coverDownloadId = 0
 
 export function useFoliaAssets() {
   const [available, setAvailable] = useState(false)
@@ -50,7 +53,7 @@ function useCover(uri?: string | null) {
     let current = true
     const path = uri.replace(/^file:\/\//, '')
     void RNFS.stat(path).then((info) => {
-      if (Number(info.size) > 5 * 1024 * 1024) return
+      if (Number(info.size) > MAX_COVER_BYTES) return
       return RNFS.readFile(path, 'base64').then((data) => {
         if (current) setLocal({ uri, data: `data:image/jpeg;base64,${data}` })
       })
@@ -90,6 +93,8 @@ function FoliaPane({ mode, foreground, canSeek, children }: {
   const [ready, setReady] = useState(false)
   const [failed, setFailed] = useState(false)
   const [reason, setReason] = useState('')
+  const [backgroundWarning, setBackgroundWarning] = useState<string | null>(null)
+  const [coverRequest, setCoverRequest] = useState<{ id: number; revision: number } | null>(null)
   const updateBackground = useContext(FoliaBackgroundContext)
   const blendEdges = updateBackground !== null
   const [backgroundColor, setBackgroundColor] = useState<string | null>(null)
@@ -137,6 +142,42 @@ function FoliaPane({ mode, foreground, canSeek, children }: {
     state.musicId = music.id
     ref.current?.injectJavaScript(`window.lxFoliaReceive?.(${JSON.stringify(JSON.stringify(message))}); true;`)
   }, [ready, music.id, snapshot, progress.nowPlayTime, playbackState, foreground, rate])
+
+  useEffect(() => {
+    if (!ready || failed || !coverRequest || coverRequest.revision !== stamp.current.revision || !cover?.startsWith('https://')) return
+    // Fetch the current song's cover without accepting a URL from the WebView.
+    let active = true
+    let finished = false
+    const path = `${RNFS.CachesDirectoryPath}/folia-cover-${++coverDownloadId}`
+    const download = downloadFile(cover, path, {
+      connectionTimeout: 8000,
+      readTimeout: 8000,
+      progressInterval: 150,
+      begin: ({ jobId, contentLength }) => { if (contentLength > MAX_COVER_BYTES) stopDownload(jobId) },
+      progress: ({ jobId, bytesWritten }) => { if (bytesWritten > MAX_COVER_BYTES) stopDownload(jobId) },
+    })
+    const reply = (data: string | null) => {
+      if (active && coverRequest.revision === stamp.current.revision) {
+        ref.current?.injectJavaScript(`window.lxFoliaNomandCover?.(${coverRequest.id},${JSON.stringify(data)}); true;`)
+      }
+    }
+    void download.promise.then(async ({ statusCode, bytesWritten }) => {
+      if (!active) return
+      if (statusCode < 200 || statusCode >= 300 || bytesWritten <= 0 || bytesWritten > MAX_COVER_BYTES) {
+        reply(null)
+        return
+      }
+      const data = await RNFS.readFile(path, 'base64')
+      reply(`data:image/jpeg;base64,${data}`)
+    }).catch(() => reply(null)).finally(() => {
+      finished = true
+      void RNFS.unlink(path).catch(() => {})
+    })
+    return () => {
+      active = false
+      if (!finished) stopDownload(download.jobId)
+    }
+  }, [ready, failed, cover, coverRequest])
 
   useEffect(() => {
     if (!foreground || ready || failed) return
@@ -206,9 +247,18 @@ function FoliaPane({ mode, foreground, canSeek, children }: {
       } else if (message.type === 'background' && ready && blendEdges) {
         const color = readFoliaBackground(message, stamp.current.revision)
         if (color) setBackgroundColor(color)
+      } else if (message.type === 'nomand-cover' && ready && Number.isSafeInteger(message.request) &&
+        message.revision === stamp.current.revision) {
+        setCoverRequest({ id: message.request, revision: message.revision })
+      } else if (message.type === 'background-error') {
+        const warning = typeof message.message === 'string' ? message.message.slice(0, 140) : null
+        if (warning) console.warn('[Folia background]', warning)
+        else setCoverRequest(null)
+        setBackgroundWarning(warning)
       } else if (message.type === 'error') {
         console.warn('[Folia]', message.message)
-        setReason(`页面报错：${String(message.message).slice(0, 140)}`)
+        const details = typeof message.message === 'string' && message.message.trim()
+        setReason(`页面报错：${details ? details.slice(0, 140) : '渲染脚本未提供错误详情'}`)
         setFailed(true)
       } else if (message.type === 'seek' && canSeek && message.revision === stamp.current.revision &&
         lines.some((line) => line.startTime === message.time)) {
@@ -245,6 +295,8 @@ function FoliaPane({ mode, foreground, canSeek, children }: {
         onLoadStart={() => {
           setReady(false)
           setBackgroundColor(null)
+          setBackgroundWarning(null)
+          setCoverRequest(null)
         }}
         onError={({ nativeEvent }) => {
           setReason(`WebView 加载错误：${nativeEvent.description || nativeEvent.code || 'unknown'}`)
@@ -263,6 +315,11 @@ function FoliaPane({ mode, foreground, canSeek, children }: {
         style={styles.browser}
         containerStyle={[StyleSheet.absoluteFill, !ready && styles.loading]}
       />
+      {backgroundWarning ? (
+        <View style={styles.diag} pointerEvents="none">
+          <Text style={styles.diagText}>Folia 背景：{backgroundWarning}</Text>
+        </View>
+      ) : null}
     </View>
   )
 }

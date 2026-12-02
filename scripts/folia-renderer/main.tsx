@@ -4,6 +4,9 @@ import { useMotionValue } from 'framer-motion';
 // Install Pixi's non-eval shader and uniform sync before a renderer starts under the WebView CSP.
 import 'pixi.js/unsafe-eval';
 import VisualizerRenderer from '../src/components/visualizer/VisualizerRenderer';
+import { resolveNomandSourceUrl } from '../src/components/visualizer/backgrounds/nomand/NomandBackgroundLayer';
+import { getOriginalCoverUrl } from '../src/utils/coverUrl';
+import { DEFAULT_NOMAND_BACKGROUND_TUNING } from '../src/types';
 import { useVisualizerSettingsStore } from '../src/stores/useVisualizerSettingsStore';
 import { useMotionSettingsStore } from '../src/stores/useMotionSettingsStore';
 import { useGyroSettingsStore } from '../src/stores/useGyroSettingsStore';
@@ -30,11 +33,60 @@ declare global {
         ReactNativeWebView?: { postMessage(message: string): void };
         lxFoliaReceive?: (message: string) => void;
         lxFoliaVideo?: (trackId: string, url: string) => void;
+        lxFoliaNomandCover?: (request: number, data: string | null) => void;
     }
 }
 
 function send(type: string, detail?: object) {
     window.ReactNativeWebView?.postMessage(JSON.stringify({ type, ...detail }));
+}
+
+declare module '../src/components/visualizer/backgrounds/definition' {
+    interface VisualizerBackgroundConfig {
+        lxNomandImage?: HTMLImageElement | null;
+    }
+}
+
+let nomandCoverRequest = 0;
+
+function useNomandImage(source: string | undefined | null, cover: string | undefined | null, revision: number | undefined) {
+    const [loaded, setLoaded] = useState<{ source: string; image: HTMLImageElement }>();
+    useEffect(() => {
+        send('background-error', { message: null });
+        if (!source) {
+            setLoaded(undefined);
+            return;
+        }
+
+        let active = true;
+        const request = ++nomandCoverRequest;
+        const fail = () => {
+            if (active) send('background-error', { message: '漫游图片无法加载，已使用纯色背景' });
+        };
+        const load = async (url: string) => {
+            const image = new Image();
+            if (url.startsWith('https://')) image.crossOrigin = 'anonymous';
+            image.src = url;
+            await image.decode();
+            if (active) setLoaded({ source, image });
+        };
+        window.lxFoliaNomandCover = (id, data) => {
+            if (id !== request) return;
+            if (data) void load(data).catch(fail);
+            else fail();
+        };
+        void load(source).catch(() => {
+            if (!active) return;
+            if (cover?.startsWith('https://') && source === cover && window.ReactNativeWebView) {
+                send('nomand-cover', { request, revision });
+            } else fail();
+        });
+        return () => {
+            active = false;
+            delete window.lxFoliaNomandCover;
+        };
+    }, [source, cover, revision]);
+    return loaded && loaded.source === source ? loaded.image : null;
 }
 
 class RenderBoundary extends React.Component<React.PropsWithChildren, { failed: boolean }> {
@@ -44,8 +96,8 @@ class RenderBoundary extends React.Component<React.PropsWithChildren, { failed: 
         return { failed: true };
     }
 
-    componentDidCatch(error: Error) {
-        send('error', { message: error.message });
+    componentDidCatch(error: unknown) {
+        send('error', { message: describePageError(error) });
     }
 
     render() {
@@ -79,6 +131,15 @@ function FoliaView() {
     const tunings = useMemo(() => collectVisualizerTunings(settings as unknown as Record<string, unknown>), [settings]);
     const entry = song && getVisualizerRegistryEntry(song.mode);
     const sharedBackdrop = Boolean(entry && entry.background !== false && (entry.showsBackground?.(tunings) ?? true));
+    const nomandActive = sharedBackdrop && background.mode === 'nomand';
+    const nomandCover = useMemo(() => {
+        if (!nomandActive) return null;
+        return song?.cover?.startsWith('https://') ? getOriginalCoverUrl(song.cover) : song?.cover;
+    }, [nomandActive, song?.cover]);
+    const nomandSource = nomandActive
+        ? resolveNomandSourceUrl(nomandCover || null, background.customImage, { ...DEFAULT_NOMAND_BACKGROUND_TUNING, ...background.nomand?.tuning })
+        : null;
+    const nomandImage = useNomandImage(nomandSource, nomandCover, song?.revision);
     const embeddedUrl = sharedBackdrop && background.mode === 'url'
         ? background.url?.items?.find(item => item.id === background.url?.selectedId)?.url : undefined;
     const externalPage = isFoliaExternalPage(embeddedUrl) ? embeddedUrl : undefined;
@@ -294,7 +355,8 @@ function FoliaView() {
                 monetPortraitImage={assets.monetPortraitImage}
                 cappellaCustomAvatarImages={assets.cappellaCustomAvatarImages}
                 cappellaCustomEmojiImages={assets.cappellaCustomEmojiImages}
-                background={background.mode === 'url' ? { ...background, transparent: true } : background}
+                background={background.mode === 'url' ? { ...background, transparent: true }
+                    : background.mode === 'nomand' ? { ...background, lxNomandImage: nomandImage } : background}
                 staticMode={text.staticRendering}
                 backgroundStaticMode={reducedMotion}
                 isDaylight={song.isDaylight}
@@ -319,13 +381,19 @@ function FoliaView() {
     );
 }
 
-window.addEventListener('error', (event) => send('error', { message: event.message }));
-window.addEventListener('unhandledrejection', (event) => send('error', { message: String(event.reason) }));
+function describePageError(error: unknown) {
+    if (error instanceof Error && error.message) return error.message;
+    if (typeof error === 'string' && error.trim()) return error;
+    return '渲染脚本未提供错误详情';
+}
+
+window.addEventListener('error', (event) => send('error', { message: describePageError(event.error ?? event.message) }));
+window.addEventListener('unhandledrejection', (event) => send('error', { message: describePageError(event.reason) }));
 const root = createRoot(document.getElementById('root')!);
 if (new URLSearchParams(location.search).has('settings')) {
     void import('./settings').then(({ default: Settings }) => {
         root.render(<RenderBoundary><Settings /></RenderBoundary>);
-    }).catch((error) => send('error', { message: String(error) }));
+    }).catch((error) => send('error', { message: describePageError(error) }));
 } else {
     useAppViewStore.getState().setView('player');
     root.render(<RenderBoundary><FoliaView /></RenderBoundary>);
