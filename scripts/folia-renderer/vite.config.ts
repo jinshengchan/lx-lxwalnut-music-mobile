@@ -19,6 +19,38 @@ export default defineConfig({
             name: 'lx-folia-renderer-adapters',
             enforce: 'pre',
             transform(code, id) {
+                if (id.endsWith('/visualizer/classic/Visualizer.tsx')) {
+                    const variants = 'const layoutVariants = buildGlowWordLayoutVariants(theme.animationIntensity, resolvedClassicTuning.enableWordRotation);';
+                    const breathing = '}, [resolvedClassicTuning.breathingFloatMultiplier, theme.animationIntensity]);';
+                    const area = 'ref={lyricAreaRef}';
+                    const line = 'className={`flex flex-wrap w-full max-w-6xl content-center';
+                    if (![variants, breathing, area, line].every(part => code.includes(part))) {
+                        return this.error('Folia classic layout changed');
+                    }
+                    return code.replace(variants, `const wordRotation = resolvedClassicTuning.enableWordRotation;
+    const previousWordRotation = useRef(wordRotation);
+    const snapRotation = previousWordRotation.current !== wordRotation;
+    React.useLayoutEffect(() => { previousWordRotation.current = wordRotation; }, [wordRotation]);
+    const layoutVariants = buildGlowWordLayoutVariants(theme.animationIntensity, wordRotation, snapRotation);`)
+                        .replace(breathing, breathing + '\n    const viewportFit = useClassicViewportFit(!wordRotation, activeLine?.startTime, lyricAreaRef, wordConfigs, viewportWidth, viewportHeight, lyricContainerFloat?.animate);')
+                        .replace(area, area + '\n                transformTemplate={viewportFit}')
+                        .replace(line, line + ' ${wordRotation ? "" : "relative"}')
+                        .replace(/^/, "import { useClassicViewportFit } from '../../../../lx-folia/useClassicViewportFit';\n");
+                }
+                if (id.endsWith('/visualizer/glowWordVariants.ts')) {
+                    const rotation = '    enableWordRotation = true,';
+                    const waiting = 'transition: { duration: 0.4 }';
+                    const active = 'opacity: { duration: 0.1 }';
+                    const passed = 'duration: 5,';
+                    if (![rotation, waiting, active, passed].every(part => code.includes(part))) {
+                        return this.error('Folia word rotation transitions changed');
+                    }
+                    // A switch updates the angle now while playback keeps its normal transitions.
+                    return code.replace(rotation, rotation + '\n    snapRotation = false,')
+                        .replace(waiting, 'transition: { duration: 0.4, ...(snapRotation ? { rotate: { duration: 0 } } : {}) }')
+                        .replace(active, active + ',\n            ...(snapRotation ? { rotate: { duration: 0 } } : {})')
+                        .replace(passed, 'duration: snapRotation ? 0 : 5,');
+                }
                 if (id.endsWith('/visualizer/GlowWord.tsx') || id.endsWith('/visualizer/partita/PartitaChunk.tsx')) {
                     const listener = /    useMotionValueEvent\(currentTime, 'change', \(latest: number\) => \{([\s\S]*?)        if \(newStatus !== (\w+)\) (\w+)\(newStatus\);\s*\}\);/;
                     const match = code.match(listener);

@@ -21,7 +21,7 @@ const entry = join(folia, 'lx-folia')
 const publicDir = join(entry, 'public')
 mkdirSync(join(publicDir, 'jizura'), { recursive: true })
 mkdirSync(join(publicDir, 'fonts'), { recursive: true })
-for (const file of ['index.html', 'main.tsx', 'preferences.ts', 'settings.tsx', 'settings.css', 'assets.ts', 'vite.config.ts']) {
+for (const file of ['index.html', 'main.tsx', 'preferences.ts', 'settings.tsx', 'settings.css', 'assets.ts', 'useClassicViewportFit.ts', 'vite.config.ts']) {
   copyFileSync(join(script, file), join(entry, file))
 }
 copyFileSync(join(lx, 'src/screens/PlayDetail/folia/playback.ts'), join(entry, 'playback.ts'))
