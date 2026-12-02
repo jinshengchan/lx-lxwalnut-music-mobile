@@ -104,7 +104,7 @@ const enrichQsQualityInBackground = (musicInfo: GetMusicUrlParams['musicInfo']) 
   if (!meta || meta.qsVerifiedQualitys || qsQualityEnriching.has(info.id)) return
   qsQualityEnriching.add(info.id)
   void import('@/utils/musicSdk/qs/musicDetail.js')
-    .then(({ fetchAndApplyDetailedQuality }) => fetchAndApplyDetailedQuality(info))
+    .then(({ fetchAndApplyDetailedQuality }) => fetchAndApplyDetailedQuality(info, '', false))
     .then((updated) => {
       const values = updated.meta?._qualitys
       if (values && Object.keys(values).length) {

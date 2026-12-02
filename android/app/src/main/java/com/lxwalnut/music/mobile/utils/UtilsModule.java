@@ -1540,6 +1540,15 @@ public class UtilsModule extends ReactContextBaseJavaModule {
 
   @ReactMethod
   public void probeAudioRange(String url, ReadableMap headers, int timeoutMs, Promise promise) {
+    probeAudio(url, headers, timeoutMs, false, promise);
+  }
+
+  @ReactMethod
+  public void probeAudioHeader(String url, ReadableMap headers, int timeoutMs, Promise promise) {
+    probeAudio(url, headers, timeoutMs, true, promise);
+  }
+
+  private void probeAudio(String url, ReadableMap headers, int timeoutMs, boolean readHeader, Promise promise) {
     try {
       Request.Builder request = new Request.Builder().url(url);
       ReadableMapKeySetIterator keys = headers.keySetIterator();
@@ -1547,7 +1556,9 @@ public class UtilsModule extends ReactContextBaseJavaModule {
         String name = keys.nextKey();
         request.header(name, headers.getString(name));
       }
-      request.header("Range", "bytes=0-0").header("Accept-Encoding", "identity");
+      final int headerBytes = 4096;
+      request.header("Range", readHeader ? "bytes=0-" + (headerBytes - 1) : "bytes=0-0")
+          .header("Accept-Encoding", "identity");
       Call probe = OkHttpClientProvider.getOkHttpClient().newCall(request.build());
       probe.timeout().timeout(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS);
       probe.enqueue(new Callback() {
@@ -1567,9 +1578,13 @@ public class UtilsModule extends ReactContextBaseJavaModule {
             }
             result.putMap("headers", responseHeaders);
             ResponseBody body = response.body();
-            // Read one byte to distinguish a playable stream from an empty response.
-            result.putBoolean("hasBody", body != null && response.isSuccessful()
-                && body.contentLength() != 0 && body.source().request(1));
+            boolean hasBody = body != null && response.isSuccessful()
+                && body.contentLength() != 0 && body.source().request(1);
+            result.putBoolean("hasBody", hasBody);
+            if (hasBody && readHeader) {
+              byte[] prefix = response.peekBody(headerBytes).bytes();
+              result.putString("prefixBase64", android.util.Base64.encodeToString(prefix, android.util.Base64.NO_WRAP));
+            }
             promise.resolve(result);
           } catch (java.io.IOException error) {
             promise.reject("AUDIO_PROBE_FAILED", error);

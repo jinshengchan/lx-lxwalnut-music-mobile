@@ -8,16 +8,19 @@ export interface FileProbeResult {
   headers: { get: (name: string) => string | null }
   totalBytes: number
   hasBody: boolean
+  prefixBase64?: string
 }
 
 export const probeAudioRange = async (
   url: string,
   extraHeaders: Record<string, string> = {},
-  timeout = 10000
+  timeout = 10000,
+  readPrefix = false
 ): Promise<FileProbeResult | null> => {
   try {
-    const result: { status: number; headers: Record<string, string>; hasBody: boolean } =
-      await NativeModules.UtilsModule.probeAudioRange(url, extraHeaders, timeout)
+    const method = readPrefix ? 'probeAudioHeader' : 'probeAudioRange'
+    const result: { status: number; headers: Record<string, string>; hasBody: boolean; prefixBase64?: string } =
+      await NativeModules.UtilsModule[method](url, extraHeaders, timeout)
     const get = (name: string): string | null => result.headers[name.toLowerCase()] ?? null
     const rangeLength = get('content-range')?.match(/\/(\d+)\s*$/)?.[1]
     const fullLength = result.status === 200 ? get('content-length') : null
@@ -27,6 +30,7 @@ export const probeAudioRange = async (
       headers: { get },
       totalBytes: Number.isSafeInteger(total) && total > 0 ? total : 0,
       hasBody: result.hasBody,
+      prefixBase64: result.prefixBase64,
     }
   } catch {
     return null

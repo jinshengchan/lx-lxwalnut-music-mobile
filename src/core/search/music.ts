@@ -4,6 +4,7 @@ import musicSdk from '@/utils/musicSdk'
 import { searchLog } from '@/utils/log'
 import { getMusicQualityInfo as wyGetMusicQualityInfo } from '@/utils/musicSdk/wy/quality_detail'
 import { getBatchMusicQualityInfo as txGetBatchMusicQualityInfo } from '@/utils/musicSdk/tx/quality_detail'
+import { getCachedQsQualities } from '@/utils/musicSdk/qs/musicDetail.js'
 import { isSearchPlatformEnabled } from '@/core/onlineVisibility'
 
 const log = searchLog
@@ -167,6 +168,16 @@ export const search = async (
     })
   } else {
     if (listInfo?.key == key && listInfo?.list.length) {
+      if (sourceId === 'qs') {
+        listInfo.list = listInfo.list.map(item => {
+          if (item.source !== 'qs') return item
+          const _qualitys = getCachedQsQualities(item)
+          const qualitys = (Object.keys(_qualitys) as LX.Quality[]).map(type => ({
+            type, size: _qualitys[type].size,
+          }))
+          return { ...item, meta: { ...item.meta, qualitys, _qualitys } }
+        })
+      }
       return listInfo?.list
     }
 

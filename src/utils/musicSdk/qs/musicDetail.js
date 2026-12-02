@@ -1,10 +1,15 @@
 import { httpFetch } from '../../request'
-import { sizeFormate } from '../../index'
+import { sizeFormate, toOldMusicInfo } from '../../index'
 import { searchLog } from '@/utils/log'
+import { getCachedQsPluginQualities, getQsPlugin, verifyQsPlugin } from './plugin'
 
 const log = searchLog
 
-const DETAIL_URL = 'https://api.qishui.com/luna/h5/seo_track'
+const DETAIL_URLS = [
+  'https://api.qishui.com/luna/h5/seo_track',
+  'https://beta-luna.douyin.com/luna/h5/seo_track',
+]
+let preferredDetailHost = 0
 const GATEWAY_URL = 'http://molan.guoyue2010.cn/qishui2.php'
 // 分享页/客户端用的都是这个 UA，直链归属 douyinvod，带上 Referer 更稳
 const UA =
@@ -41,22 +46,39 @@ export const resolveQsTrackId = (songInfo) => {
 const fetchSeoTrack = (trackId) => {
   const now = Date.now()
   const cached = trackCache.get(trackId)
-  if (cached && cached.expire > now) return Promise.resolve(cached.data)
+  if (cached && cached.expire > now) return cached.promise
 
-  return httpFetch(DETAIL_URL, {
-    headers: detailHeaders,
-    params: { track_id: trackId },
-    timeout: 4500,
-  }).promise.then(({ body }) => {
-    const data = typeof body === 'string' ? JSON.parse(body) : body
-    // 有的曲目只有歌词没有播放信息，歌词请求不能因为缺 track_player 直接失败
-    if (!data || typeof data !== 'object' || (!data.track_player && !data.lyric?.content)) {
-      throw new Error('汽水音乐未返回播放信息')
+  const entry = { expire: now + CACHE_TTL }
+  entry.promise = (async () => {
+    let error
+    let host = preferredDetailHost
+    for (const timeout of [3000, 1500]) {
+      try {
+        const { body } = await httpFetch(DETAIL_URLS[host], {
+          headers: detailHeaders,
+          params: { track_id: trackId },
+          timeout,
+        }).promise
+        const data = typeof body === 'string' ? JSON.parse(body) : body
+        if (!data || typeof data !== 'object' || (!data.track_player && !data.lyric?.content)) {
+          throw new Error('汽水音乐未返回歌曲详情')
+        }
+        preferredDetailHost = host
+        entry.data = data
+        return data
+      } catch (err) {
+        error = err
+        host = 1 - host
+      }
     }
-    if (trackCache.size >= CACHE_MAX) trackCache.clear()
-    trackCache.set(trackId, { expire: now + CACHE_TTL, data })
-    return data
+    throw error
+  })().catch(error => {
+    if (trackCache.get(trackId) === entry) trackCache.delete(trackId)
+    throw error
   })
+  if (trackCache.size >= CACHE_MAX) trackCache.delete(trackCache.keys().next().value)
+  trackCache.set(trackId, entry)
+  return entry.promise
 }
 
 const parseVideoModel = (raw) => {
@@ -229,7 +251,7 @@ const VIDEO_META_QUALITY = { highest: '320k', higher: '128k' }
 const VIDEO_META_TYPES = new Set(Object.values(VIDEO_META_QUALITY))
 
 const getPlayableStreams = (data) => {
-  const model = parseVideoModel(data.track_player?.video_model)
+  const model = parseVideoModel(data?.track_player?.video_model)
   const videos = Array.isArray(model?.video_list) ? model.video_list : []
   const streams = new Map()
   for (const video of videos) {
@@ -328,9 +350,11 @@ const fetchGatewayStreams = (trackId) => {
     return new Map(streams.filter(Boolean))
   }).catch(() => new Map())
   if (gatewayCache.size >= CACHE_MAX) gatewayCache.clear()
-  gatewayCache.set(trackId, { expire: now + CACHE_TTL, promise })
+  const entry = { expire: now + CACHE_TTL, promise }
+  gatewayCache.set(trackId, entry)
   void promise.then((streams) => {
-    if (!streams.size && gatewayCache.get(trackId)?.promise === promise) gatewayCache.delete(trackId)
+    if (streams.size) entry.streams = streams
+    else if (gatewayCache.get(trackId) === entry) gatewayCache.delete(trackId)
   })
   return promise
 }
@@ -338,7 +362,24 @@ const fetchGatewayStreams = (trackId) => {
 const fetchBuiltinStreams = (trackId) =>
   fetchSeoTrack(trackId).then(getPlayableStreams).catch(() => new Map())
 
-export const fetchActualQualities = async (musicInfo, preferredQuality = '') => {
+const toQualityMap = streams => Object.fromEntries(
+  [...streams].map(([type, { bytes, format }]) => [
+    type,
+    { size: bytes ? sizeFormate(bytes) : null, format: format || 'm4a' },
+  ])
+)
+
+export const getCachedQsQualities = (musicInfo, includePlugin = true) => {
+  const trackId = resolveQsTrackId(musicInfo)
+  const now = Date.now()
+  const track = trackCache.get(trackId)
+  const gateway = gatewayCache.get(trackId)
+  const builtin = track?.expire > now ? getPlayableStreams(track.data) : []
+  const streams = new Map([...(gateway?.expire > now ? gateway.streams ?? [] : []), ...builtin])
+  return { ...toQualityMap(streams), ...(includePlugin ? getCachedQsPluginQualities(trackId) : {}) }
+}
+
+export const fetchActualQualities = async (musicInfo, preferredQuality = '', includePlugin = true) => {
   const trackId = resolveQsTrackId(musicInfo)
   if (!trackId) return {}
   const builtinRequest = fetchBuiltinStreams(trackId)
@@ -351,16 +392,22 @@ export const fetchActualQualities = async (musicInfo, preferredQuality = '') => 
     const [builtin, gateway] = await Promise.all([builtinRequest, fetchGatewayStreams(trackId)])
     streams = new Map([...gateway, ...builtin])
   }
-  return Object.fromEntries(
-    [...streams].map(([type, { bytes, format }]) => [
-      type,
-      { size: bytes ? sizeFormate(bytes) : null, format: format || 'm4a' },
-    ])
-  )
+  if (!includePlugin) return toQualityMap(streams)
+  const plugin = getQsPlugin()
+  if (plugin) {
+    const candidates = plugin.qualities.filter(type =>
+      !preferredQuality || (type === preferredQuality && !streams.has(type))
+    )
+    if (candidates.length) {
+      const songInfo = toOldMusicInfo(musicInfo)
+      await Promise.allSettled(candidates.map(type => verifyQsPlugin(plugin, trackId, songInfo, type)))
+    }
+  }
+  return { ...toQualityMap(streams), ...getCachedQsPluginQualities(trackId) }
 }
 
-export const fetchAndApplyDetailedQuality = async (musicInfo, preferredQuality = '') => {
-  const _qualitys = await fetchActualQualities(musicInfo, preferredQuality)
+export const fetchAndApplyDetailedQuality = async (musicInfo, preferredQuality = '', includePlugin = true) => {
+  const _qualitys = await fetchActualQualities(musicInfo, preferredQuality, includePlugin)
   const qualitys = Object.entries(_qualitys).map(([type, { size }]) => ({ type, size }))
   return { ...musicInfo, meta: { ...musicInfo.meta, qualitys, _qualitys } }
 }

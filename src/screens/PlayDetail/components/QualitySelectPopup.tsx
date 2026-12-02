@@ -7,7 +7,7 @@ import playerState from '@/store/player/state'
 import playerAction from '@/store/player/action'
 import { setStatusText } from '@/core/player/playStatus'
 import { shouldPreferLocalAudio } from '@/core/player/preferLocalAudio'
-import { fetchActualQualities } from '@/utils/musicSdk/qs/musicDetail.js'
+import { fetchActualQualities, getCachedQsQualities } from '@/utils/musicSdk/qs/musicDetail.js'
 
 export interface QualitySelectPopupType {
   show: () => void
@@ -73,24 +73,13 @@ export default forwardRef<QualitySelectPopupType, { compact?: boolean }>(
         setSelectedQuality(playerState.playQuality)
         const info = playerState.playMusicInfo.musicInfo
         if (info && !('progress' in info) && info.source === 'qs') {
-          const stored = (
-            info.meta as { qsVerifiedQualitys?: Record<string, { size: string | null; format: string }> } | undefined
-          )?.qsVerifiedQualitys
-          if (stored && Object.keys(stored).length) {
-            setQsQualities({ id: info.id, values: stored })
-          } else {
-            setQsQualities(null)
-            void fetchActualQualities(info).then((values) => {
-              if (Object.keys(values).length) {
-                const meta = info.meta as { qsVerifiedQualitys?: typeof values } & typeof info.meta
-                meta.qsVerifiedQualitys = values
-                info.meta._qualitys = values
-              }
-              if (requestId.current === request && playerState.playMusicInfo.musicInfo?.id === info.id) {
-                setQsQualities({ id: info.id, values })
-              }
-            })
-          }
+          const stored = getCachedQsQualities(info)
+          setQsQualities(Object.keys(stored).length ? { id: info.id, values: stored } : null)
+          void fetchActualQualities(info).then((values) => {
+            if (requestId.current === request && playerState.playMusicInfo.musicInfo?.id === info.id) {
+              setQsQualities({ id: info.id, values })
+            }
+          })
         } else {
           setQsQualities(null)
         }
@@ -117,7 +106,8 @@ export default forwardRef<QualitySelectPopupType, { compact?: boolean }>(
 
       modalRef.current?.setVisible(false)
       setSelectedQuality(quality)
-      const forceOnline = isPlayingMatchedLocal || shouldPreferLocalAudio(musicInfo, listId)
+      const forceOnline =
+        musicInfo.source === 'qs' || isPlayingMatchedLocal || shouldPreferLocalAudio(musicInfo, listId)
       if (!forceOnline) playerAction.setPlayQuality(quality)
 
       setStatusText(`尝试切换 ${quality.toUpperCase()}`)
@@ -146,14 +136,11 @@ export default forwardRef<QualitySelectPopupType, { compact?: boolean }>(
           .map((q) => {
             const qInfo = qualitySource[q]
             const labelInfo = QUALITY_LABELS[q] || { prefix: '', name: q.toUpperCase() }
+            const format = isQs ? qsQualities?.values[q]?.format.toUpperCase() : undefined
             return {
               quality: q,
               label: isQs && q === 'master' ? '原始音质 ' : labelInfo.prefix,
-              name: isQs
-                ? q === 'flac' || q === 'master'
-                  ? qsQualities?.values[q]?.format.toUpperCase() ?? labelInfo.name
-                  : 'AAC'
-                : labelInfo.name,
+              name: format ? (q === 'hires' ? `${labelInfo.name} ${format}` : format) : labelInfo.name,
               size: formatSize(qInfo?.size),
             }
           })

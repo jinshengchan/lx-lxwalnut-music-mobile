@@ -1,6 +1,7 @@
 import { httpFetch } from '../../request'
 import { formatPlayTime } from '../../index'
 import { searchLog } from '@/utils/log'
+import { getCachedQsQualities } from './musicDetail'
 
 const log = searchLog
 
@@ -62,6 +63,7 @@ export default {
       ids.add(id)
 
       const duration = Number(item.duration)
+      const qualities = getCachedQsQualities({ songmid: id })
       list.push({
         singer: typeof item.author_info?.name === 'string' ? item.author_info.name : '',
         name: typeof item.title === 'string' ? item.title : '',
@@ -71,8 +73,8 @@ export default {
         interval: formatPlayTime(Number.isFinite(duration) ? duration : 0),
         img: pickCover(item),
         lrc: null,
-        types: [],
-        _types: {},
+        types: Object.entries(qualities).map(([type, { size }]) => ({ type, size })),
+        _types: qualities,
         typeUrl: {},
       })
     }

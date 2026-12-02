@@ -99,9 +99,9 @@ export default forwardRef<MusicDownloadModalType, MusicDownloadModalProps>(
 
     const calcQualitys = (musicInfo: LX.Music.MusicInfo) => {
       const names = new Map<LX.Quality, string>([
-        ['128k', musicInfo.source === 'qs' ? '普通音质 AAC' : global.i18n.t('128k')],
+        ['128k', musicInfo.source === 'qs' ? '普通音质' : global.i18n.t('128k')],
         ['192k', '192k'],
-        ['320k', musicInfo.source === 'qs' ? '高品音质 AAC' : global.i18n.t('320k')],
+        ['320k', musicInfo.source === 'qs' ? '高品音质' : global.i18n.t('320k')],
         ['flac', global.i18n.t('flac')],
         ['hires', global.i18n.t('hires')],
         ['atmos', global.i18n.t('atmos')],
@@ -109,11 +109,15 @@ export default forwardRef<MusicDownloadModalType, MusicDownloadModalProps>(
         ['master', musicInfo.source === 'qs' ? '原始音质' : global.i18n.t('master')],
       ])
       const qualitys = musicInfo.source === 'local' ? [] : musicInfo.meta?.qualitys ?? []
+      const qsQualities = musicInfo.source === 'qs'
+        ? musicInfo.meta?._qualitys as Record<string, { format?: string }>
+        : undefined
       const qualityMap = new Map(
-        qualitys.map(({ type, size }) => [
-          type,
-          { id: type, name: names.get(type) ?? '未知', size },
-        ])
+        qualitys.map(({ type, size }) => {
+          const format = qsQualities?.[type]?.format?.toUpperCase()
+          const name = names.get(type) ?? '未知'
+          return [type, { id: type, name: format && type !== 'flac' ? `${name} ${format}` : name, size }]
+        })
       )
       setPlayQualityList(
         DOWNLOAD_QUALITY_ORDER.flatMap((id) => {
