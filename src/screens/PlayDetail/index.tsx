@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { StyleSheet, View } from 'react-native'
 import { Navigation } from 'react-native-navigation'
+import LinearGradient from 'react-native-linear-gradient'
 import useOrientation from '@/hooks/useOrientation'
 
 import Vertical from './Vertical'
@@ -32,6 +33,7 @@ export default ({ componentId }: { componentId: string }) => {
   const plainBlurBackground = usePlainBlurBackground()
   const forceDynamicBg = bgDynamic !== false && !plainBlurBackground
   const [foliaBackground, setFoliaBackground] = useState<string | null>(null)
+  const [landscapeFoliaBackground, setLandscapeFoliaBackground] = useState<string | null>(null)
 
   const [mountedDirs, setMountedDirs] = useState(() => ({
     vertical: !isHorizontalMode,
@@ -90,6 +92,16 @@ export default ({ componentId }: { componentId: string }) => {
     >
       <StatusBar />
       <View style={[styles.stack, !isHorizontalMode && foliaBackground ? { backgroundColor: foliaBackground } : null]}>
+        {isHorizontalMode && landscapeFoliaBackground ? (
+          <LinearGradient
+            pointerEvents="none"
+            style={StyleSheet.absoluteFill}
+            colors={[`${landscapeFoliaBackground}00`, landscapeFoliaBackground, landscapeFoliaBackground]}
+            locations={[0.12, 0.44, 1]}
+            start={{ x: 0, y: 0.5 }}
+            end={{ x: 1, y: 0.5 }}
+          />
+        ) : null}
         <OverlayHostProvider>
           {mountedDirs.vertical ? (
             <View
@@ -106,7 +118,9 @@ export default ({ componentId }: { componentId: string }) => {
               style={[styles.layer, isHorizontalMode ? null : styles.layerHidden]}
               pointerEvents={isHorizontalMode ? 'auto' : 'none'}
             >
-              <Horizontal key="play-detail-horizontal" componentId={componentId} />
+              <FoliaBackgroundContext.Provider value={setLandscapeFoliaBackground}>
+                <Horizontal key="play-detail-horizontal" componentId={componentId} />
+              </FoliaBackgroundContext.Provider>
             </View>
           ) : null}
           {}

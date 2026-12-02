@@ -390,7 +390,9 @@ function FoliaView() {
             />
             {song.blendEdges && (
                 <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-20"
-                    style={{ background: `linear-gradient(${edgeTone} 2px, transparent) top / 100% 28px no-repeat, linear-gradient(to top, ${edgeTone} 2px, transparent) bottom / 100% 28px no-repeat` }} />
+                    style={{ background: song.blendEdges === 'top-left'
+                        ? `linear-gradient(${edgeTone} 2px, transparent) top / 100% 28px no-repeat, linear-gradient(to right, ${edgeTone} 2px, transparent) left / 24px 100% no-repeat`
+                        : `linear-gradient(${edgeTone} 2px, transparent) top / 100% 28px no-repeat, linear-gradient(to top, ${edgeTone} 2px, transparent) bottom / 100% 28px no-repeat` }} />
             )}
         </div>
     );

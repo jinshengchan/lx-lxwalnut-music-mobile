@@ -451,6 +451,7 @@ export function pushCommentScreen(componentId: string) {
           layout: {
             componentBackgroundColor: theme['c-content-background'],
             fitSystemWindows: false,
+            orientation: isLandscapeLocked() ? ['landscape'] : ['portrait', 'landscape'],
           },
           animations: {
             push: {

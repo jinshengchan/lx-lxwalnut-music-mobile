@@ -115,7 +115,7 @@ function FoliaSettings({ onClose, available }: { onClose: () => void; available:
     ]}>
       <View style={styles.overlay}>
         <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityLabel="关闭 Folia 设置" />
-        <View style={[styles.panel, { height: height * (width > height ? 0.93 : 0.78), backgroundColor: theme['c-content-background'] }]}>
+        <View style={[styles.panel, { height: width > height ? '93%' : '78%', backgroundColor: theme['c-content-background'] }]}>
           <View style={styles.header}>
             <Text style={[styles.title, { color: theme['c-font'] }]}>Folia 设置</Text>
             <Pressable onPress={onClose} hitSlop={8} accessibilityRole="button">
@@ -147,9 +147,9 @@ function FoliaSettings({ onClose, available }: { onClose: () => void; available:
 }
 
 const styles = StyleSheet.create({
-  overlay: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.28)' },
-  panel: { borderTopLeftRadius: 20, borderTopRightRadius: 20, overflow: 'hidden' },
-  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 20, height: 48 },
+  overlay: { flex: 1, justifyContent: 'flex-end', padding: 12, backgroundColor: 'rgba(0,0,0,0.28)' },
+  panel: { borderRadius: 20, overflow: 'hidden' },
+  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 20, paddingVertical: 8, minHeight: 48 },
   title: { fontSize: 18, fontWeight: '600' },
   message: { padding: 20 },
   browser: { backgroundColor: 'transparent' },

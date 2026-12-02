@@ -67,6 +67,6 @@
 .lx-segments button[aria-pressed="true"] { color: var(--st-accent); background: var(--st-fill2); font-weight: 650; }
 @media (orientation: landscape) {
     .lx-settings { grid-template: minmax(0, 1fr) / 116px minmax(0, 1fr); }
-    .lx-settings nav { flex-direction: column; border-bottom: none; border-right: 1px solid var(--st-line); }
+    .lx-settings nav { flex-direction: column; overflow-y: auto; border-bottom: none; border-right: 1px solid var(--st-line); }
     .lx-settings nav button { flex: 0 0 44px; }
 }

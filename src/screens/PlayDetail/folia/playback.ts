@@ -123,7 +123,7 @@ export interface FoliaSong {
   album: string
   cover: string | null
   isDaylight: boolean
-  blendEdges?: boolean
+  blendEdges?: boolean | 'top-left'
   canSeek: boolean
   subtitles: 'both' | 'translation' | 'romanization' | 'none'
 }

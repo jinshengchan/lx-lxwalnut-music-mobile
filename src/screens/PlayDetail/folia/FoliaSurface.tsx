@@ -93,8 +93,8 @@ export function useFoliaLines(music: ReturnType<typeof usePlayerMusicInfo>, dura
   }, [music.lrc, music.tlrc, music.rlrc, music.lxlrc, showTranslation, showRomanization, showWords, useAllTracks, duration])
 }
 
-function FoliaPane({ mode, foreground, canSeek, children }: {
-  mode: FoliaMode; foreground: boolean; canSeek: boolean; children: ReactNode
+function FoliaPane({ mode, direction, foreground, canSeek, children }: {
+  mode: FoliaMode; direction: 'horizontal' | 'vertical'; foreground: boolean; canSeek: boolean; children: ReactNode
 }) {
   const ref = useRef<WebView>(null)
   const [ready, setReady] = useState(false)
@@ -103,7 +103,7 @@ function FoliaPane({ mode, foreground, canSeek, children }: {
   const [backgroundWarning, setBackgroundWarning] = useState<string | null>(null)
   const [coverRequest, setCoverRequest] = useState<{ id: number; revision: number } | null>(null)
   const updateBackground = useContext(FoliaBackgroundContext)
-  const blendEdges = updateBackground !== null
+  const blendEdges = updateBackground !== null && (direction === 'horizontal' ? 'top-left' as const : true)
   const [backgroundColor, setBackgroundColor] = useState<string | null>(null)
   const [mvResolution, setMvResolution] = useState<FoliaMvResolution | null>(null)
   const [embeddedPage, setEmbeddedPage] = useState<string | null>(null)
@@ -364,7 +364,7 @@ export default function FoliaSurface({ direction, active = true, canSeek, childr
     return () => sub.remove()
   }, [available, mode])
   if (!renderMode) return children
-  return <FoliaPane mode={renderMode} foreground={foreground} canSeek={canSeek}>{children}</FoliaPane>
+  return <FoliaPane mode={renderMode} direction={direction} foreground={foreground} canSeek={canSeek}>{children}</FoliaPane>
 }
 
 const styles = StyleSheet.create({
