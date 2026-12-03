@@ -97,7 +97,7 @@ export const enrichWyQuality = async (oldMusicInfo: any, songId: string) => {
  */
 export const enrichQsQuality = async (oldMusicInfo: any, musicInfoForApi: any) => {
   try {
-    const detailed = await fetchAndApplyDetailedQuality(musicInfoForApi)
+    const detailed = await fetchAndApplyDetailedQuality(musicInfoForApi, true)
     const qualitys = detailed?.meta?.qualitys
     const _qualitys = detailed?.meta?._qualitys
     if (!Array.isArray(qualitys) || !qualitys.length || !_qualitys) return

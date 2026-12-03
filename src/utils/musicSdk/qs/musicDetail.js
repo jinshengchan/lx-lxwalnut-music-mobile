@@ -1,19 +1,19 @@
+import RNFetchBlob from 'rn-fetch-blob'
 import { httpFetch } from '../../request'
-import { sizeFormate, toOldMusicInfo } from '../../index'
-import { searchLog } from '@/utils/log'
-import { probeAudioRange } from '@/utils/urlProbe'
-import { getCachedQsPluginQualities, getQsPlugin, verifyQsPlugin } from './plugin'
-import { hasPcmWavHeader, readHiResFormat } from './hiRes'
-import { getOfficialQsCandidates } from './official'
+import { sizeFormate } from '../../index'
+import { getConfiguredUserApiId } from '@/core/userApi'
+import { searchLog } from '@/utils/searchLog'
+import { decryptQsUrl, resolveKey, decryptAudioAsync } from '@/utils/qsCencDecrypt'
 
 const log = searchLog
 
-const DETAIL_URLS = [
-  'https://api.qishui.com/luna/h5/seo_track',
+// seo_track 有多个等价域名，不同网络环境下连通性不同（有的运营商 api.qishui.com 不通）。
+// beta-luna 是抖音官方域名，国内连通性更好，作为首选；失败自动切备用。
+const DETAIL_HOSTS = [
   'https://beta-luna.douyin.com/luna/h5/seo_track',
+  'https://api.qishui.com/luna/h5/seo_track',
 ]
 let preferredDetailHost = 0
-const GATEWAY_URL = 'http://molan.guoyue2010.cn/qishui2.php'
 // 分享页/客户端用的都是这个 UA，直链归属 douyinvod，带上 Referer 更稳
 const UA =
   'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1'
@@ -24,15 +24,13 @@ const detailHeaders = {
   Referer: 'https://music.douyin.com/',
 }
 
-export const QS_MEDIA_HEADERS = {
+const playHeaders = {
   'User-Agent': UA,
   Referer: 'https://music.douyin.com/',
 }
 
 // track_id -> { expire, data }；直链本身有 24h 有效期，这里只压掉短时间内的重复请求
 const trackCache = new Map()
-const gatewayCache = new Map()
-const officialCache = new Map()
 const CACHE_TTL = 5 * 60 * 1000
 const CACHE_MAX = 100
 
@@ -47,43 +45,65 @@ export const resolveQsTrackId = (songInfo) => {
   return String(raw).replace(/^qs_/, '').trim()
 }
 
-const fetchSeoTrack = (trackId) => {
+// 依次尝试各域名，成功即缓存该域名为首选；单次超时缩短到 8s 让切换更快。
+const fetchSeoTrackOnce = (url, trackId) =>
+  httpFetch(url, {
+    headers: detailHeaders,
+    params: { track_id: trackId },
+    timeout: 8000,
+  }).promise.then(({ body }) => {
+    const data = typeof body === 'string' ? JSON.parse(body) : body
+    // 有的曲目只有歌词没有播放信息，歌词请求不能因为缺 track_player 直接失败
+    if (!data || typeof data !== 'object' || (!data.track_player && !data.lyric?.content)) {
+      throw new Error('汽水音乐未返回播放信息')
+    }
+    return data
+  })
+
+const fetchSeoTrack = async (trackId) => {
   const now = Date.now()
   const cached = trackCache.get(trackId)
-  if (cached && cached.expire > now) return cached.promise
+  if (cached && cached.expire > now) return cached.data
 
-  const entry = { expire: now + CACHE_TTL }
-  entry.promise = (async () => {
-    let error
-    let host = preferredDetailHost
-    for (const timeout of [3000, 1500]) {
-      try {
-        const { body } = await httpFetch(DETAIL_URLS[host], {
-          headers: detailHeaders,
-          params: { track_id: trackId },
-          timeout,
-        }).promise
-        const data = typeof body === 'string' ? JSON.parse(body) : body
-        if (!data || typeof data !== 'object' ||
-            (!data.track_player && !data.lyric?.content && !data.seo_track?.track?.vid)) {
-          throw new Error('汽水音乐未返回歌曲详情')
-        }
-        preferredDetailHost = host
-        entry.data = data
-        return data
-      } catch (err) {
-        error = err
-        host = 1 - host
-      }
+  // 把首选域名排到最前，其余依次跟随
+  const order = [preferredDetailHost, ...DETAIL_HOSTS.map((_, i) => i)].filter(
+    (v, i, a) => a.indexOf(v) === i
+  )
+  let lastErr = null
+  for (const hostIndex of order) {
+    try {
+      const data = await fetchSeoTrackOnce(DETAIL_HOSTS[hostIndex], trackId)
+      preferredDetailHost = hostIndex
+      if (trackCache.size >= CACHE_MAX) trackCache.clear()
+      trackCache.set(trackId, { expire: now + CACHE_TTL, data })
+      log.warn(`seo_track_ok host=${hostIndex} track_id=${trackId}`)
+      return data
+    } catch (err) {
+      lastErr = err
+      log.warn(`seo_track_fail host=${hostIndex} track_id=${trackId} reason=${err?.message}`)
     }
-    throw error
-  })().catch(error => {
-    if (trackCache.get(trackId) === entry) trackCache.delete(trackId)
-    throw error
-  })
-  if (trackCache.size >= CACHE_MAX) trackCache.delete(trackCache.keys().next().value)
-  trackCache.set(trackId, entry)
-  return entry.promise
+  }
+  throw lastErr || new Error('汽水音乐未返回播放信息')
+}
+
+const QUALITY_SCORE = {
+  highest: 3,
+  higher: 2,
+  medium: 1,
+}
+
+const selectVideo = (videos, type) => {
+  const candidates = (Array.isArray(videos) ? videos : []).filter(
+    (item) => item && (item.main_url || item.backup_url)
+  )
+  if (!candidates.length) return null
+  const score = (item) => QUALITY_SCORE[item.video_meta?.quality] ?? 0
+  const sorted = candidates.slice().sort((a, b) => score(b) - score(a))
+  // 汽水只有 AAC 三档，128k 走 higher，其余音质一律给最高档
+  if (type === '128k') {
+    return sorted.find((item) => item.video_meta?.quality === 'higher') || sorted[sorted.length - 1]
+  }
+  return sorted[0]
 }
 
 const parseVideoModel = (raw) => {
@@ -185,23 +205,132 @@ const parseSodaLyric = (content) => {
   }
 }
 
+// lx 音质档 -> 官方档位名候选（按优先级）。atmos_plus 统一降级到 atmos。
+const QUALITY_TO_OFFICIAL = {
+  master: ['original'],
+  atmos: ['spatial', 'atmos_plus'],
+  hires: ['hi_res'],
+  flac: ['lossless'],
+  '320k': ['highest'],
+  '128k': ['higher'],
+}
+
+const isPlain = (item) => {
+  const enc = String(item?.encryption_method || '').toLowerCase()
+  return enc === '' || enc === 'none'
+}
+
+// 从 fplay 全档里按 lx quality 选一档：同名优先明文，没有明文就用加密档（后续 cenc 解密）。
+const pickQualityItem = (items, type) => {
+  const names = QUALITY_TO_OFFICIAL[type] || []
+  for (const name of names) {
+    const same = items.filter((it) => it?.quality === name && (it.main_url || it.backup_url_1 || it.backup_url))
+    if (!same.length) continue
+    return same.find(isPlain) || same[0]
+  }
+  return null
+}
+
+// 把 fplay 全档（含 original 母带）拉成统一数组，供 getMusicUrl 选档。
+const fetchAllQualityItems = async (trackId) => {
+  const vid = await fetchVideoId(trackId)
+  const ticket = await fetchVideoTicket(vid, { format_type: '6' })
+  const [fplayList, masterTicket] = await Promise.all([
+    fetchFplayList(ticket.fallbackApi, ticket.keySeed).catch(() => []),
+    fetchVideoTicket(vid, { codec_type: '6', format_type: '0' }).catch(() => null),
+  ])
+  const items = [...fplayList, ...(masterTicket?.videoList || []), ...(ticket.videoList || [])]
+  return { items, keySeed: ticket.keySeed }
+}
+
+// cenc 加密档：下载密文 -> 解密 -> 写缓存临时文件 -> 返回 file://。
+// spade_a / key_seed 必须与音频来自同一次响应，所以这里现取现解。
+const downloadAndDecrypt = async (encUrl, spadeA, ext, headers) => {
+  const key = resolveKey({ spadeA })
+  const cacheDir = RNFetchBlob.fs.dirs.CacheDir
+  const nonce = `${Date.now()}_${Math.random().toString(36).slice(2)}`
+  const encPath = `${cacheDir}/qs_cenc_enc_${nonce}.bin`
+  const decPath = `${cacheDir}/qs_cenc_dec_${nonce}.${ext}`
+  try {
+    const t0 = Date.now()
+    // 下载带超时，避免 VOD 直链挂起导致取流永久等待、播放界面卡死
+    const res = await RNFetchBlob.config({
+      path: encPath,
+      fileCache: false,
+      timeout: 20_000,
+    }).fetch('GET', encUrl, headers)
+    const encBuf = await RNFetchBlob.fs.readFile(res.path(), 'base64')
+    log.warn(`cenc_download_done ms=${Date.now() - t0} bytes=${encBuf.length}`)
+    const raw = new Uint8Array(Buffer.from(encBuf, 'base64'))
+    // 异步分块解密，每 400 个样本让出主线程，避免 Hermes 上 UI 冻结
+    let lastTick = 0
+    const result = await decryptAudioAsync(
+      raw,
+      key,
+      () => new Promise((resolve) => setTimeout(resolve, 0)),
+      (done, total) => {
+        if (Date.now() - lastTick >= 1500 || done === total) {
+          lastTick = Date.now()
+          log.warn(`cenc_decrypt_progress ${done}/${total} ms=${Date.now() - t0}`)
+        }
+      }
+    )
+    await RNFetchBlob.fs.writeFile(decPath, Buffer.from(result.buffer).toString('base64'), 'base64')
+    await RNFetchBlob.fs.unlink(encPath).catch(() => {})
+    return { url: `file://${decPath}`, ext: result.extension }
+  } catch (err) {
+    await RNFetchBlob.fs.unlink(encPath).catch(() => {})
+    await RNFetchBlob.fs.unlink(decPath).catch(() => {})
+    throw err
+  }
+}
+
 export const getMusicUrl = (songInfo, type) => {
   const requestObj = {}
   requestObj.promise = (async () => {
     const trackId = resolveQsTrackId(songInfo)
     if (!trackId) throw new Error('汽水音乐缺少 track_id')
 
-    const builtin = VIDEO_META_TYPES.has(type) ? (await fetchBuiltinStreams(trackId)).get(type) : null
-    const stream = builtin ?? (await fetchOfficialStreams(trackId)).get(type) ??
-      (GATEWAY_TYPES.has(type) ? (await fetchGatewayStreams(trackId)).get(type) : undefined)
-    const url = stream?.url
-
-    if (!url) {
-      log.error(`url_extract_failed source=qs track_id=${trackId} reason=empty_result`)
-      throw new Error('汽水音乐获取播放地址失败')
+    let picked = null
+    let keySeed = ''
+    try {
+      const all = await fetchAllQualityItems(trackId)
+      picked = pickQualityItem(all.items, type)
+      keySeed = all.keySeed
+    } catch {
+      picked = null
     }
 
-    return { url, type, headers: { ...QS_MEDIA_HEADERS } }
+    // fplay 全档不可用：回退 seo_track 的 m4a 三档（明文，无需解密）
+    if (!picked) {
+      const data = await fetchSeoTrack(trackId)
+      const videoModel = parseVideoModel(data.track_player?.video_model)
+      const fallback = selectVideo(videoModel?.video_list, type)
+      const url = fallback?.main_url || fallback?.backup_url
+      if (!url) {
+        log.error(`url_extract_failed source=qs track_id=${trackId} reason=empty_result`)
+        throw new Error('汽水音乐获取播放地址失败')
+      }
+      return { url, type, headers: { ...playHeaders } }
+    }
+
+    const meta = picked.video_meta || picked
+    const encRaw = picked.main_url || picked.backup_url_1 || picked.backup_url
+    const encUrl = decryptQsUrl(encRaw, keySeed)
+    if (!encUrl.startsWith('http')) throw new Error('汽水音乐播放地址解密失败')
+
+    // 明文档：直接返回直链
+    if (isPlain(meta)) {
+      return { url: encUrl, type, headers: { ...playHeaders } }
+    }
+
+    // 加密档：cenc 解密到本地临时文件
+    const spadeA = picked.spade_a || meta.spade_a
+    if (!spadeA) throw new Error('汽水加密档缺少 spade_a')
+    const ext = meta.vtype === 'flac' ? 'flac' : 'm4a'
+    const decrypted = await downloadAndDecrypt(encUrl, spadeA, ext, playHeaders)
+    log.warn(`cenc_decrypted source=qs track_id=${trackId} quality=${type} ext=${decrypted.ext}`)
+    return { url: decrypted.url, type, headers: { ...playHeaders } }
   })().catch((err) => {
     log.error(`load_url_failed source=qs stage=get_music_url reason=${err?.message || 'unknown'}`)
     throw err
@@ -252,240 +381,300 @@ export const getLyric = (songInfo) => {
   return requestObj
 }
 
-// 汽水的档位名称对应应用内的 AAC 档位键。
-const VIDEO_META_QUALITY = { highest: '320k', higher: '128k' }
-const VIDEO_META_TYPES = new Set(Object.values(VIDEO_META_QUALITY))
-
-const getPlayableStreams = (data) => {
-  const model = parseVideoModel(data?.track_player?.video_model)
-  const videos = Array.isArray(model?.video_list) ? model.video_list : []
-  const streams = new Map()
-  for (const video of videos) {
-    const meta = parseVideoModel(video?.video_meta)
-    const type = VIDEO_META_QUALITY[meta?.quality]
-    const url = [video?.main_url, video?.backup_url].find(
-      (value) => typeof value === 'string' && /^https?:\/\//i.test(value)
-    )
-    if ((type !== '320k' && type !== '128k') || !url) continue
-    const size = Number(meta?.size)
-    const bytes = Number.isFinite(size) && size > 0 ? size : 0
-    if (!streams.has(type) || bytes > streams.get(type).bytes) streams.set(type, { url, bytes })
-  }
-  return streams
+// 汽水搜索接口不返回文件体积，下载弹窗打开时用官方接口 / seo_track 补真实大小。
+const VIDEO_META_QUALITY = {
+  highest: '320k',
+  higher: '128k',
 }
 
-const GATEWAY_QUALITIES = {
-  Q01: { type: 'master', grade: 'original', formats: ['wav', 'flac'] },
-  Q02: { type: 'flac', grade: 'lossless', formats: ['flac'] },
-  Q06: { type: '320k', grade: 'highest', formats: ['m4a'] },
-  Q08: { type: '128k', grade: 'higher', formats: ['m4a'] },
-}
-const GATEWAY_TYPES = new Set(Object.values(GATEWAY_QUALITIES).map(({ type }) => type))
-const GATEWAY_MEDIA_TYPES = {
-  wav: ['audio/wave', 'audio/wav', 'audio/x-wav', 'audio/vnd.wave'],
-  flac: ['audio/flac', 'audio/x-flac'],
-  m4a: ['audio/mp4', 'audio/m4a', 'audio/x-m4a'],
-}
-const isQsMediaUrl = (url) =>
-  typeof url === 'string' &&
-  /^https:\/\/(?:[a-z0-9-]+\.)*(?:douyinstatic|douyinvod)\.com\//i.test(url)
-
-const isOfficialQsMediaUrl = (url) => isQsMediaUrl(url) ||
-  (typeof url === 'string' && /^https:\/\/(?:[a-z0-9-]+\.)*ixigua\.com\//i.test(url))
-
-const verifyQsMediaStream = async (url, format, acceptsUrl = isQsMediaUrl) => {
-  try {
-    const { statusCode, headers, url: responseUrl } = await httpFetch(url, {
-      method: 'head',
-      headers: QS_MEDIA_HEADERS,
-      redirect: 'error',
-      timeout: 3500,
-      skipBusinessCheck: true,
-    }).promise
-    const headerValue = (name) => {
-      if (!headers) return undefined
-      const key = Object.keys(headers).find((k) => k.toLowerCase() === name)
-      return key ? headers[key] : undefined
-    }
-    const contentType = String(headerValue('content-type') || '').split(';', 1)[0].trim().toLowerCase()
-    const bytes = Number(headerValue('content-length'))
-    if (
-      statusCode !== 200 ||
-      !acceptsUrl(responseUrl || url) ||
-      !GATEWAY_MEDIA_TYPES[format].includes(contentType) ||
-      !Number.isSafeInteger(bytes) ||
-      bytes <= 0
-    ) return null
-    return { url, bytes, format }
-  } catch {
-    return null
-  }
-}
-
-const verifyGatewayStream = async (entry) => {
-  const grade = GATEWAY_QUALITIES[entry?.code]
-  if (!grade || entry.quality !== grade.grade || entry.playable !== true || entry.encrypted !== false ||
-      !grade.formats.includes(entry.vtype) || !isQsMediaUrl(entry.url)) return null
-  const verified = await verifyQsMediaStream(entry.url, entry.vtype)
-  return verified ? [grade.type, verified] : null
-}
-
-const OFFICIAL_QUALITIES = {
-  original: { type: 'master', formats: ['wav', 'flac'] },
-  lossless: { type: 'flac', formats: ['flac'] },
-  hi_res: { type: 'hires', formats: ['flac', 'wav'] },
-  highest: { type: '320k', formats: ['m4a'] },
-  higher: { type: '128k', formats: ['m4a'] },
-}
-
-const fetchOfficialStreams = (trackId) => {
-  const now = Date.now()
-  const cached = officialCache.get(trackId)
-  if (cached && cached.expire > now) return cached.promise
-  const entry = { expire: now + CACHE_TTL }
-  entry.promise = fetchSeoTrack(trackId).then(getOfficialQsCandidates).then(async candidates => {
-    const grouped = new Map()
-    for (const { stream: candidate, fromOriginalTicket } of candidates) {
-      const meta = parseVideoModel(candidate?.video_meta) ?? candidate
-      const inferredWav = Boolean(fromOriginalTicket && !meta?.quality && !meta?.vtype)
-      const grade = OFFICIAL_QUALITIES[inferredWav ? 'original' : meta?.quality]
-      const format = inferredWav ? 'wav' : meta?.vtype
-      const method = String(meta?.encryption_method ?? candidate?.encryption_method ?? '').toLowerCase()
-      if (!grade?.formats?.includes(format) || (method && method !== 'none') ||
-          meta?.encrypted || candidate?.encrypted || Number(meta?.encrypt ?? candidate?.encrypt) > 0 ||
-          meta?.spade_a || candidate?.spade_a) continue
-      const url = [candidate?.main_url, candidate?.backup_url_1, candidate?.backup_url].find(isOfficialQsMediaUrl)
-      if (!url) continue
-      const streams = grouped.get(grade.type) ?? new Map()
-      streams.set(url, { format, inferredWav })
-      grouped.set(grade.type, streams)
-    }
-    const results = await Promise.all([...grouped].map(async ([type, streams]) => {
-      for (const [url, { format, inferredWav }] of [...streams].slice(0, 2)) {
-        const verified = await verifyQsMediaStream(url, format, isOfficialQsMediaUrl)
-        if (!verified) continue
-        if (type === 'hires' || inferredWav) {
-          const probe = await probeAudioRange(url, QS_MEDIA_HEADERS, 2500, true)
-          if (!probe?.hasBody || (probe.status !== 200 &&
-              !(probe.status === 206 && /^bytes\s+0-/i.test(probe.headers.get('content-range') ?? '')))) continue
-          if (inferredWav ? !hasPcmWavHeader(probe.prefixBase64) :
-            readHiResFormat(probe.prefixBase64) !== format) continue
-        }
-        return [type, verified]
-      }
+const readVideoMeta = (raw) => {
+  if (!raw) return null
+  if (typeof raw === 'string') {
+    try {
+      return JSON.parse(raw)
+    } catch {
       return null
-    }))
-    return new Map(results.filter(Boolean))
-  }).catch(() => new Map()).then(streams => {
-    entry.streams = streams
-    if (!streams.size) entry.expire = Date.now() + 15_000
-    return streams
-  })
-  if (officialCache.size >= CACHE_MAX) officialCache.delete(officialCache.keys().next().value)
-  officialCache.set(trackId, entry)
-  return entry.promise
-}
-
-const fetchGatewayStreams = (trackId) => {
-  const now = Date.now()
-  const cached = gatewayCache.get(trackId)
-  if (cached && cached.expire > now) return cached.promise
-
-  const promise = httpFetch(GATEWAY_URL, {
-    headers: { 'User-Agent': UA, Accept: 'application/json', key: 'molan' },
-    params: { quality: 'best', id: trackId },
-    redirect: 'error',
-    timeout: 5000,
-  }).promise.then(async ({ body, statusCode }) => {
-    const result = parseVideoModel(body)
-    const data = result?.data
-    if (
-      statusCode !== 200 ||
-      result?.code !== 0 ||
-      String(data?.id) !== trackId ||
-      !Array.isArray(data.qualities)
-    ) return new Map()
-
-    const streams = await Promise.all(
-      Object.keys(GATEWAY_QUALITIES).map((code) =>
-        verifyGatewayStream(data.qualities.find((entry) => entry?.code === code))
-      )
-    )
-    return new Map(streams.filter(Boolean))
-  }).catch(() => new Map())
-  if (gatewayCache.size >= CACHE_MAX) gatewayCache.clear()
-  const entry = { expire: now + CACHE_TTL, promise }
-  gatewayCache.set(trackId, entry)
-  void promise.then((streams) => {
-    if (streams.size) entry.streams = streams
-    else if (gatewayCache.get(trackId) === entry) gatewayCache.delete(trackId)
-  })
-  return promise
-}
-
-const fetchBuiltinStreams = (trackId) =>
-  fetchSeoTrack(trackId).then(getPlayableStreams).catch(() => new Map())
-
-const toQualityMap = streams => Object.fromEntries(
-  [...streams].map(([type, { bytes, format }]) => [
-    type,
-    { size: bytes ? sizeFormate(bytes) : null, format: format || 'm4a' },
-  ])
-)
-
-export const getCachedQsQualities = (musicInfo, includePlugin = true) => {
-  const trackId = resolveQsTrackId(musicInfo)
-  const now = Date.now()
-  const track = trackCache.get(trackId)
-  const gateway = gatewayCache.get(trackId)
-  const official = officialCache.get(trackId)
-  const builtin = track?.expire > now ? getPlayableStreams(track.data) : []
-  const streams = new Map([
-    ...(gateway?.expire > now ? gateway.streams ?? [] : []),
-    ...(official?.expire > now ? official.streams ?? [] : []),
-    ...builtin,
-  ])
-  return { ...toQualityMap(streams), ...(includePlugin ? getCachedQsPluginQualities(trackId) : {}) }
-}
-
-export const fetchActualQualities = async (musicInfo, preferredQuality = '', includePlugin = true) => {
-  const trackId = resolveQsTrackId(musicInfo)
-  if (!trackId) return {}
-  const builtinRequest = fetchBuiltinStreams(trackId)
-  let streams
-  if (VIDEO_META_TYPES.has(preferredQuality)) {
-    const builtin = await builtinRequest
-    if (builtin.has(preferredQuality)) streams = builtin
-  }
-  if (!streams) {
-    const [builtin, official] = await Promise.all([builtinRequest, fetchOfficialStreams(trackId)])
-    const useGateway = preferredQuality
-      ? GATEWAY_TYPES.has(preferredQuality) && !builtin.has(preferredQuality) && !official.has(preferredQuality)
-      : !official.has('master') || !official.has('flac')
-    const gateway = useGateway ? await fetchGatewayStreams(trackId) : []
-    streams = new Map([...gateway, ...official, ...builtin])
-  }
-  if (!includePlugin) return toQualityMap(streams)
-  const plugin = getQsPlugin()
-  if (plugin) {
-    const candidates = plugin.qualities.filter(type =>
-      !preferredQuality || (type === preferredQuality && !streams.has(type))
-    )
-    if (candidates.length) {
-      const songInfo = toOldMusicInfo(musicInfo)
-      await Promise.allSettled(candidates.map(type => verifyQsPlugin(plugin, trackId, songInfo, type)))
     }
   }
-  return { ...toQualityMap(streams), ...getCachedQsPluginQualities(trackId) }
+  return typeof raw === 'object' ? raw : null
 }
 
-export const fetchAndApplyDetailedQuality = async (musicInfo, preferredQuality = '', includePlugin = true) => {
-  const _qualitys = await fetchActualQualities(musicInfo, preferredQuality, includePlugin)
-  const qualitys = Object.entries(_qualitys).map(([type, { size }]) => ({ type, size }))
-  return { ...musicInfo, meta: { ...musicInfo.meta, qualitys, _qualitys } }
+// 官方接口数据源：seo_track 拿 vid → 火山 video/url 拿档位/码率/大小，免登录。
+// 只用于「查大小 / 展示档位」，播放取流仍保持插件优先 + 内置兜底，不受影响。
+const VIDEO_URL_API = 'https://api-vehicle.volcengine.com/v1/video/url'
+const TICKET_UA = 'okhttp/3.12.13'
+const ticketHeaders = { 'User-Agent': TICKET_UA, Accept: 'application/json' }
+// fplay 全档参数：vquality=8 + stream_type=all + codec_type=5 才会吐出 lossless/flac、
+// hi_res、spatial 等全部档位；缺一就只有 m4a 三档。
+const FPLAY_OVERRIDES = { vquality: '8', stream_type: 'all', codec_type: '5' }
+const videoUrlCache = new Map()
+
+// 官方 quality 字段 -> lx 音质档位。
+// original=wav 母带(24bit/48kHz)；lossless=flac 无损；hires=hi_res；atmos=spatial；
+// highest≈257kbps 视作 320k；higher≈129kbps 视作 128k；medium≈65kbps 低码率不映射。
+// atmos_plus 统一降级成 atmos；192k 是 B 站专用档位，汽水没有，不映射。
+const OFFICIAL_QUALITY = {
+  original: 'master',
+  lossless: 'flac',
+  hi_res: 'hires',
+  spatial: 'atmos',
+  atmos_plus: 'atmos',
+  highest: '320k',
+  higher: '128k',
 }
 
-export const getPic = (songInfo) => Promise.resolve(songInfo?.img || songInfo?.meta?.picUrl || '')
+// 下载/播放切换界面的档位展示顺序（与 core/music/utils QUALITY_RANK 一致，去掉 192k）
+const QS_DISPLAY_ORDER = ['master', 'atmos', 'hires', 'flac', '320k', '128k']
+
+// 从 seo_track 拿 vid（video/url 接口要的是 vid，不是 track_id）
+const fetchVideoId = async (trackId) => {
+  const data = await fetchSeoTrack(trackId)
+  const vid = data?.seo_track?.track?.vid
+  if (!vid) throw new Error('汽水未返回 vid')
+  return vid
+}
+
+// 官方 video/url 取票：拿 fallback_api(video/fplay 地址) + key_seed + video_model。
+// ticket 本身带 m4a 三档；fallback_api 是拿全档位（含 lossless/flac）的钥匙。
+const fetchVideoTicket = (vid, params) => {
+  const key = `ticket|${vid}|${JSON.stringify(params)}`
+  const cached = videoUrlCache.get(key)
+  if (cached && cached.expire > Date.now()) return Promise.resolve(cached.data)
+  return httpFetch(VIDEO_URL_API, {
+    headers: ticketHeaders,
+    params: { video_id: vid, ...params },
+    timeout: 20000,
+  }).promise.then(({ body }) => {
+    const data = typeof body === 'string' ? JSON.parse(body) : body
+    log.warn(
+      `official_ticket_ok vid=${vid} errno=${data?.errno} params=${JSON.stringify(
+        params
+      )} fallback=${!!data?.data?.fallback_api}`
+    )
+    if (data?.errno) throw new Error('video/url errno=' + data.errno)
+    let model = data?.data?.video_model
+    if (typeof model === 'string') {
+      try {
+        model = JSON.parse(model)
+      } catch {
+        model = null
+      }
+    }
+    const rawList = model?.video_list || data?.data?.video_list || []
+    const videoList = Array.isArray(rawList) ? rawList : Object.values(rawList)
+    const result = {
+      fallbackApi: data?.data?.fallback_api || model?.fallback_api || '',
+      keySeed: data?.data?.key_seed || model?.key_seed || '',
+      videoList,
+    }
+    if (videoUrlCache.size >= CACHE_MAX) videoUrlCache.clear()
+    videoUrlCache.set(key, { expire: Date.now() + CACHE_TTL, data: result })
+    return result
+  })
+}
+
+// 手动拆 query：Hermes 引擎里 URL.searchParams 支持不完整，直接用字符串拆分更稳。
+const parseQuery = (url) => {
+  const params = {}
+  const i = url.indexOf('?')
+  if (i < 0) return { base: url, params }
+  const base = url.slice(0, i)
+  for (const pair of url.slice(i + 1).split('&')) {
+    if (!pair) continue
+    const eq = pair.indexOf('=')
+    const k = eq < 0 ? pair : pair.slice(0, eq)
+    const v = eq < 0 ? '' : pair.slice(eq + 1)
+    try {
+      params[decodeURIComponent(k)] = decodeURIComponent(v)
+    } catch {
+      params[k] = v
+    }
+  }
+  return { base, params }
+}
+
+// fplay 全档接口：把 fallback_api 的 query 拆出来，注入全档参数后重新请求。
+// 返回 { video_N: {...} } 或数组，统一转成数组。
+const fetchFplayList = (fallbackApi, keySeed) => {
+  if (!fallbackApi) {
+    log.warn(`official_fplay_skip reason=empty_fallback`)
+    return Promise.resolve([])
+  }
+  const { base, params } = parseQuery(fallbackApi)
+  // 关键：去掉 force_fids（否则只返回默认三档），写入 key_seed 与全档参数
+  delete params.force_fids
+  params.key_seed = keySeed
+  Object.assign(params, FPLAY_OVERRIDES)
+  const key = `fplay|${base}|${JSON.stringify(params)}`
+  const cached = videoUrlCache.get(key)
+  if (cached && cached.expire > Date.now()) return Promise.resolve(cached.data)
+
+  return httpFetch(base, {
+    headers: ticketHeaders,
+    params,
+    timeout: 20000,
+  }).promise.then(({ body }) => {
+    const data = typeof body === 'string' ? JSON.parse(body) : body
+    const listObj = data?.video_info?.data?.video_list || data?.data?.video_list || {}
+    const list = Array.isArray(listObj) ? listObj : Object.values(listObj)
+    const result = Array.isArray(list) ? list : []
+    log.warn(
+      `official_fplay_ok code=${data?.code} count=${result.length} base=${base.slice(-40)}`
+    )
+    if (videoUrlCache.size >= CACHE_MAX) videoUrlCache.clear()
+    videoUrlCache.set(key, { expire: Date.now() + CACHE_TTL, data: result })
+    return result
+  })
+}
+
+// 从官方档位结果提取「明文档位 -> 真实字节数」。
+// item 的元数据可能在 video_meta 子对象里，也可能直接在顶层。
+const sizesFromOfficial = (lists) => {
+  // 同名档位会同时有明文/加密两份（如 lossless flac 明文 + mp4 加密、highest m4a 两份）。
+  // 加密档 size 通常略大但不可直解，优先取明文。
+  const candidates = {}
+  for (const list of lists) {
+    if (!Array.isArray(list)) continue
+    for (const item of list || []) {
+      const meta = item?.video_meta || item
+      const quality = OFFICIAL_QUALITY[meta?.quality]
+      const size = Number(meta?.size)
+      if (!quality || !Number.isFinite(size) || size <= 0) continue
+      const enc = String(meta?.encryption_method || '').toLowerCase()
+      const encrypted = enc !== '' && enc !== 'none'
+      if (!candidates[quality] || (!encrypted && candidates[quality].encrypted)) {
+        candidates[quality] = { size, encrypted }
+      }
+    }
+  }
+  const sizes = {}
+  for (const [quality, item] of Object.entries(candidates)) sizes[quality] = item.size
+  return sizes
+}
+
+// 一次拉取官方全部明文档位的真实大小：
+// video/url 取票 → fplay 全档(lossless/flac、hi_res、spatial、加密/明文 m4a) + codec_type=6 母带(original wav)  →
+// 同名明文/加密取较大值，只保留 OFFICIAL_QUALITY 映射到的明文档。
+const fetchOfficialSizes = async (trackId) => {
+  let vid
+  try {
+    vid = await fetchVideoId(trackId)
+  } catch (err) {
+    log.warn(`official_sizes_fail stage=vid track_id=${trackId} reason=${err?.message}`)
+    throw err
+  }
+  let ticket
+  try {
+    ticket = await fetchVideoTicket(vid, { format_type: '6' })
+  } catch (err) {
+    log.warn(`official_sizes_fail stage=ticket track_id=${trackId} reason=${err?.message}`)
+    throw err
+  }
+  const [fplayList, masterTicket] = await Promise.all([
+    fetchFplayList(ticket.fallbackApi, ticket.keySeed).catch((err) => {
+      log.warn(`official_sizes_fail stage=fplay track_id=${trackId} reason=${err?.message}`)
+      return []
+    }),
+    // 母带 original wav 来自 codec_type=6 的 video_model
+    fetchVideoTicket(vid, { codec_type: '6', format_type: '0' }).catch((err) => {
+      log.warn(`official_sizes_fail stage=master track_id=${trackId} reason=${err?.message}`)
+      return null
+    }),
+  ])
+  const sizes = sizesFromOfficial([fplayList, masterTicket?.videoList || [], ticket.videoList])
+  log.warn(
+    `official_sizes_done track_id=${trackId} fplay=${fplayList.length} master=${
+      masterTicket?.videoList?.length || 0
+    } ticket=${ticket.videoList.length} mapped=${Object.keys(sizes).join(',')}`
+  )
+  return sizes
+}
+
+// 从 seo_track 提取体积（官方 video/url 不可用时的兜底）
+const sizesFromSeoTrack = (data) => {
+  const videoModel = parseVideoModel(data.track_player?.video_model)
+  const videos = Array.isArray(videoModel?.video_list) ? videoModel.video_list : []
+  const sizes = {}
+  for (const video of videos) {
+    const meta = readVideoMeta(video?.video_meta)
+    const quality = VIDEO_META_QUALITY[meta?.quality]
+    const size = Number(meta?.size)
+    if (!quality || !Number.isFinite(size) || size <= 0) continue
+    if (!sizes[quality] || size > sizes[quality]) sizes[quality] = size
+  }
+  return sizes
+}
+
+// 查询这首歌「实际拥有」的明文档位及真实体积：{ [quality]: { size: 'x MB' } }
+// 以官方 video/url 明文档位为准，失败回退 seo_track（仅 128k/320k）。
+// 下载弹窗和播放切换音质都用它重建列表——歌曲没有的档位一律不展示。
+// 返回 null 表示没查到任何档位，调用方应保留原列表。
+export const fetchActualQualities = async (musicInfo) => {
+  const trackId = resolveQsTrackId(musicInfo)
+  if (!trackId) return null
+
+  let sizes = null
+  try {
+    sizes = await fetchOfficialSizes(trackId)
+  } catch {
+    sizes = null
+  }
+  if (!sizes || !Object.keys(sizes).length) {
+    try {
+      const data = await fetchSeoTrack(trackId)
+      sizes = sizesFromSeoTrack(data)
+    } catch {
+      sizes = null
+    }
+  }
+  if (!sizes || !Object.keys(sizes).length) return null
+
+  const result = {}
+  for (const [type, size] of Object.entries(sizes)) {
+    result[type] = { size: sizeFormate(size) }
+  }
+  log.warn(
+    `actual_qualities source=qs track_id=${trackId} ${Object.entries(sizes)
+      .map(([type, size]) => `${type}=${sizeFormate(size)}`)
+      .join(' ')}`
+  )
+  return result
+}
+
+// 兼容旧引用
+export const fetchGatewayQualities = fetchActualQualities
+
+export const fetchAndApplyDetailedQuality = async (musicInfo, force = false) => {
+  // 插件接管时实际取的是上游文件（QQ 等），汽水体积对不上，默认不拿来填。
+  // force=true 用于「只展示汽水档位参考体积」的场景（下载弹窗、音源测试）。
+  if (!force && /^user_api/.test(getConfiguredUserApiId('qs'))) return musicInfo
+
+  const actual = await fetchActualQualities(musicInfo)
+  if (!actual) return musicInfo
+
+  // 按实际档位重建，不再保留搜索接口硬编码的档位——
+  // 那些档位这首歌可能根本没有，只是体积为空（如无 FLAC 的曲目显示 FLAC）。
+  const qualitys = QS_DISPLAY_ORDER.filter((type) => actual[type]).map((type) => ({
+    type,
+    size: actual[type].size,
+  }))
+  const _qualitys = {}
+  for (const type of QS_DISPLAY_ORDER) {
+    if (actual[type]) _qualitys[type] = actual[type]
+  }
+  if (!qualitys.length) return musicInfo
+
+  return {
+    ...musicInfo,
+    meta: { ...musicInfo.meta, qualitys, _qualitys },
+  }
+}
+
+export const getPic = (songInfo) => {
+  const requestObj = {}
+  requestObj.promise = Promise.resolve(songInfo?.img || songInfo?.meta?.picUrl || '')
+  return requestObj
+}
 export const getMusicDetailPageUrl = (songInfo) => {
   const trackId = resolveQsTrackId(songInfo)
   return trackId ? `https://music.douyin.com/qishui/share/track?track_id=${trackId}` : ''

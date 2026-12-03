@@ -1,7 +1,6 @@
 import { httpFetch } from '../../request'
 import { formatPlayTime } from '../../index'
-import { searchLog } from '@/utils/log'
-import { getCachedQsQualities } from './musicDetail'
+import { searchLog } from '@/utils/searchLog'
 
 const log = searchLog
 
@@ -17,6 +16,16 @@ const headers = {
 // 实测 real_offset / offset / page 全都不生效（永远返回第 1 页），
 // 所以固定一次取满 50 条，不再做翻页。
 const PAGE_SIZE = 50
+
+// 汽水搜索接口本身不返回逐首音质，内置只能保证 AAC 两档：
+// highest(Q06)≈257kbps → 320k，higher(Q08)≈129kbps → 128k。
+// 192k 是哔哩哔哩音源专用档位，汽水没有这一档；master/hires/flac 是否有取决于
+// 具体歌曲，不能提前硬塞给每首歌，否则列表里所有歌都会错误地显示成 Master。
+// 搜索列表统一只声明这两档；真实档位（含母带/无损）由下载弹窗和播放切换音质
+// 打开时通过网关 fetchActualQualities 按歌曲实际拥有情况重建。
+const BUILTIN_QUALITYS = ['320k', '128k']
+
+const getQualitys = () => BUILTIN_QUALITYS
 
 const pickCover = (item) => {
   if (typeof item.cover_url === 'string' && item.cover_url) return item.cover_url
@@ -53,6 +62,7 @@ export default {
     const ids = new Set()
     const items = Array.isArray(rawData) ? rawData : rawData?.data?.list
     if (!Array.isArray(items)) return list
+    const qualitys = getQualitys()
 
     for (const item of items) {
       if (!item || !item.item_id) continue
@@ -63,7 +73,6 @@ export default {
       ids.add(id)
 
       const duration = Number(item.duration)
-      const qualities = getCachedQsQualities({ songmid: id })
       list.push({
         singer: typeof item.author_info?.name === 'string' ? item.author_info.name : '',
         name: typeof item.title === 'string' ? item.title : '',
@@ -73,8 +82,9 @@ export default {
         interval: formatPlayTime(Number.isFinite(duration) ? duration : 0),
         img: pickCover(item),
         lrc: null,
-        types: Object.entries(qualities).map(([type, { size }]) => ({ type, size })),
-        _types: qualities,
+        // 聚合搜索不返回文件体积，留空让下载弹窗按需补全，别再显示 UNKNOWN
+        types: qualitys.map((type) => ({ type, size: null })),
+        _types: Object.fromEntries(qualitys.map((type) => [type, { size: null }])),
         typeUrl: {},
       })
     }

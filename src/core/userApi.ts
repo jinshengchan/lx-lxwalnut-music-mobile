@@ -46,7 +46,7 @@ export type UserApiAdapter = {
  * 汽水音乐（qs）比较特殊：它本身有内置取流实现，插件只是可选加速/补全，
  * 所以 qs 允许出现在插件源列表里，但调用方必须保留内置回退。
  */
-export type UserApiSource = LX.OnlineMusicSource
+export type UserApiSource = LX.OnlineSource | 'qs'
 
 export type UserApiRuntimeApis = Partial<Record<UserApiSource, UserApiAdapter>>
 
@@ -145,10 +145,12 @@ export const waitUserApiSourceReady = async (
   // 哔哩哔哩没有插件概念，内置实现直接取流
   if ((source as string) === 'bilibili') return true
   // 汽水有内置取流兜底：插件没就绪/初始化失败时可以退回内置实现，不能拦播放
-  if (source === 'qs') return true
+  const hasBuiltinFallback = source === 'qs'
   if (!/^user_api/.test(getConfiguredUserApiId(source))) return true
   const resolved = resolveUserApiAdapter(source)
   if (resolved.adapter) return true
+  // 汽水：插件已经加载完却没声明 qs，说明它本来就不支持，直接走内置，不要白等 8 秒
+  if (hasBuiltinFallback && !loadingIds.has(resolved.id)) return true
   if (!state.list.some((api) => api.id === resolved.id)) return true
   try {
     console.log(
@@ -160,9 +162,11 @@ export const waitUserApiSourceReady = async (
     return true
   } catch {
     console.log(
-      `[PLAYER][gate] ${source} plugin_wait_failed reason=init_failed_or_timeout action=delegate_failure_policy`
+      `[PLAYER][gate] ${source} plugin_wait_failed reason=init_failed_or_timeout action=${
+        hasBuiltinFallback ? 'use_builtin' : 'delegate_failure_policy'
+      }`
     )
-    return false
+    return hasBuiltinFallback
   }
 }
 

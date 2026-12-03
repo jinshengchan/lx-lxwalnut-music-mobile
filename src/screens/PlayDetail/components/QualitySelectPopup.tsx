@@ -7,7 +7,7 @@ import playerState from '@/store/player/state'
 import playerAction from '@/store/player/action'
 import { setStatusText } from '@/core/player/playStatus'
 import { shouldPreferLocalAudio } from '@/core/player/preferLocalAudio'
-import { fetchActualQualities, getCachedQsQualities } from '@/utils/musicSdk/qs/musicDetail.js'
+import { fetchActualQualities } from '@/utils/musicSdk/qs/musicDetail.js'
 
 export interface QualitySelectPopupType {
   show: () => void
@@ -60,10 +60,8 @@ const formatSize = (size: number | string | null | undefined): string => {
 export default forwardRef<QualitySelectPopupType, { compact?: boolean }>(
   ({ compact = false }, ref) => {
     const [selectedQuality, setSelectedQuality] = useState<LX.Quality>(playerState.playQuality)
-    const [qsQualities, setQsQualities] = useState<{
-      id: string
-      values: Record<string, { size: string | null; format: string }>
-    } | null>(null)
+    // 汽水的档位以网关实际拥有的为准（歌曲没有的档位不显示），异步查到后覆盖渲染
+    const [qsQualities, setQsQualities] = useState<Record<string, { size?: string }> | null>(null)
     const requestId = useRef(0)
     const modalRef = useRef<ModalType>(null)
 
@@ -73,11 +71,10 @@ export default forwardRef<QualitySelectPopupType, { compact?: boolean }>(
         setSelectedQuality(playerState.playQuality)
         const info = playerState.playMusicInfo.musicInfo
         if (info && !('progress' in info) && info.source === 'qs') {
-          const stored = getCachedQsQualities(info)
-          setQsQualities(Object.keys(stored).length ? { id: info.id, values: stored } : null)
-          void fetchActualQualities(info).then((values) => {
+          setQsQualities(null)
+          void fetchActualQualities(info as LX.Music.MusicInfoOnline).then((values) => {
             if (requestId.current === request && playerState.playMusicInfo.musicInfo?.id === info.id) {
-              setQsQualities({ id: info.id, values })
+              setQsQualities(values)
             }
           })
         } else {
@@ -91,10 +88,7 @@ export default forwardRef<QualitySelectPopupType, { compact?: boolean }>(
       const { musicInfo, listId, isPlayingMatchedLocal } = playerState.playMusicInfo
       if (!musicInfo) return
       if ('progress' in musicInfo) return
-      if (
-        musicInfo.source === 'qs' &&
-        (qsQualities?.id !== musicInfo.id || !qsQualities.values[quality])
-      ) return
+      if (musicInfo.source === 'qs' && qsQualities && !qsQualities[quality]) return
 
       console.log(`USER_SELECT_QUALITY event=begin`)
       console.log(
@@ -120,15 +114,15 @@ export default forwardRef<QualitySelectPopupType, { compact?: boolean }>(
       console.log(`USER_SELECT_QUALITY event=end`)
     }, [qsQualities])
 
-    const playingInfo = playerState.playMusicInfo.musicInfo
-    const musicInfo = playingInfo && !('progress' in playingInfo) && playingInfo.source !== 'local'
-      ? playingInfo
-      : undefined
+    const musicInfo = playerState.playMusicInfo.musicInfo
     const isQs = musicInfo?.source === 'qs'
+    // 汽水：优先用网关查到的实际档位（歌曲没有的档位不展示）；
+    // 查询中/失败时回退到 meta._qualitys，保证弹窗始终可用。
     const qualitySource: Record<string, { size?: number | string | null }> | undefined =
-      isQs
-        ? qsQualities?.id === musicInfo.id ? qsQualities.values : undefined
-        : musicInfo?.meta?._qualitys
+      isQs && qsQualities
+        ? qsQualities
+        : (musicInfo?.meta?._qualitys as Record<string, { size?: number | string | null }>) ??
+          undefined
     const availableQualities: QualityItem[] = qualitySource
       ? [...QUALITY_RANK]
           .reverse()
@@ -136,11 +130,10 @@ export default forwardRef<QualitySelectPopupType, { compact?: boolean }>(
           .map((q) => {
             const qInfo = qualitySource[q]
             const labelInfo = QUALITY_LABELS[q] || { prefix: '', name: q.toUpperCase() }
-            const format = isQs ? qsQualities?.values[q]?.format.toUpperCase() : undefined
             return {
               quality: q,
               label: isQs && q === 'master' ? '原始音质 ' : labelInfo.prefix,
-              name: format ? (q === 'hires' ? `${labelInfo.name} ${format}` : format) : labelInfo.name,
+              name: labelInfo.name,
               size: formatSize(qInfo?.size),
             }
           })

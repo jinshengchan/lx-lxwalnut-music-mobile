@@ -11,8 +11,6 @@ import {
 } from '@/screens/Home/Views/Mylist/MusicList/download/utils'
 import { mergeLyrics } from '@/screens/Home/Views/Mylist/MusicList/download/lrcTool'
 import { writeFile, unlink, existsFile } from '@/utils/fs'
-import { renameDownloadFile } from '@/utils/nativeModules/utils'
-import { QS_MEDIA_HEADERS } from '@/utils/musicSdk/qs/musicDetail.js'
 import { writeMetadata, writeAllMetadata, writePic, writeLyric } from '@/utils/localMediaMetadata'
 import settingState from '@/store/setting/state'
 import downloadState from '@/store/download/state'
@@ -85,6 +83,12 @@ const DOWNLOAD_HEADERS = {
 }
 const WY_MEDIA_HEADERS = {
   'User-Agent': '',
+}
+// 与上游 qs 内置 playHeaders 保持一致（qs/musicDetail.js 上游版不再导出该常量，本地自备）
+const QS_MEDIA_HEADERS = {
+  'User-Agent':
+    'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1',
+  Referer: 'https://music.douyin.com/',
 }
 const getDownloadHeaders = (task: DownloadTask) => {
   if (task.musicInfo.source === 'qs') return QS_MEDIA_HEADERS
@@ -809,6 +813,13 @@ const handleMetadata = async (task: DownloadTask, filePath: string) => {
       downloadActions.updateTask(task.id, { metadataStatus })
     }
   }
+  // 容器扩展名不对时先改名：jaudiotagger 按扩展名选解析器，改名前写入必然失败（上游 e819267 同步）
+  const fixedFilePath = await ensureAudioFileExtension(filePath)
+  if (fixedFilePath !== filePath) {
+    filePath = fixedFilePath
+    downloadActions.updateTask(task.id, { filePath })
+  }
+
   if (filePath.toLowerCase().endsWith('.wav')) {
     update(await writeWavMetadata(task, filePath))
     return
@@ -1282,10 +1293,19 @@ export const addTask = async (
 
   // different qualities can share one extension (lossless and master are both flac), so an
   // existing file must not be overwritten: append _1 / _2 to keep every quality
+  // 扩展名变了的旧任务（汽水早期把 m4a 存成 .mp3）也不能复用旧路径，否则新文件还是写进旧容器名
+  const existingExt = existingTask
+    ? existingTask.filePath.substring(existingTask.filePath.lastIndexOf('.') + 1).toLowerCase()
+    : ''
   const filePath =
     target !== 'local'
       ? `${downloadDir}/lx_upload_${id}.${extension}`
       : await reserveDownloadFilePath(downloadDir, fileName, extension)
+
+  if (existingTask && existingExt && existingExt !== extension) {
+    // 重新下载并覆盖时清掉按旧格式命名的文件，避免同名两首
+    await unlink(existingTask.filePath).catch(() => {})
+  }
 
   const task: DownloadTask = {
     id,

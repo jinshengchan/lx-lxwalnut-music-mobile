@@ -128,7 +128,8 @@ export const songByIdForTest = async (
             songmid: id,
             source: 'qs',
             meta: { qualitys: [], _qualitys: {} },
-          }
+          } as any,
+          true
         ),
         ID_LOOKUP_TIMEOUT_MS,
         `${sourceName} 按 id 取音质表`

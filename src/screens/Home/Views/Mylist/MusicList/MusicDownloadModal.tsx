@@ -155,10 +155,18 @@ export default forwardRef<MusicDownloadModalType, MusicDownloadModalProps>(
             calcQualitys(detailedInfo)
           }
         } else if (info.source === 'qs') {
-          const detailedInfo = await fetchQsDetailedQuality(info)
+          // 汽水搜索不带体积，打开弹窗时按 seo_track 补真实体积。
+          // force=true：即使插件接管也展示汽水内置档位参考体积，
+          // 否则 qualitys 里 size 一直是空，弹窗音质后面不显示大小。
+          const detailedInfo = await fetchQsDetailedQuality(
+            info as LX.Music.MusicInfoOnline,
+            true
+          )
           if (requestId.current !== request) return
-          selectedInfo.current = detailedInfo
-          calcQualitys(detailedInfo)
+          if (detailedInfo !== info) {
+            selectedInfo.current = detailedInfo
+            calcQualitys(detailedInfo)
+          }
           setLoadingQsQualities(false)
         }
       },
