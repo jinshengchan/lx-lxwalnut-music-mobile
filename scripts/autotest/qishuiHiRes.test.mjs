@@ -115,7 +115,7 @@ const buildGetMusicUrl = ({ item, decryptedPrefix, probePrefix, lowerGrade = 'hi
       keySeed: 'k',
     }),
     pickQualityItem: (items, type) => items.find(({ quality }) =>
-      quality === { hires: 'hi_res', '320k': 'highest', '128k': 'higher' }[type]),
+      quality === { master: 'original', hires: 'hi_res', '320k': 'highest', '128k': 'higher' }[type]),
     decryptQsUrl: url => url,
     isPlain: it => {
       const enc = String((it.video_meta || it).encryption_method || '').toLowerCase()
@@ -125,6 +125,7 @@ const buildGetMusicUrl = ({ item, decryptedPrefix, probePrefix, lowerGrade = 'hi
     fetchSeoTrack: async () => { throw new Error('no seo fallback expected') },
     selectVideo: () => null,
     parseVideoModel: value => value,
+    probeVerifiedClear: async () => null,
     probeAudioRange: async () => probePrefix
       ? { hasBody: true, status: 206, prefixBase64: probePrefix, headers: { get: () => 'bytes 0-1/2' } }
       : null,
@@ -133,6 +134,12 @@ const buildGetMusicUrl = ({ item, decryptedPrefix, probePrefix, lowerGrade = 'hi
     playHeaders: {},
     log: { warn() {}, error() {} },
   })
+
+test('an unverified original from the fallback list cannot be played as master', async () => {
+  const item = { quality: 'original', main_url: 'https://v.invalid/original.m4a' }
+  const getMusicUrl = buildGetMusicUrl({ item })
+  await assert.rejects(getMusicUrl({ songmid: '123' }, 'master', true).promise, /原始 WAV/)
+})
 
 test('encrypted hi_res decrypted to 48k/24bit alac reports hires', async () => {
   const item = {

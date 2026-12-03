@@ -326,6 +326,12 @@ export const getMusicUrl = (songInfo, type, requireExactQuality = false) => {
       return { url, type, headers: { ...playHeaders } }
     }
 
+    if (type === 'master') {
+      const wav = await probeVerifiedClear([picked], 'master')
+      if (!wav) throw new Error('汽水音乐没有可验证的原始 WAV')
+      return { url: wav.url, type, headers: { ...playHeaders } }
+    }
+
     const meta = picked.video_meta || picked
     const encRaw = picked.main_url || picked.backup_url_1 || picked.backup_url
     const encUrl = decryptQsUrl(encRaw, keySeed)
@@ -499,9 +505,13 @@ const probeVerifiedClear = async (rows, type) => {
     const method = String(meta.encryption_method ?? row.encryption_method ?? '').toLowerCase()
     if ((method && method !== 'none') || meta.encrypted || row.encrypted ||
         Number(meta.encrypt ?? row.encrypt) > 0 || meta.spade_a || row.spade_a) return []
-    return [row.main_url, row.backup_url_1, row.backup_url].filter(value =>
-      typeof value === 'string' && /^https:\/\/(?:[a-z0-9-]+\.)*(?:ixigua|douyinvod|douyinstatic)\.com\//i.test(value)
-    )
+    return [row.main_url, row.backup_url_1, row.backup_url]
+      .filter(value => typeof value === 'string')
+      // 原始 WAV 票据也会把明文 HTTPS 地址用 Base64 包装。
+      .map(value => type === 'master' && /^[a-z0-9+/]+={0,2}$/i.test(value)
+        ? Buffer.from(value, 'base64').toString('utf8')
+        : value)
+      .filter(url => /^https:\/\/(?:[a-z0-9-]+\.)*(?:ixigua|douyinvod|douyinstatic)\.com\/[^\s\\]*$/i.test(url))
   })
   const probeTimeout = type === 'master' ? 6000 : 2500
   for (const url of [...new Set(candidates)].slice(0, 2)) {
@@ -519,6 +529,11 @@ const probeVerifiedClear = async (rows, type) => {
 const verifyOriginalTicket = (ticket) => {
   if (!ticket) return Promise.resolve(null)
   ticket.verifiedWav ??= probeVerifiedClear([...ticket.directVideoList, ...ticket.videoList], 'master')
+    .catch(() => null)
+    .then(wav => {
+      if (!wav) delete ticket.verifiedWav
+      return wav
+    })
   return ticket.verifiedWav
 }
 

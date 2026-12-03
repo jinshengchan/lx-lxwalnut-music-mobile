@@ -69,6 +69,7 @@ test('Qishui direct original WAV needs a trusted URL and a PCM header', async ()
   const calls = []
   let prefix = 'pcm'
   const pick = loadVariable('src/utils/musicSdk/qs/musicDetail.js', 'probeVerifiedClear', {
+    Buffer,
     parseVideoModel: value => value,
     playHeaders: {},
     hasPcmWavHeader: value => value === 'pcm',
@@ -86,7 +87,33 @@ test('Qishui direct original WAV needs a trusted URL and a PCM header', async ()
   assert.equal(record.format, 'wav')
   assert.equal(record.bytes, 41543742)
   assert.deepEqual(calls, [direct.main_url])
+  calls.length = 0
+  const encoded = url => Buffer.from(url).toString('base64')
+  const original = { quality: 'original', vtype: 'wav', encryption_method: '' }
+  const result = await pick([
+    { ...original, main_url: encoded('https://ixigua.com.evil.invalid/original.wav') },
+    { ...original, main_url: encoded('http://v1-hscy.ixigua.com/original.wav') },
+    { ...original, encryption_method: 'cenc-aes-ctr', main_url: encoded(direct.main_url) },
+    { ...original, main_url: encoded(direct.main_url) },
+  ], 'master')
+  assert.equal(result?.url, direct.main_url)
+  assert.deepEqual(calls, [direct.main_url])
   prefix = 'aac'
   assert.equal(await pick([direct], 'master'), null)
   assert.equal(await pick([direct], 'hires'), null)
+})
+
+test('a failed original WAV probe can retry the same cached ticket', async () => {
+  const result = { url: 'https://v1-hscy.ixigua.com/original.wav', format: 'wav' }
+  let calls = 0
+  const verify = loadVariable('src/utils/musicSdk/qs/musicDetail.js', 'verifyOriginalTicket', {
+    probeVerifiedClear: async () => ++calls === 1 ? null : result,
+  })
+  const ticket = { directVideoList: [], videoList: [] }
+  const first = verify(ticket)
+  assert.equal(verify(ticket), first)
+  assert.equal(await first, null)
+  assert.equal(await verify(ticket), result)
+  assert.equal(await verify(ticket), result)
+  assert.equal(calls, 2)
 })
