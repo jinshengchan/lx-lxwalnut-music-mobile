@@ -454,6 +454,23 @@ export const getOnlineOtherSourcePicByLocal = async (
     })
 }
 
+// 取流层能拿到音源自己声明的实际档位（qualityDeclared 时的 quality），但 core/music
+// 对外只回 url 字符串，声明档位此前只落进 URL 缓存、传不到 player。player 的 file://
+// 分支又跳过 HTTP 验证，没有别的已确认档位来源，只能拿当前 playQuality 兜底标错。
+// 这里按最终 url 记一份内存注册表：取流成功且档位已声明时由 online/local 两条链路
+// 写入，player 按 url 查；查不到就是未知，调用方不得拿请求档位冒充实际档位。
+const declaredQualityByUrl = new Map<string, LX.Quality>()
+export const recordDeclaredMusicUrlQuality = (url: string, quality: LX.Quality): void => {
+  if (!url || !QUALITY_RANK.includes(quality)) return
+  declaredQualityByUrl.set(url, quality)
+  if (declaredQualityByUrl.size > 200) {
+    const oldest = declaredQualityByUrl.keys().next().value
+    if (oldest) declaredQualityByUrl.delete(oldest)
+  }
+}
+export const getDeclaredMusicUrlQuality = (url: string): LX.Quality | undefined =>
+  declaredQualityByUrl.get(url)
+
 export const TRY_QUALITYS_LIST = ['master', 'atmos_plus', 'atmos', 'hires', 'flac', '320k'] as const
 export const QUALITY_RANK: readonly LX.Quality[] = [
   'master',

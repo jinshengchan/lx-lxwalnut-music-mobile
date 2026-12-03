@@ -35,6 +35,7 @@ import {
   buildUntimedLyric,
   getLyricPlainLines,
   isWyCloudMusic,
+  getDeclaredMusicUrlQuality,
 } from '@/core/music/utils'
 import { getLogFilter } from '@/utils/debugLog'
 import { validateAudioUrl } from '@/core/music/urlValidator'
@@ -525,7 +526,27 @@ const getMusicPlayUrl = async (
       console.log(`LOCAL_PLAYBACK event=direct_local_file action=skip_url_validation`)
     }
     if ('progress' in resolvedMusicInfo) {
-      return { ...result, actualQuality: resolvedMusicInfo.metadata.quality }
+      // 确认来源①：下载记录里保存的档位
+      const downloadedQuality = resolvedMusicInfo.metadata.quality
+      return {
+        ...result,
+        actualQuality: downloadedQuality,
+        qualityConfidence: downloadedQuality ? 'confirmed' : undefined,
+      } as MusicPlayUrlResult
+    }
+    // 确认来源②：取流结果自己声明的实际档位（qs CENC 解密产物、hires 降标报
+    // 320k 走的就是这条，取流层已记进按 url 的注册表）。没有任何可信来源时
+    // actualQuality 留空保留未知，绝不能拿请求档位冒充实际档位。
+    const declaredQuality = getDeclaredMusicUrlQuality(url)
+    if (declaredQuality) {
+      console.log(
+        `LOCAL_PLAYBACK event=declared_quality action=use_declared actual=${declaredQuality}`
+      )
+      return {
+        ...result,
+        actualQuality: declaredQuality,
+        qualityConfidence: 'confirmed',
+      } as MusicPlayUrlResult
     }
     return result
   }

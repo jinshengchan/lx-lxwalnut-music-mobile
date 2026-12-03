@@ -8,6 +8,7 @@ import {
   getOnlineOtherSourceMusicUrl,
   getOnlineOtherSourceMusicUrlByLocal,
   getOnlineOtherSourcePicByLocal,
+  recordDeclaredMusicUrlQuality,
   getOnlineOtherSourcePicUrl,
   getOtherSource,
 } from './utils'
@@ -220,7 +221,10 @@ export const getMusicUrl = async ({
         isFromCache,
       }) => {
         // saveLyric(musicInfo, data.lyricInfo)
-        if (!isFromCache && qualityDeclared) void saveMusicUrl(targetMusicInfo, targetQuality, url)
+        if (!isFromCache && qualityDeclared) {
+          void saveMusicUrl(targetMusicInfo, targetQuality, url)
+          recordDeclaredMusicUrlQuality(url, targetQuality)
+        }
 
         return url
       }

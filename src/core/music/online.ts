@@ -30,6 +30,7 @@ import {
   isWyCloudMusic,
   getWyCloudMusicUrl,
   QUALITY_RANK,
+  recordDeclaredMusicUrlQuality,
 } from './utils'
 
 import { getLogFilter } from '@/utils/debugLog'
@@ -300,6 +301,9 @@ const getMusicUrlInner = async ({
     )
     if (identityError) throw new Error(identityError)
     const declaredQuality = result.qualityDeclared ? result.quality : undefined
+    // 已声明档位除了落 URL 缓存，再记一份按 url 的内存注册表，供 player 的
+    // file:// 分支（跳过 HTTP 验证）按 url 查已确认档位。
+    if (declaredQuality) recordDeclaredMusicUrlQuality(result.url, declaredQuality)
     if (result.musicInfo && result.musicInfo.source !== currentMusicInfo.source) {
       if (!isPreload) {
         playerAction.setActualSource(result.musicInfo.source)
