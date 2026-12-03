@@ -460,7 +460,7 @@ function FoliaView() {
             </HarmonyTopContext.Provider>
             {blendEdges === 'left' ? (
                 <div aria-hidden="true" className="pointer-events-none absolute inset-y-0 left-0 z-20" data-folia-edge="left"
-                    style={{ width: 16, opacity: 0.35,
+                    style={{ width: '10%', minWidth: 24, maxWidth: 80,
                         maskImage: LANDSCAPE_EDGE_FADE, WebkitMaskImage: LANDSCAPE_EDGE_FADE,
                         background: `linear-gradient(${(edgeTones ?? [edgeTone, edgeTone, edgeTone]).join(', ')})` }} />
             ) : blendEdges && (
