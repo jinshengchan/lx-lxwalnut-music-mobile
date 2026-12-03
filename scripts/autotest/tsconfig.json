@@ -18,6 +18,8 @@
     "../../src/plugins/player/cacheSaveQueue.ts",
     "../../src/core/player/localMatch.ts",
     "../../src/screens/PlayDetail/folia/playback.ts",
-    "../../src/screens/PlayDetail/folia/typography.ts"
+    "../../src/screens/PlayDetail/folia/typography.ts",
+    "../../src/screens/PlayDetail/immersiveState.ts",
+    "../../src/screens/PlayDetail/Vertical/components/immersiveAutoHide.ts"
   ]
 }
