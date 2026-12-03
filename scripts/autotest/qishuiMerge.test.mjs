@@ -90,14 +90,17 @@ test('Qishui direct original WAV needs a trusted URL and a PCM header', async ()
   calls.length = 0
   const encoded = url => Buffer.from(url).toString('base64')
   const original = { quality: 'original', vtype: 'wav', encryption_method: '' }
+  const vehicleCdn = 'https://v26-hscy.volcautovod.com/original.wav'
   const result = await pick([
-    { ...original, main_url: encoded('https://ixigua.com.evil.invalid/original.wav') },
-    { ...original, main_url: encoded('http://v1-hscy.ixigua.com/original.wav') },
-    { ...original, encryption_method: 'cenc-aes-ctr', main_url: encoded(direct.main_url) },
-    { ...original, main_url: encoded(direct.main_url) },
+    { ...original, main_url: encoded('https://volcautovod.com.evil.invalid/original.wav') },
+    { ...original, main_url: encoded('http://v26-hscy.volcautovod.com/original.wav') },
+    { ...original, encryption_method: 'cenc-aes-ctr', main_url: encoded(vehicleCdn) },
+    { ...original, main_url: encoded(vehicleCdn) },
   ], 'master')
-  assert.equal(result?.url, direct.main_url)
-  assert.deepEqual(calls, [direct.main_url])
+  assert.equal(result?.url, vehicleCdn)
+  assert.deepEqual(calls, [vehicleCdn])
+  assert.equal(await pick([{ quality: 'hi_res', main_url: vehicleCdn }], 'hires'), null)
+  assert.equal((await pick([{ ...original, main_url: encoded(direct.main_url) }], 'master'))?.url, direct.main_url)
   prefix = 'aac'
   assert.equal(await pick([direct], 'master'), null)
   assert.equal(await pick([direct], 'hires'), null)

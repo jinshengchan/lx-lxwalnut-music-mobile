@@ -511,7 +511,10 @@ const probeVerifiedClear = async (rows, type) => {
       .map(value => type === 'master' && /^[a-z0-9+/]+={0,2}$/i.test(value)
         ? Buffer.from(value, 'base64').toString('utf8')
         : value)
-      .filter(url => /^https:\/\/(?:[a-z0-9-]+\.)*(?:ixigua|douyinvod|douyinstatic)\.com\/[^\s\\]*$/i.test(url))
+      .filter(url =>
+        /^https:\/\/(?:[a-z0-9-]+\.)*(?:ixigua|douyinvod|douyinstatic)\.com\/[^\s\\]*$/i.test(url) ||
+        (type === 'master' && /^https:\/\/(?:[a-z0-9-]+\.)+volcautovod\.com\/[^\s\\]*$/i.test(url))
+      )
   })
   const probeTimeout = type === 'master' ? 6000 : 2500
   for (const url of [...new Set(candidates)].slice(0, 2)) {
