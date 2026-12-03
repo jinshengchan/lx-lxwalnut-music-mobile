@@ -170,7 +170,7 @@ export default async (setting: LX.AppSetting) => {
 
             // 汽水 CENC 加密档（hi_res/spatial）：插件返回 {url, spade_a, format, kid}。
             // url 是密文 VOD 直链，直接播放会 Error decoding，必须先本地解密。
-            const cencMeta = extractQsCencMeta(data) ?? extractQsCencMeta(response)
+            const cencMeta = source === 'qs' ? extractQsCencMeta(data) ?? extractQsCencMeta(response) : null
             let playableUrl = data.url
             if (cencMeta) {
               log.warn(

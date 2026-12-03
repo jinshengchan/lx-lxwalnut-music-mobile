@@ -50,6 +50,7 @@ public class QmcModule extends ReactContextBaseJavaModule {
                 ReadableMapKeySetIterator it = headers.keySetIterator();
                 while (it.hasNextKey()) {
                     String key = it.nextKey();
+                    if (!"User-Agent".equalsIgnoreCase(key) && !"Referer".equalsIgnoreCase(key)) continue;
                     try {
                         String value = headers.getString(key);
                         if (value != null) map.put(key, value);
@@ -77,13 +78,27 @@ public class QmcModule extends ReactContextBaseJavaModule {
     @ReactMethod
     public void stop(Promise promise) {
         try {
-            if (server != null) {
-                server.stop();
-                server = null;
-            }
+            stopRelays();
             promise.resolve(true);
         } catch (Exception e) {
             promise.reject("QMC_STOP_FAILED", e.getMessage(), e);
+        }
+    }
+
+    @Override
+    public void invalidate() {
+        stopRelays();
+        super.invalidate();
+    }
+
+    private void stopRelays() {
+        if (server != null) {
+            server.stop();
+            server = null;
+        }
+        if (cencServer != null) {
+            cencServer.stop();
+            cencServer = null;
         }
     }
 

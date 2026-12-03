@@ -2,6 +2,8 @@ import RNFetchBlob from 'rn-fetch-blob'
 import { httpFetch } from '../../request'
 import { sizeFormate } from '../../index'
 import { getConfiguredUserApiId } from '@/core/userApi'
+import { probeAudioRange } from '@/utils/urlProbe'
+import { hasPcmWavHeader, readHiResFormat } from './hiRes'
 import { searchLog } from '@/utils/searchLog'
 import { decryptQsUrl, resolveKey, decryptAudioAsync } from '@/utils/qsCencDecrypt'
 
@@ -86,24 +88,11 @@ const fetchSeoTrack = async (trackId) => {
   throw lastErr || new Error('汽水音乐未返回播放信息')
 }
 
-const QUALITY_SCORE = {
-  highest: 3,
-  higher: 2,
-  medium: 1,
-}
-
 const selectVideo = (videos, type) => {
-  const candidates = (Array.isArray(videos) ? videos : []).filter(
-    (item) => item && (item.main_url || item.backup_url)
-  )
-  if (!candidates.length) return null
-  const score = (item) => QUALITY_SCORE[item.video_meta?.quality] ?? 0
-  const sorted = candidates.slice().sort((a, b) => score(b) - score(a))
-  // 汽水只有 AAC 三档，128k 走 higher，其余音质一律给最高档
-  if (type === '128k') {
-    return sorted.find((item) => item.video_meta?.quality === 'higher') || sorted[sorted.length - 1]
-  }
-  return sorted[0]
+  const grade = type === '320k' ? 'highest' : type === '128k' ? 'higher' : null
+  if (!grade || !Array.isArray(videos)) return null
+  return videos.find(item => (item?.main_url || item?.backup_url) &&
+    parseVideoModel(item.video_meta)?.quality === grade) ?? null
 }
 
 const parseVideoModel = (raw) => {
@@ -291,6 +280,15 @@ export const getMusicUrl = (songInfo, type) => {
     const trackId = resolveQsTrackId(songInfo)
     if (!trackId) throw new Error('汽水音乐缺少 track_id')
 
+    if (type === 'master') {
+      const wav = await fetchOriginalWav(trackId).catch(() => null)
+      if (wav) return { url: wav.url, type, headers: { ...playHeaders } }
+    } else if (type === 'hires') {
+      const result = await fetchOfficialSizes(trackId).catch(() => null)
+      if (result?.hires) return { url: result.hires.url, type, headers: { ...playHeaders } }
+      throw new Error('汽水音乐没有可验证的 Hi-Res 音轨')
+    }
+
     let picked = null
     let keySeed = ''
     try {
@@ -460,17 +458,53 @@ const fetchVideoTicket = (vid, params) => {
         model = null
       }
     }
-    const rawList = model?.video_list || data?.data?.video_list || []
+    const directList = data?.data?.video_list || []
+    const rawList = model?.video_list || directList
     const videoList = Array.isArray(rawList) ? rawList : Object.values(rawList)
     const result = {
       fallbackApi: data?.data?.fallback_api || model?.fallback_api || '',
       keySeed: data?.data?.key_seed || model?.key_seed || '',
       videoList,
+      directVideoList: Array.isArray(directList) ? directList : Object.values(directList),
     }
     if (videoUrlCache.size >= CACHE_MAX) videoUrlCache.clear()
     videoUrlCache.set(key, { expire: Date.now() + CACHE_TTL, data: result })
     return result
   })
+}
+
+const probeVerifiedClear = async (rows, type) => {
+  const candidates = rows.flatMap(row => {
+    const meta = parseVideoModel(row?.video_meta) ?? row
+    if (!meta || (type === 'master' ? meta.quality && meta.quality !== 'original' : meta.quality !== 'hi_res')) return []
+    const method = String(meta.encryption_method ?? row.encryption_method ?? '').toLowerCase()
+    if ((method && method !== 'none') || meta.encrypted || row.encrypted ||
+        Number(meta.encrypt ?? row.encrypt) > 0 || meta.spade_a || row.spade_a) return []
+    return [row.main_url, row.backup_url_1, row.backup_url].filter(value =>
+      typeof value === 'string' && /^https:\/\/(?:[a-z0-9-]+\.)*(?:ixigua|douyinvod|douyinstatic)\.com\//i.test(value)
+    )
+  })
+  for (const url of [...new Set(candidates)].slice(0, 2)) {
+    const probe = await probeAudioRange(url, playHeaders, 2500, true)
+    if (!probe?.hasBody || (probe.status !== 200 &&
+        !(probe.status === 206 && /^bytes\s+0-/i.test(probe.headers.get('content-range') ?? '')))) continue
+    const format = type === 'master'
+      ? (hasPcmWavHeader(probe.prefixBase64) ? 'wav' : null)
+      : readHiResFormat(probe.prefixBase64)
+    if (format) return { url, format, bytes: probe.totalBytes }
+  }
+  return null
+}
+
+const verifyOriginalTicket = (ticket) => {
+  if (!ticket) return Promise.resolve(null)
+  ticket.verifiedWav ??= probeVerifiedClear([...ticket.directVideoList, ...ticket.videoList], 'master')
+  return ticket.verifiedWav
+}
+
+const fetchOriginalWav = async (trackId) => {
+  const vid = await fetchVideoId(trackId)
+  return verifyOriginalTicket(await fetchVideoTicket(vid, { codec_type: '6', format_type: '0' }))
 }
 
 // 手动拆 query：Hermes 引擎里 URL.searchParams 支持不完整，直接用字符串拆分更稳。
@@ -539,7 +573,7 @@ const sizesFromOfficial = (lists) => {
       const meta = item?.video_meta || item
       const quality = OFFICIAL_QUALITY[meta?.quality]
       const size = Number(meta?.size)
-      if (!quality || !Number.isFinite(size) || size <= 0) continue
+      if (!quality || quality === 'hires' || quality === 'atmos' || !Number.isFinite(size) || size <= 0) continue
       const enc = String(meta?.encryption_method || '').toLowerCase()
       const encrypted = enc !== '' && enc !== 'none'
       if (!candidates[quality] || (!encrypted && candidates[quality].encrypted)) {
@@ -563,15 +597,9 @@ const fetchOfficialSizes = async (trackId) => {
     log.warn(`official_sizes_fail stage=vid track_id=${trackId} reason=${err?.message}`)
     throw err
   }
-  let ticket
-  try {
-    ticket = await fetchVideoTicket(vid, { format_type: '6' })
-  } catch (err) {
-    log.warn(`official_sizes_fail stage=ticket track_id=${trackId} reason=${err?.message}`)
-    throw err
-  }
+  const ticket = await fetchVideoTicket(vid, { format_type: '6' }).catch(() => null)
   const [fplayList, masterTicket] = await Promise.all([
-    fetchFplayList(ticket.fallbackApi, ticket.keySeed).catch((err) => {
+    (ticket ? fetchFplayList(ticket.fallbackApi, ticket.keySeed) : Promise.resolve([])).catch((err) => {
       log.warn(`official_sizes_fail stage=fplay track_id=${trackId} reason=${err?.message}`)
       return []
     }),
@@ -581,13 +609,20 @@ const fetchOfficialSizes = async (trackId) => {
       return null
     }),
   ])
-  const sizes = sizesFromOfficial([fplayList, masterTicket?.videoList || [], ticket.videoList])
+  const lists = [fplayList, masterTicket?.videoList ?? [], ticket?.videoList ?? []]
+  const sizes = sizesFromOfficial(lists)
+  const [original, hires] = await Promise.all([
+    verifyOriginalTicket(masterTicket),
+    probeVerifiedClear(lists.flat(), 'hires'),
+  ])
+  if (original) sizes.master = original.bytes
+  if (hires) sizes.hires = hires.bytes
   log.warn(
     `official_sizes_done track_id=${trackId} fplay=${fplayList.length} master=${
       masterTicket?.videoList?.length || 0
-    } ticket=${ticket.videoList.length} mapped=${Object.keys(sizes).join(',')}`
+    } ticket=${ticket?.videoList?.length ?? 0} mapped=${Object.keys(sizes).join(',')}`
   )
-  return sizes
+  return { sizes, original, hires }
 }
 
 // 从 seo_track 提取体积（官方 video/url 不可用时的兜底）
@@ -609,16 +644,13 @@ const sizesFromSeoTrack = (data) => {
 // 以官方 video/url 明文档位为准，失败回退 seo_track（仅 128k/320k）。
 // 下载弹窗和播放切换音质都用它重建列表——歌曲没有的档位一律不展示。
 // 返回 null 表示没查到任何档位，调用方应保留原列表。
+/** @returns {Promise<Record<string, { size: string | null, format?: string }> | null>} */
 export const fetchActualQualities = async (musicInfo) => {
   const trackId = resolveQsTrackId(musicInfo)
   if (!trackId) return null
 
-  let sizes = null
-  try {
-    sizes = await fetchOfficialSizes(trackId)
-  } catch {
-    sizes = null
-  }
+  const official = await fetchOfficialSizes(trackId).catch(() => null)
+  let sizes = official?.sizes
   if (!sizes || !Object.keys(sizes).length) {
     try {
       const data = await fetchSeoTrack(trackId)
@@ -631,7 +663,8 @@ export const fetchActualQualities = async (musicInfo) => {
 
   const result = {}
   for (const [type, size] of Object.entries(sizes)) {
-    result[type] = { size: sizeFormate(size) }
+    const format = type === 'master' ? official?.original?.format : type === 'hires' ? official?.hires?.format : undefined
+    result[type] = { size: size > 0 ? sizeFormate(size) : null, format }
   }
   log.warn(
     `actual_qualities source=qs track_id=${trackId} ${Object.entries(sizes)

@@ -90,8 +90,7 @@ public final class QsCencRelayServer {
 
     /** 注册一个 CENC 流，返回本地代理 URL。cekHex 为 32 位十六进制（16 字节 AES key）。 */
     public String register(String url, String cekHex, Map<String, String> extraHeaders) throws IOException {
-        if (url == null || (!url.startsWith("http://") && !url.startsWith("https://")))
-            throw new IOException("CENC source must be http(s)");
+        requireTrustedSource(url);
         if (cekHex == null || !cekHex.trim().matches("(?i)^[0-9a-f]{32}$"))
             throw new IOException("invalid cek (expected 32 hex chars)");
         start();
@@ -298,17 +297,32 @@ public final class QsCencRelayServer {
         }
     }
 
+    private static URL requireTrustedSource(String url) throws IOException {
+        URL target = new URL(url);
+        String host = target.getHost().toLowerCase(Locale.ROOT);
+        boolean trusted = host.equals("ixigua.com") || host.endsWith(".ixigua.com")
+                || host.equals("douyinvod.com") || host.endsWith(".douyinvod.com")
+                || host.equals("douyinstatic.com") || host.endsWith(".douyinstatic.com");
+        if (!trusted || !"https".equalsIgnoreCase(target.getProtocol()) || target.getUserInfo() != null
+                || (target.getPort() != -1 && target.getPort() != 443)) {
+            throw new IOException("Untrusted Qishui media origin");
+        }
+        return target;
+    }
+
     private static HttpURLConnection open(String url, long start, long end, Map<String, String> extra) throws IOException {
+        String originalHost = requireTrustedSource(url).getHost();
         String current = url;
         for (int redirect = 0; redirect < 5; redirect++) {
-            HttpURLConnection conn = (HttpURLConnection) new URL(current).openConnection();
+            URL target = requireTrustedSource(current);
+            HttpURLConnection conn = (HttpURLConnection) target.openConnection();
             conn.setInstanceFollowRedirects(false);
             conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
             conn.setReadTimeout(READ_TIMEOUT_MS);
             conn.setRequestMethod("GET");
             conn.setRequestProperty("Accept", "*/*");
             conn.setRequestProperty("Accept-Encoding", "identity");
-            if (extra != null) for (Map.Entry<String, String> e : extra.entrySet())
+            if (extra != null && originalHost.equalsIgnoreCase(target.getHost())) for (Map.Entry<String, String> e : extra.entrySet())
                 conn.setRequestProperty(e.getKey(), e.getValue());
             if (start >= 0) conn.setRequestProperty("Range", "bytes=" + start + "-" + (end >= start ? end : start));
             int code = conn.getResponseCode();
@@ -316,7 +330,7 @@ public final class QsCencRelayServer {
                 String loc = conn.getHeaderField("Location");
                 conn.disconnect();
                 if (loc == null) throw new IOException("redirect without Location");
-                current = new URL(new URL(current), loc).toString();
+                current = new URL(target, loc).toString();
                 continue;
             }
             return conn;

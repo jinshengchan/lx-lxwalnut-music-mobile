@@ -60,8 +60,7 @@ const formatSize = (size: number | string | null | undefined): string => {
 export default forwardRef<QualitySelectPopupType, { compact?: boolean }>(
   ({ compact = false }, ref) => {
     const [selectedQuality, setSelectedQuality] = useState<LX.Quality>(playerState.playQuality)
-    // 汽水的档位以网关实际拥有的为准（歌曲没有的档位不显示），异步查到后覆盖渲染
-    const [qsQualities, setQsQualities] = useState<Record<string, { size?: string }> | null>(null)
+    const [qsQualities, setQsQualities] = useState<Record<string, { size?: string | null; format?: string }> | null>(null)
     const requestId = useRef(0)
     const modalRef = useRef<ModalType>(null)
 
@@ -74,7 +73,7 @@ export default forwardRef<QualitySelectPopupType, { compact?: boolean }>(
           setQsQualities(null)
           void fetchActualQualities(info as LX.Music.MusicInfoOnline).then((values) => {
             if (requestId.current === request && playerState.playMusicInfo.musicInfo?.id === info.id) {
-              setQsQualities(values)
+              setQsQualities(values ?? {})
             }
           })
         } else {
@@ -88,7 +87,7 @@ export default forwardRef<QualitySelectPopupType, { compact?: boolean }>(
       const { musicInfo, listId, isPlayingMatchedLocal } = playerState.playMusicInfo
       if (!musicInfo) return
       if ('progress' in musicInfo) return
-      if (musicInfo.source === 'qs' && qsQualities && !qsQualities[quality]) return
+      if (musicInfo.source === 'qs' && !qsQualities?.[quality]) return
 
       console.log(`USER_SELECT_QUALITY event=begin`)
       console.log(
@@ -116,11 +115,9 @@ export default forwardRef<QualitySelectPopupType, { compact?: boolean }>(
 
     const musicInfo = playerState.playMusicInfo.musicInfo
     const isQs = musicInfo?.source === 'qs'
-    // 汽水：优先用网关查到的实际档位（歌曲没有的档位不展示）；
-    // 查询中/失败时回退到 meta._qualitys，保证弹窗始终可用。
     const qualitySource: Record<string, { size?: number | string | null }> | undefined =
-      isQs && qsQualities
-        ? qsQualities
+      isQs
+        ? qsQualities ?? undefined
         : (musicInfo?.meta?._qualitys as Record<string, { size?: number | string | null }>) ??
           undefined
     const availableQualities: QualityItem[] = qualitySource
@@ -133,7 +130,7 @@ export default forwardRef<QualitySelectPopupType, { compact?: boolean }>(
             return {
               quality: q,
               label: isQs && q === 'master' ? '原始音质 ' : labelInfo.prefix,
-              name: labelInfo.name,
+              name: (isQs && qsQualities?.[q]?.format?.toUpperCase()) || labelInfo.name,
               size: formatSize(qInfo?.size),
             }
           })

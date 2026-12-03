@@ -11,6 +11,7 @@ import {
 } from '@/screens/Home/Views/Mylist/MusicList/download/utils'
 import { mergeLyrics } from '@/screens/Home/Views/Mylist/MusicList/download/lrcTool'
 import { writeFile, unlink, existsFile } from '@/utils/fs'
+import { renameDownloadFile } from '@/utils/nativeModules/utils'
 import { writeMetadata, writeAllMetadata, writePic, writeLyric } from '@/utils/localMediaMetadata'
 import settingState from '@/store/setting/state'
 import downloadState from '@/store/download/state'
@@ -1293,19 +1294,10 @@ export const addTask = async (
 
   // different qualities can share one extension (lossless and master are both flac), so an
   // existing file must not be overwritten: append _1 / _2 to keep every quality
-  // 扩展名变了的旧任务（汽水早期把 m4a 存成 .mp3）也不能复用旧路径，否则新文件还是写进旧容器名
-  const existingExt = existingTask
-    ? existingTask.filePath.substring(existingTask.filePath.lastIndexOf('.') + 1).toLowerCase()
-    : ''
   const filePath =
     target !== 'local'
       ? `${downloadDir}/lx_upload_${id}.${extension}`
       : await reserveDownloadFilePath(downloadDir, fileName, extension)
-
-  if (existingTask && existingExt && existingExt !== extension) {
-    // 重新下载并覆盖时清掉按旧格式命名的文件，避免同名两首
-    await unlink(existingTask.filePath).catch(() => {})
-  }
 
   const task: DownloadTask = {
     id,

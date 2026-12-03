@@ -61,6 +61,9 @@ export const resolveQsCencUrl = async (
   if (!url || !/^https?:\/\//i.test(url)) return url
   const spadeA = pickString(meta?.spade_a)
   if (!spadeA) return url
+  if (!/^https:\/\/(?:[a-z0-9-]+\.)*(?:ixigua|douyinvod|douyinstatic)\.com\//i.test(url)) {
+    throw new Error('Untrusted Qishui media origin')
+  }
 
   const cacheKey = `${safeKey(url)}|${safeKey(spadeA)}`
 
@@ -113,11 +116,7 @@ export const resolveQsCencUrl = async (
   const fmt = pickString(meta?.format).toLowerCase()
   const fallbackExt = fmt === 'flac' ? 'flac' : 'm4a'
   const decPath = `${cacheDir}/qs_cenc_dec_${nonce}.${fallbackExt}`
-  const headers = meta?.headers || {
-    'User-Agent':
-      'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1',
-    Referer: 'https://music.douyin.com/',
-  }
+  const headers = pickCencHeaders(meta)
 
   try {
     const t0 = Date.now()
@@ -125,8 +124,10 @@ export const resolveQsCencUrl = async (
     const res = await RNFetchBlob.config({
       path: encPath,
       fileCache: false,
+      followRedirect: false,
       timeout: 20_000,
     }).fetch('GET', url, headers)
+    if (res.info().status !== 200) throw new Error('Qishui media request failed')
     log.warn(`[QS][cenc] 密文下载完成 ms=${Date.now() - t0} path=${encPath}`)
 
     const encBuf = await RNFetchBlob.fs.readFile(res.path(), 'base64')

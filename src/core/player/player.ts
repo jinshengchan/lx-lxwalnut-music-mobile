@@ -520,28 +520,19 @@ const getMusicPlayUrl = async (
     actualSource: null,
   }
 
-  const requestedQuality = getPlayQuality(
-    selectedQuality,
-    resolvedMusicInfo as LX.Music.MusicInfoOnline
-  )
-
   if (isCloudDriveMusic || !/^https?:\/\//i.test(url)) {
     if (!isCloudDriveMusic) {
       console.log(`LOCAL_PLAYBACK event=direct_local_file action=skip_url_validation`)
     }
-    // 本地/云盘/解密后的 file:// 音频不走 HTTP 验证。这里必须把实际音质一并返回，
-    // 否则 setMusicUrl 只能用 playerState.playQuality（切音质/失败策略可能已改过它），
-    // 导致播放页音质标签与实际播放的档位不一致（用户反馈“降级播放但标签没同步回调”）。
-    // 汽水 CENC 解密产物、下载缓存都是按 requestedQuality 取流/解密的，实际音质即请求音质。
-    return {
-      ...result,
-      requestedQuality,
-      actualQuality: requestedQuality,
-      qualityConfidence: 'confirmed',
-    } as MusicPlayUrlResult
+    if ('progress' in resolvedMusicInfo) {
+      return { ...result, actualQuality: resolvedMusicInfo.metadata.quality }
+    }
+    return result
   }
 
-  const qualitySizes = (resolvedMusicInfo as LX.Music.MusicInfoOnline).meta?._qualitys || {}
+  const resolvedSong = 'progress' in resolvedMusicInfo ? resolvedMusicInfo.metadata.musicInfo : resolvedMusicInfo
+  const requestedQuality = getPlayQuality(selectedQuality, resolvedSong as LX.Music.MusicInfoOnline)
+  const qualitySizes = (resolvedSong as LX.Music.MusicInfoOnline).meta?._qualitys || {}
   // Cloud-drive files carry arbitrary names (`*.data`), the extension says nothing about the audio format.
   if (isWyCloud) console.log('WY_CLOUD event=validate skip_format_check=true reason=cloud_file')
   const validation = await validateAudioUrl(

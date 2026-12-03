@@ -29,7 +29,7 @@ const getPluginRequest = (songInfo, type) => {
 const qs = {
   musicSearch,
 
-  getMusicUrl(songInfo, type) {
+  getMusicUrl(songInfo, type, requireExactQuality = false) {
     const plugin = getPluginRequest(songInfo, type)
     if (!plugin) return getBuiltinMusicUrl(songInfo, type)
 
@@ -38,6 +38,10 @@ const qs = {
       .then((result) => {
         if (!result || typeof result.url != 'string' || !result.url) {
           throw new Error('plugin returned empty url')
+        }
+        if (result.type !== type ||
+            (result.isQualityFallback && (requireExactQuality || (type !== '128k' && type !== '320k')))) {
+          throw new Error('plugin did not provide the requested quality')
         }
         console.log(`[QS] load_url_source=plugin plugin=${plugin.apiId} quality=${type}`)
         return result
