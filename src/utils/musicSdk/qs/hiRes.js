@@ -14,7 +14,15 @@ export const readHiResFormat = (prefixBase64) => {
     if (isHiRes(info >>> 12, ((info >>> 4) & 0x1f) + 1)) return 'flac'
     return undefined
   }
-  if (magic !== 'RIFF' || head.toString('ascii', 8, 12) !== 'WAVE') return undefined
+  const wav = readPcmWav(head)
+  if (wav && isHiRes(wav.sampleRate, wav.bitDepth)) return 'wav'
+}
+
+export const hasPcmWavHeader = prefixBase64 =>
+  Boolean(prefixBase64 && readPcmWav(Buffer.from(prefixBase64, 'base64')))
+
+function readPcmWav(head) {
+  if (head.toString('ascii', 0, 4) !== 'RIFF' || head.toString('ascii', 8, 12) !== 'WAVE') return undefined
   for (let offset = 12; offset + 8 <= head.length;) {
     const start = offset + 8
     const size = head.readUInt32LE(offset + 4)
@@ -24,11 +32,12 @@ export const readHiResFormat = (prefixBase64) => {
       const codec = head.readUInt16LE(start)
       const sampleRate = head.readUInt32LE(start + 4)
       const bitsPerSample = head.readUInt16LE(start + 14)
-      if (codec === 1 && isHiRes(sampleRate, bitsPerSample)) return 'wav'
+      if (sampleRate === 0 || bitsPerSample === 0 || bitsPerSample > 32) return undefined
+      if (codec === 1) return { sampleRate, bitDepth: bitsPerSample }
       if (codec === 0xfffe && size >= 40 && head.readUInt16LE(start + 16) >= 22 &&
           head.toString('hex', start + 24, start + 40) === WAVE_PCM_GUID) {
         const validBits = head.readUInt16LE(start + 18)
-        if (validBits <= bitsPerSample && isHiRes(sampleRate, validBits)) return 'wav'
+        if (validBits > 0 && validBits <= bitsPerSample) return { sampleRate, bitDepth: validBits }
       }
       return undefined
     }

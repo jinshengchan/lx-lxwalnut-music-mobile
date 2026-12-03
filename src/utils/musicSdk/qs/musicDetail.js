@@ -1,7 +1,10 @@
 import { httpFetch } from '../../request'
 import { sizeFormate, toOldMusicInfo } from '../../index'
 import { searchLog } from '@/utils/log'
+import { probeAudioRange } from '@/utils/urlProbe'
 import { getCachedQsPluginQualities, getQsPlugin, verifyQsPlugin } from './plugin'
+import { hasPcmWavHeader, readHiResFormat } from './hiRes'
+import { getOfficialQsCandidates } from './official'
 
 const log = searchLog
 
@@ -29,6 +32,7 @@ export const QS_MEDIA_HEADERS = {
 // track_id -> { expire, data }；直链本身有 24h 有效期，这里只压掉短时间内的重复请求
 const trackCache = new Map()
 const gatewayCache = new Map()
+const officialCache = new Map()
 const CACHE_TTL = 5 * 60 * 1000
 const CACHE_MAX = 100
 
@@ -60,7 +64,8 @@ const fetchSeoTrack = (trackId) => {
           timeout,
         }).promise
         const data = typeof body === 'string' ? JSON.parse(body) : body
-        if (!data || typeof data !== 'object' || (!data.track_player && !data.lyric?.content)) {
+        if (!data || typeof data !== 'object' ||
+            (!data.track_player && !data.lyric?.content && !data.seo_track?.track?.vid)) {
           throw new Error('汽水音乐未返回歌曲详情')
         }
         preferredDetailHost = host
@@ -187,7 +192,8 @@ export const getMusicUrl = (songInfo, type) => {
     if (!trackId) throw new Error('汽水音乐缺少 track_id')
 
     const builtin = VIDEO_META_TYPES.has(type) ? (await fetchBuiltinStreams(trackId)).get(type) : null
-    const stream = builtin ?? (await fetchGatewayStreams(trackId)).get(type)
+    const stream = builtin ?? (await fetchOfficialStreams(trackId)).get(type) ??
+      (GATEWAY_TYPES.has(type) ? (await fetchGatewayStreams(trackId)).get(type) : undefined)
     const url = stream?.url
 
     if (!url) {
@@ -274,28 +280,22 @@ const GATEWAY_QUALITIES = {
   Q06: { type: '320k', grade: 'highest', formats: ['m4a'] },
   Q08: { type: '128k', grade: 'higher', formats: ['m4a'] },
 }
+const GATEWAY_TYPES = new Set(Object.values(GATEWAY_QUALITIES).map(({ type }) => type))
 const GATEWAY_MEDIA_TYPES = {
   wav: ['audio/wave', 'audio/wav', 'audio/x-wav', 'audio/vnd.wave'],
   flac: ['audio/flac', 'audio/x-flac'],
   m4a: ['audio/mp4', 'audio/m4a', 'audio/x-m4a'],
 }
-const isGatewayMediaUrl = (url) =>
+const isQsMediaUrl = (url) =>
   typeof url === 'string' &&
   /^https:\/\/(?:[a-z0-9-]+\.)*(?:douyinstatic|douyinvod)\.com\//i.test(url)
 
-const verifyGatewayStream = async (entry) => {
-  const grade = GATEWAY_QUALITIES[entry?.code]
-  if (
-    !grade ||
-    entry.quality !== grade.grade ||
-    entry.playable !== true ||
-    entry.encrypted !== false ||
-    !grade.formats.includes(entry.vtype) ||
-    !isGatewayMediaUrl(entry.url)
-  ) return null
+const isOfficialQsMediaUrl = (url) => isQsMediaUrl(url) ||
+  (typeof url === 'string' && /^https:\/\/(?:[a-z0-9-]+\.)*ixigua\.com\//i.test(url))
 
+const verifyQsMediaStream = async (url, format, acceptsUrl = isQsMediaUrl) => {
   try {
-    const { statusCode, headers, url } = await httpFetch(entry.url, {
+    const { statusCode, headers, url: responseUrl } = await httpFetch(url, {
       method: 'head',
       headers: QS_MEDIA_HEADERS,
       redirect: 'error',
@@ -311,15 +311,79 @@ const verifyGatewayStream = async (entry) => {
     const bytes = Number(headerValue('content-length'))
     if (
       statusCode !== 200 ||
-      !isGatewayMediaUrl(url || entry.url) ||
-      !GATEWAY_MEDIA_TYPES[entry.vtype].includes(contentType) ||
+      !acceptsUrl(responseUrl || url) ||
+      !GATEWAY_MEDIA_TYPES[format].includes(contentType) ||
       !Number.isSafeInteger(bytes) ||
       bytes <= 0
     ) return null
-    return [grade.type, { url: entry.url, bytes, format: entry.vtype }]
+    return { url, bytes, format }
   } catch {
     return null
   }
+}
+
+const verifyGatewayStream = async (entry) => {
+  const grade = GATEWAY_QUALITIES[entry?.code]
+  if (!grade || entry.quality !== grade.grade || entry.playable !== true || entry.encrypted !== false ||
+      !grade.formats.includes(entry.vtype) || !isQsMediaUrl(entry.url)) return null
+  const verified = await verifyQsMediaStream(entry.url, entry.vtype)
+  return verified ? [grade.type, verified] : null
+}
+
+const OFFICIAL_QUALITIES = {
+  original: { type: 'master', formats: ['wav', 'flac'] },
+  lossless: { type: 'flac', formats: ['flac'] },
+  hi_res: { type: 'hires', formats: ['flac', 'wav'] },
+  highest: { type: '320k', formats: ['m4a'] },
+  higher: { type: '128k', formats: ['m4a'] },
+}
+
+const fetchOfficialStreams = (trackId) => {
+  const now = Date.now()
+  const cached = officialCache.get(trackId)
+  if (cached && cached.expire > now) return cached.promise
+  const entry = { expire: now + CACHE_TTL }
+  entry.promise = fetchSeoTrack(trackId).then(getOfficialQsCandidates).then(async candidates => {
+    const grouped = new Map()
+    for (const { stream: candidate, fromOriginalTicket } of candidates) {
+      const meta = parseVideoModel(candidate?.video_meta) ?? candidate
+      const inferredWav = Boolean(fromOriginalTicket && !meta?.quality && !meta?.vtype)
+      const grade = OFFICIAL_QUALITIES[inferredWav ? 'original' : meta?.quality]
+      const format = inferredWav ? 'wav' : meta?.vtype
+      const method = String(meta?.encryption_method ?? candidate?.encryption_method ?? '').toLowerCase()
+      if (!grade?.formats?.includes(format) || (method && method !== 'none') ||
+          meta?.encrypted || candidate?.encrypted || Number(meta?.encrypt ?? candidate?.encrypt) > 0 ||
+          meta?.spade_a || candidate?.spade_a) continue
+      const url = [candidate?.main_url, candidate?.backup_url_1, candidate?.backup_url].find(isOfficialQsMediaUrl)
+      if (!url) continue
+      const streams = grouped.get(grade.type) ?? new Map()
+      streams.set(url, { format, inferredWav })
+      grouped.set(grade.type, streams)
+    }
+    const results = await Promise.all([...grouped].map(async ([type, streams]) => {
+      for (const [url, { format, inferredWav }] of [...streams].slice(0, 2)) {
+        const verified = await verifyQsMediaStream(url, format, isOfficialQsMediaUrl)
+        if (!verified) continue
+        if (type === 'hires' || inferredWav) {
+          const probe = await probeAudioRange(url, QS_MEDIA_HEADERS, 2500, true)
+          if (!probe?.hasBody || (probe.status !== 200 &&
+              !(probe.status === 206 && /^bytes\s+0-/i.test(probe.headers.get('content-range') ?? '')))) continue
+          if (inferredWav ? !hasPcmWavHeader(probe.prefixBase64) :
+            readHiResFormat(probe.prefixBase64) !== format) continue
+        }
+        return [type, verified]
+      }
+      return null
+    }))
+    return new Map(results.filter(Boolean))
+  }).catch(() => new Map()).then(streams => {
+    entry.streams = streams
+    if (!streams.size) entry.expire = Date.now() + 15_000
+    return streams
+  })
+  if (officialCache.size >= CACHE_MAX) officialCache.delete(officialCache.keys().next().value)
+  officialCache.set(trackId, entry)
+  return entry.promise
 }
 
 const fetchGatewayStreams = (trackId) => {
@@ -374,8 +438,13 @@ export const getCachedQsQualities = (musicInfo, includePlugin = true) => {
   const now = Date.now()
   const track = trackCache.get(trackId)
   const gateway = gatewayCache.get(trackId)
+  const official = officialCache.get(trackId)
   const builtin = track?.expire > now ? getPlayableStreams(track.data) : []
-  const streams = new Map([...(gateway?.expire > now ? gateway.streams ?? [] : []), ...builtin])
+  const streams = new Map([
+    ...(gateway?.expire > now ? gateway.streams ?? [] : []),
+    ...(official?.expire > now ? official.streams ?? [] : []),
+    ...builtin,
+  ])
   return { ...toQualityMap(streams), ...(includePlugin ? getCachedQsPluginQualities(trackId) : {}) }
 }
 
@@ -389,8 +458,12 @@ export const fetchActualQualities = async (musicInfo, preferredQuality = '', inc
     if (builtin.has(preferredQuality)) streams = builtin
   }
   if (!streams) {
-    const [builtin, gateway] = await Promise.all([builtinRequest, fetchGatewayStreams(trackId)])
-    streams = new Map([...gateway, ...builtin])
+    const [builtin, official] = await Promise.all([builtinRequest, fetchOfficialStreams(trackId)])
+    const useGateway = preferredQuality
+      ? GATEWAY_TYPES.has(preferredQuality) && !builtin.has(preferredQuality) && !official.has(preferredQuality)
+      : !official.has('master') || !official.has('flac')
+    const gateway = useGateway ? await fetchGatewayStreams(trackId) : []
+    streams = new Map([...gateway, ...official, ...builtin])
   }
   if (!includePlugin) return toQualityMap(streams)
   const plugin = getQsPlugin()
