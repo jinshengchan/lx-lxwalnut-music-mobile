@@ -663,10 +663,15 @@ const sizesFromSeoTrack = (data) => {
   return sizes
 }
 
+// 按 trackId 缓存上次验证过的档位结果：查询失败时回落到这份缓存，
+// 而不是把网络失败误报成「这首歌没有档位」。
+const actualQualitiesCache = new Map()
+
 // 查询这首歌「实际拥有」的明文档位及真实体积：{ [quality]: { size: 'x MB' } }
 // 以官方 video/url 明文档位为准，失败回退 seo_track（仅 128k/320k）。
 // 下载弹窗和播放切换音质都用它重建列表——歌曲没有的档位一律不展示。
-// 返回 null 表示没查到任何档位，调用方应保留原列表。
+// 返回约定：非空对象=查到的档位；空对象=查询完成但这首歌没有可展示的档位；
+// null=两路查询都失败且无缓存（真失败，调用方应保留原列表/提示查询失败）。
 /** @returns {Promise<Record<string, { size: string | null, format?: string }> | null>} */
 export const fetchActualQualities = async (musicInfo) => {
   const trackId = resolveQsTrackId(musicInfo)
@@ -674,21 +679,34 @@ export const fetchActualQualities = async (musicInfo) => {
 
   const official = await fetchOfficialSizes(trackId).catch(() => null)
   let sizes = official?.sizes
+  let queried = official != null
   if (!sizes || !Object.keys(sizes).length) {
     try {
       const data = await fetchSeoTrack(trackId)
+      queried = true
       sizes = sizesFromSeoTrack(data)
     } catch {
       sizes = null
     }
   }
-  if (!sizes || !Object.keys(sizes).length) return null
+  if (!sizes || !Object.keys(sizes).length) {
+    if (queried) return {}
+    const cached = actualQualitiesCache.get(trackId)
+    if (cached) {
+      log.warn(`actual_qualities source=qs track_id=${trackId} action=use_cache reason=query_failed`)
+      return cached
+    }
+    log.warn(`actual_qualities source=qs track_id=${trackId} action=query_failed cache=miss`)
+    return null
+  }
 
   const result = {}
   for (const [type, size] of Object.entries(sizes)) {
     const format = type === 'master' ? official?.original?.format : type === 'hires' ? official?.hires?.format : undefined
     result[type] = { size: size > 0 ? sizeFormate(size) : null, format }
   }
+  if (actualQualitiesCache.size >= CACHE_MAX) actualQualitiesCache.clear()
+  actualQualitiesCache.set(trackId, result)
   log.warn(
     `actual_qualities source=qs track_id=${trackId} ${Object.entries(sizes)
       .map(([type, size]) => `${type}=${sizeFormate(size)}`)

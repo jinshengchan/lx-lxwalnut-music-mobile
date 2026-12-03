@@ -61,23 +61,41 @@ export default forwardRef<QualitySelectPopupType, { compact?: boolean }>(
   ({ compact = false }, ref) => {
     const [selectedQuality, setSelectedQuality] = useState<LX.Quality>(playerState.playQuality)
     const [qsQualities, setQsQualities] = useState<Record<string, { size?: string | null; format?: string }> | null>(null)
+    // 查询真失败（fetchActualQualities 返回 null：两路都失败且无缓存）与
+    // 「查到了但这首歌没档位」（返回空对象）要分开显示，别把网络失败说成没档位。
+    const [qsQueryFailed, setQsQueryFailed] = useState(false)
     const requestId = useRef(0)
     const modalRef = useRef<ModalType>(null)
 
+    const loadQsQualities = useCallback((info: LX.Music.MusicInfo) => {
+      const request = ++requestId.current
+      setQsQualities(null)
+      setQsQueryFailed(false)
+      void fetchActualQualities(info as LX.Music.MusicInfoOnline).then((values) => {
+        if (requestId.current !== request || playerState.playMusicInfo.musicInfo?.id !== info.id) return
+        if (values === null) {
+          setQsQueryFailed(true)
+          setQsQualities({})
+        } else {
+          setQsQualities(values)
+        }
+      })
+    }, [])
+
+    const handleRetryQsQualities = useCallback(() => {
+      const info = playerState.playMusicInfo.musicInfo
+      if (info && !('progress' in info) && info.source === 'qs') loadQsQualities(info)
+    }, [loadQsQualities])
+
     useImperativeHandle(ref, () => ({
       show() {
-        const request = ++requestId.current
         setSelectedQuality(playerState.playQuality)
         const info = playerState.playMusicInfo.musicInfo
         if (info && !('progress' in info) && info.source === 'qs') {
-          setQsQualities(null)
-          void fetchActualQualities(info as LX.Music.MusicInfoOnline).then((values) => {
-            if (requestId.current === request && playerState.playMusicInfo.musicInfo?.id === info.id) {
-              setQsQualities(values ?? {})
-            }
-          })
+          loadQsQualities(info)
         } else {
           setQsQualities(null)
+          setQsQueryFailed(false)
         }
         modalRef.current?.setVisible(true)
       },
@@ -149,9 +167,18 @@ export default forwardRef<QualitySelectPopupType, { compact?: boolean }>(
             style={[styles.container, compact && styles.containerCompact]}
           >
             {isQs && !availableQualities.length ? (
-              <Text style={styles.qualityLabel}>
-                {qualitySource ? '未查到可用音质' : global.i18n.t('loading')}
-              </Text>
+              qsQueryFailed ? (
+                <>
+                  <Text style={styles.qualityLabel}>查询失败</Text>
+                  <TouchableOpacity style={styles.qualityItem} onPress={handleRetryQsQualities}>
+                    <Text style={styles.qualityLabel}>重试</Text>
+                  </TouchableOpacity>
+                </>
+              ) : (
+                <Text style={styles.qualityLabel}>
+                  {qualitySource ? '未查到可用音质' : global.i18n.t('loading')}
+                </Text>
+              )
             ) : null}
             {availableQualities.map((item) => (
               <TouchableOpacity
