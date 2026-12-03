@@ -31,10 +31,9 @@ const qs = {
 
   getMusicUrl(songInfo, type, requireExactQuality = false) {
     const plugin = getPluginRequest(songInfo, type)
-    if (!plugin) return getBuiltinMusicUrl(songInfo, type)
+    if (!plugin) return getBuiltinMusicUrl(songInfo, type, requireExactQuality)
 
-    const requestObj = { canceleFn: plugin.request.canceleFn }
-    requestObj.promise = plugin.request.promise
+    const promise = plugin.request.promise
       .then((result) => {
         if (!result || typeof result.url != 'string' || !result.url) {
           throw new Error('plugin returned empty url')
@@ -52,9 +51,9 @@ const qs = {
             err?.message || 'unknown'
           } action=fallback_builtin`
         )
-        return getBuiltinMusicUrl(songInfo, type).promise
+        return getBuiltinMusicUrl(songInfo, type, requireExactQuality).promise
       })
-    return requestObj
+    return { canceleFn: plugin.request.canceleFn, promise }
   },
 
   getLyric,

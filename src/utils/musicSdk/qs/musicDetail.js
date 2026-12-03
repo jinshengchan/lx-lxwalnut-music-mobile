@@ -276,11 +276,23 @@ const downloadAndDecrypt = async (encUrl, spadeA, ext, headers) => {
   }
 }
 
-export const getMusicUrl = (songInfo, type) => {
+export const getMusicUrl = (songInfo, type, requireExactQuality = false) => {
   const requestObj = {}
   requestObj.promise = (async () => {
     const trackId = resolveQsTrackId(songInfo)
     if (!trackId) throw new Error('汽水音乐缺少 track_id')
+
+    const verifyHiRes = (url, prefixBase64) => {
+      const fmt = readAudioFormat(prefixBase64)
+      if (isHiResAudioFormat(fmt)) return { url, type, headers: { ...playHeaders } }
+      log.warn(
+        `hires_verify source=qs track_id=${trackId} codec=${fmt?.codec || 'unknown'} sample_rate=${fmt?.sampleRate || 0} result=unverified`
+      )
+      if (requireExactQuality) throw new Error('汽水音乐 Hi-Res 音频规格未通过验证')
+      return getMusicUrl(songInfo, '320k', true).promise.catch(() =>
+        getMusicUrl(songInfo, '128k', true).promise
+      )
+    }
 
     if (type === 'master') {
       const wav = await fetchOriginalWav(trackId).catch(() => null)
@@ -288,10 +300,7 @@ export const getMusicUrl = (songInfo, type) => {
     } else if (type === 'hires') {
       const result = await fetchOfficialSizes(trackId).catch(() => null)
       if (result?.hires) return { url: result.hires.url, type, headers: { ...playHeaders } }
-      // 查不到可验证的明文 Hi-Res 不再直接抛错：回落到下面的 fplay 流程选 hi_res 档，
-      // 拿到音轨后按实际参数验（明文探头、加密档解密后读头），达标报 hires、
-      // 不达标降标 320k 照常返回播放——解码成功不等于 Hi-Res 规格，
-      // 但也不因为规格不符就把能播的音轨扔掉。
+      // 明文 Hi-Res 未确认时继续查询音轨，再按实际音频参数验档。
     }
 
     let picked = null
@@ -322,16 +331,11 @@ export const getMusicUrl = (songInfo, type) => {
     const encUrl = decryptQsUrl(encRaw, keySeed)
     if (!encUrl.startsWith('http')) throw new Error('汽水音乐播放地址解密失败')
 
-    // 明文档：直接返回直链；hires 先探头按实际参数验档，不达标降标 320k
+    // 明文 Hi-Res 先探测文件头。
     if (isPlain(meta)) {
       if (type === 'hires') {
         const probe = await probeAudioRange(encUrl, playHeaders, 2500, true).catch(() => null)
-        const fmt = probe?.prefixBase64 ? readAudioFormat(probe.prefixBase64) : undefined
-        const verified = isHiResAudioFormat(fmt)
-        log.warn(
-          `hires_verify source=qs track_id=${trackId} stage=plain codec=${fmt?.codec || 'unknown'} sample_rate=${fmt?.sampleRate || 0} result=${verified ? 'hires' : 'downgrade_320k'}`
-        )
-        return { url: encUrl, type: verified ? 'hires' : '320k', headers: { ...playHeaders } }
+        return verifyHiRes(encUrl, probe?.prefixBase64)
       }
       return { url: encUrl, type, headers: { ...playHeaders } }
     }
@@ -342,15 +346,7 @@ export const getMusicUrl = (songInfo, type) => {
     const ext = meta.vtype === 'flac' ? 'flac' : 'm4a'
     const decrypted = await downloadAndDecrypt(encUrl, spadeA, ext, playHeaders)
     log.warn(`cenc_decrypted source=qs track_id=${trackId} quality=${type} ext=${decrypted.ext}`)
-    if (type === 'hires') {
-      // 解密后读产物文件头验实际参数：达标才报 hires，不达标降标 320k（音轨照常返回）
-      const fmt = decrypted.prefixBase64 ? readAudioFormat(decrypted.prefixBase64) : undefined
-      const verified = isHiResAudioFormat(fmt)
-      log.warn(
-        `hires_verify source=qs track_id=${trackId} stage=cenc codec=${fmt?.codec || 'unknown'} sample_rate=${fmt?.sampleRate || 0} result=${verified ? 'hires' : 'downgrade_320k'}`
-      )
-      return { url: decrypted.url, type: verified ? 'hires' : '320k', headers: { ...playHeaders } }
-    }
+    if (type === 'hires') return verifyHiRes(decrypted.url, decrypted.prefixBase64)
     return { url: decrypted.url, type, headers: { ...playHeaders } }
   })().catch((err) => {
     log.error(`load_url_failed source=qs stage=get_music_url reason=${err?.message || 'unknown'}`)
@@ -624,7 +620,7 @@ const fetchOfficialSizes = async (trackId) => {
   const [fplayList, masterTicket] = await Promise.all([
     (ticket ? fetchFplayList(ticket.fallbackApi, ticket.keySeed) : Promise.resolve([])).catch((err) => {
       log.warn(`official_sizes_fail stage=fplay track_id=${trackId} reason=${err?.message}`)
-      return []
+      return null
     }),
     // 母带 original wav 来自 codec_type=6 的 video_model
     fetchVideoTicket(vid, { codec_type: '6', format_type: '0' }).catch((err) => {
@@ -632,7 +628,7 @@ const fetchOfficialSizes = async (trackId) => {
       return null
     }),
   ])
-  const lists = [fplayList, masterTicket?.videoList ?? [], ticket?.videoList ?? []]
+  const lists = [fplayList ?? [], masterTicket?.videoList ?? [], ticket?.videoList ?? []]
   const sizes = sizesFromOfficial(lists)
   const [original, hires] = await Promise.all([
     verifyOriginalTicket(masterTicket),
@@ -640,8 +636,11 @@ const fetchOfficialSizes = async (trackId) => {
   ])
   if (original) sizes.master = original.bytes
   if (hires) sizes.hires = hires.bytes
+  if (!Object.keys(sizes).length && (!ticket || !masterTicket || !fplayList)) {
+    throw new Error('汽水音乐官方档位查询未完成')
+  }
   log.warn(
-    `official_sizes_done track_id=${trackId} fplay=${fplayList.length} master=${
+    `official_sizes_done track_id=${trackId} fplay=${fplayList?.length ?? 0} master=${
       masterTicket?.videoList?.length || 0
     } ticket=${ticket?.videoList?.length ?? 0} mapped=${Object.keys(sizes).join(',')}`
   )
@@ -679,18 +678,16 @@ export const fetchActualQualities = async (musicInfo) => {
 
   const official = await fetchOfficialSizes(trackId).catch(() => null)
   let sizes = official?.sizes
-  let queried = official != null
   if (!sizes || !Object.keys(sizes).length) {
     try {
       const data = await fetchSeoTrack(trackId)
-      queried = true
       sizes = sizesFromSeoTrack(data)
     } catch {
       sizes = null
     }
   }
   if (!sizes || !Object.keys(sizes).length) {
-    if (queried) return {}
+    if (official) return {}
     const cached = actualQualitiesCache.get(trackId)
     if (cached) {
       log.warn(`actual_qualities source=qs track_id=${trackId} action=use_cache reason=query_failed`)

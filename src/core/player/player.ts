@@ -65,6 +65,7 @@ let lastResolvedUrl = ''
 let lastResolvedMusicId = ''
 let lastResolvedWasLocalMatch = false
 let lastResolvedOnlineQuality: LX.Quality | undefined
+let lastResolvedActualQuality: LX.Quality | undefined
 let playbackRequest = 0
 export const getTrackChangeStartedAt = () => trackChangeStartedAt
 export const clearTrackChangeStart = () => {
@@ -534,9 +535,7 @@ const getMusicPlayUrl = async (
         qualityConfidence: downloadedQuality ? 'confirmed' : undefined,
       } as MusicPlayUrlResult
     }
-    // 确认来源②：取流结果自己声明的实际档位（qs CENC 解密产物、hires 降标报
-    // 320k 走的就是这条，取流层已记进按 url 的注册表）。没有任何可信来源时
-    // actualQuality 留空保留未知，绝不能拿请求档位冒充实际档位。
+    // 确认来源②：取流层按 URL 保存的已声明档位。
     const declaredQuality = getDeclaredMusicUrlQuality(url)
     if (declaredQuality) {
       console.log(
@@ -552,7 +551,8 @@ const getMusicPlayUrl = async (
   }
 
   const resolvedSong = 'progress' in resolvedMusicInfo ? resolvedMusicInfo.metadata.musicInfo : resolvedMusicInfo
-  const requestedQuality = getPlayQuality(selectedQuality, resolvedSong as LX.Music.MusicInfoOnline)
+  const declaredQuality = resolvedSong.source === 'qs' ? getDeclaredMusicUrlQuality(url) : undefined
+  const requestedQuality = declaredQuality ?? getPlayQuality(selectedQuality, resolvedSong as LX.Music.MusicInfoOnline)
   const qualitySizes = (resolvedSong as LX.Music.MusicInfoOnline).meta?._qualitys || {}
   // Cloud-drive files carry arbitrary names (`*.data`), the extension says nothing about the audio format.
   if (isWyCloud) console.log('WY_CLOUD event=validate skip_format_check=true reason=cloud_file')
@@ -710,43 +710,29 @@ export const setMusicUrl = (
       }
     }
 
-    const playResult = await getMusicPlayUrl(musicInfo, isRefresh, false, allowToggleSource)
-    const resolved = playResult as MusicPlayUrlResult | null
-    if (!resolved) return null
-    const finalActualQuality =
-      resolved.actualQuality && QUALITY_RANK.includes(resolved.actualQuality as LX.Quality)
-        ? resolved.actualQuality
-        : (playerState.playQuality as LX.Quality)
-    console.log(
-      `QUALITY_DIAG#A event=final_ui_quality actual=${finalActualQuality} raw=${resolved.actualQuality} requested=${resolved.requestedQuality} preferred=${playerState.playQuality}`
-    )
-    return {
-      ...resolved,
-      actualQuality: finalActualQuality,
-      qualityConfidence: resolved.qualityConfidence,
-    }
+    return getMusicPlayUrl(musicInfo, isRefresh, false, allowToggleSource)
   }
 
   void getResolvedUrl()
     .then((result) => {
       if (!result || !isCurrentRequest()) return
 
-      const effectiveQuality: LX.Quality =
-        result.actualQuality && QUALITY_RANK.includes(result.actualQuality as LX.Quality)
-          ? (result.actualQuality as LX.Quality)
-          : (result.requestedQuality ?? (playerState.playQuality as LX.Quality))
+      const actualQuality = QUALITY_RANK.find((quality) => quality === result.actualQuality)
+      const effectiveQuality = actualQuality ?? playerState.playQuality
       console.log(
         `QUALITY_DIAG#B event=record_quality effective=${effectiveQuality} raw=${result.actualQuality} requested=${result.requestedQuality} preferred=${playerState.playQuality}`
       )
       if (playerState.playQuality !== effectiveQuality) {
         playerAction.setPlayQuality(effectiveQuality)
       }
-      playerAction.setActualSource(result.actualSource, result.matchedLocal)
+      const isFileQualityUnknown = !actualQuality && !/^https?:\/\//i.test(result.url)
+      playerAction.setActualSource(result.actualSource, result.matchedLocal, isFileQualityUnknown)
       global.lx.playerResolvedMusicId = result.musicInfo.id
       lastResolvedUrl = result.url
       lastResolvedMusicId = result.musicInfo.id
       lastResolvedWasLocalMatch = result.matchedLocal === true
       lastResolvedOnlineQuality = onlineQuality
+      lastResolvedActualQuality = actualQuality
 
       global.lx.gettingUrlId = ''
       clearLoadTimeout()
@@ -1003,7 +989,8 @@ export const handlePlay = async () => {
     !lastResolvedWasLocalMatch &&
     (!preferLocal || lastResolvedOnlineQuality != null)
   const globalDefaultQuality =
-    (canReuseUrl && lastResolvedOnlineQuality) || getPreferredQuality(musicInfo.source)
+    (canReuseUrl && (lastResolvedOnlineQuality ?? lastResolvedActualQuality)) ||
+    getPreferredQuality(musicInfo.source)
   if (playerState.playQuality !== globalDefaultQuality) {
     console.log(
       `TRACK_CHANGE event=reset_quality from=${playerState.playQuality} to=${globalDefaultQuality}`

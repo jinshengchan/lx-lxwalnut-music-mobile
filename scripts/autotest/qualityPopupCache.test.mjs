@@ -13,6 +13,7 @@ const loadFetchActualQualities = (stubs) => {
   const file = 'src/utils/musicSdk/qs/musicDetail.js'
   const source = ts.createSourceFile(file, read(file), ts.ScriptTarget.Latest, true)
   const names = new Set(['actualQualitiesCache', 'fetchActualQualities'])
+  if (!stubs.fetchOfficialSizes) names.add('fetchOfficialSizes')
   const parts = source.statements
     .filter(statement => ts.isVariableStatement(statement) &&
       statement.declarationList.declarations.some(d => names.has(d.name.getText(source))))
@@ -59,6 +60,27 @@ test('failed query without cache returns null (real failure)', async () => {
     fetchOfficialSizes: async () => { throw new Error('offline') },
     fetchSeoTrack: async () => { throw new Error('offline') },
   })
+  assert.equal(await fetchActualQualities({ trackId: 'never-seen' }), null)
+})
+
+test('failed tickets preserve verified qualities even with an empty SEO response', async () => {
+  let ticketsAvailable = true
+  const fetchActualQualities = loadFetchActualQualities({
+    fetchVideoId: async () => 'video',
+    fetchVideoTicket: async () => {
+      if (!ticketsAvailable) throw new Error('ticket timeout')
+      return { videoList: [{ size: 7600000 }] }
+    },
+    fetchFplayList: async () => [],
+    sizesFromOfficial: lists => lists.flat().length ? { '320k': 7600000 } : {},
+    verifyOriginalTicket: async () => null,
+    probeVerifiedClear: async () => null,
+    fetchSeoTrack: async () => ({ sizes: {} }),
+  })
+  const first = await fetchActualQualities({ trackId: 't1' })
+  assert.deepEqual(Object.keys(first), ['320k'])
+  ticketsAvailable = false
+  assert.equal(await fetchActualQualities({ trackId: 't1' }), first)
   assert.equal(await fetchActualQualities({ trackId: 'never-seen' }), null)
 })
 

@@ -87,12 +87,12 @@ test('flac header: 96k/24bit is hi-res, 44.1k/16bit is not', () => {
   assert.equal(hiRes.readHiResFormat(flacPrefix(44100, 16)), undefined)
 })
 
-test('mp4 aac header: sample rate decides (44100 fails, 48000 passes)', () => {
+test('mp4 AAC does not qualify as verified Hi-Res at either sample rate', () => {
   const aac441 = hiRes.readMp4AudioFormat(mp4Prefix('mp4a', 44100))
   assert.deepEqual([aac441.codec, aac441.sampleRate, aac441.bitDepth], ['mp4a', 44100, undefined])
   assert.equal(hiRes.isHiResAudioFormat(aac441), false)
   const aac48 = hiRes.readMp4AudioFormat(mp4Prefix('mp4a', 48000))
-  assert.equal(hiRes.isHiResAudioFormat(aac48), true)
+  assert.equal(hiRes.isHiResAudioFormat(aac48), false)
 })
 
 test('mp4 alac header: bit depth decides (48k/24 passes, 48k/16 fails)', () => {
@@ -105,13 +105,17 @@ test('mp4 alac header: bit depth decides (48k/24 passes, 48k/16 fails)', () => {
 
 // ---- getMusicUrl 的 hires 验档/降标 ----
 
-const buildGetMusicUrl = ({ item, decryptedPrefix, probePrefix }) => loadVariable(
+const buildGetMusicUrl = ({ item, decryptedPrefix, probePrefix, lowerGrade = 'highest' }) => loadVariable(
   'src/utils/musicSdk/qs/musicDetail.js', 'getMusicUrl', {
     resolveQsTrackId: () => '123',
     fetchOriginalWav: async () => null,
     fetchOfficialSizes: async () => null,
-    fetchAllQualityItems: async () => ({ items: [item], keySeed: 'k' }),
-    pickQualityItem: items => items[0],
+    fetchAllQualityItems: async () => ({
+      items: [item, { quality: lowerGrade, main_url: `https://v.invalid/${lowerGrade}.m4a` }],
+      keySeed: 'k',
+    }),
+    pickQualityItem: (items, type) => items.find(({ quality }) =>
+      quality === { hires: 'hi_res', '320k': 'highest', '128k': 'higher' }[type]),
     decryptQsUrl: url => url,
     isPlain: it => {
       const enc = String((it.video_meta || it).encryption_method || '').toLowerCase()
@@ -141,18 +145,18 @@ test('encrypted hi_res decrypted to 48k/24bit alac reports hires', async () => {
   assert.equal(result.type, 'hires')
 })
 
-test('encrypted hi_res decrypted to 44.1k aac plays but reports 320k', async () => {
+test('automatic playback requests a separate lower tier for unverified Hi-Res', async () => {
   const item = {
     quality: 'hi_res', main_url: 'https://v.invalid/enc.m4a', spade_a: 'sp',
     video_meta: { quality: 'hi_res', encryption_method: 'cenc', vtype: 'm4a' },
   }
   const getMusicUrl = buildGetMusicUrl({ item, decryptedPrefix: mp4Prefix('mp4a', 44100) })
   const result = await getMusicUrl({ songmid: '123' }, 'hires').promise
-  assert.equal(result.url, 'file:///tmp/qs_dec.m4a')
+  assert.equal(result.url, 'https://v.invalid/highest.m4a')
   assert.equal(result.type, '320k')
 })
 
-test('plain hi_res verified by header reports hires, unverified downgrades to 320k', async () => {
+test('plain Hi-Res uses verified headers or tries an available lower stream', async () => {
   const item = {
     quality: 'hi_res', main_url: 'https://v.invalid/plain.flac',
     video_meta: { quality: 'hi_res', encryption_method: 'none', vtype: 'flac' },
@@ -160,7 +164,8 @@ test('plain hi_res verified by header reports hires, unverified downgrades to 32
   const good = buildGetMusicUrl({ item, probePrefix: flacPrefix(96000, 24) })
   const goodResult = await good({ songmid: '123' }, 'hires').promise
   assert.deepEqual([goodResult.url, goodResult.type], ['https://v.invalid/plain.flac', 'hires'])
-  const bad = buildGetMusicUrl({ item, probePrefix: flacPrefix(44100, 16) })
+  const bad = buildGetMusicUrl({ item, lowerGrade: 'higher' })
   const badResult = await bad({ songmid: '123' }, 'hires').promise
-  assert.deepEqual([badResult.url, badResult.type], ['https://v.invalid/plain.flac', '320k'])
+  assert.deepEqual([badResult.url, badResult.type], ['https://v.invalid/higher.m4a', '128k'])
+  await assert.rejects(bad({ songmid: '123' }, 'hires', true).promise, /Hi-Res/)
 })

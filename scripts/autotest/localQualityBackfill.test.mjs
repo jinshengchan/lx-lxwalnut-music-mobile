@@ -60,7 +60,7 @@ test('player file:// branch uses download record, then declared quality, else st
   assert.match(branch, /getDeclaredMusicUrlQuality\(url\)/)
   assert.match(branch, /actualQuality: declaredQuality/)
   // ③ 没有可信来源时返回裸 result，绝不拿请求档位冒充实际档位
-  assert.match(branch, /\n    return result\n/)
+  assert.match(branch, /\n    return result\r?\n/)
   assert.doesNotMatch(branch, /actualQuality:\s*(selectedQuality|requestedQuality)/)
 })
 
@@ -69,4 +69,60 @@ test('online and local fetch chains record declared quality by url', () => {
   assert.match(online, /if \(declaredQuality\) recordDeclaredMusicUrlQuality\(result\.url, declaredQuality\)/)
   const local = read('src/core/music/local.ts')
   assert.match(local, /recordDeclaredMusicUrlQuality\(url, targetQuality\)/)
+})
+
+test('file playback keeps unknown quality out of the badge and clears it on a confirmed track', async () => {
+  const player = read('src/core/player/player.ts')
+  const component = read('src/screens/PlayDetail/components/PlaybackSourceQuality.tsx')
+  const resolve = player.slice(player.indexOf('  const getResolvedUrl ='), player.indexOf('  void getResolvedUrl()'))
+  const submit = player.slice(player.indexOf('      if (!result || !isCurrentRequest())'), player.indexOf("      global.lx.gettingUrlId = ''"))
+  const reuse = player.slice(player.indexOf('  const canReuseUrl ='), player.indexOf('  if (playerState.playQuality !== globalDefaultQuality)'))
+  const badge = component.slice(component.indexOf('  const qualityBadge ='), component.indexOf('  const sourceKey ='))
+  const code = `
+    let lastResolvedUrl, lastResolvedMusicId, lastResolvedWasLocalMatch
+    let lastResolvedOnlineQuality, lastResolvedActualQuality
+    ${resolve}
+    exports.play = async () => { const result = await getResolvedUrl(); ${submit} }
+    exports.badge = () => { const playQuality = playerState.playQuality; ${badge} return qualityBadge.text }
+    exports.replayQuality = () => { ${reuse} return globalDefaultQuality }
+  `
+  const { outputText } = ts.transpileModule(code, { compilerOptions: { target: ts.ScriptTarget.ES2020 } })
+  const exports = {}
+  const playerState = { playQuality: 'hires' }
+  const playMusicInfo = {}
+  const musicInfo = { id: 'song' }
+  let resolved = { url: 'file:///music/audio.m4a', musicInfo }
+  runInNewContext(outputText, {
+    exports,
+    playerState,
+    playMusicInfo,
+    QUALITY_RANK: ['hires', '320k'],
+    QUALITY_BADGES: { hires: { text: 'Hi-Res' }, '320k': { text: 'HQ' } },
+    onlineQuality: undefined,
+    preferLocal: false,
+    isRefresh: false,
+    allowToggleSource: true,
+    isLoading: false,
+    isLocal: false,
+    musicInfo,
+    global: { lx: {} },
+    console: { log() {} },
+    isCurrentRequest: () => true,
+    resolveRelayMusic: async () => null,
+    getMusicPlayUrl: async () => resolved,
+    getPreferredQuality: () => 'hires',
+    playerAction: {
+      setPlayQuality: value => { playerState.playQuality = value },
+      setActualSource: (_, _matchedLocal, isFileQualityUnknown) => {
+        playMusicInfo.isFileQualityUnknown = isFileQualityUnknown
+      },
+    },
+  })
+  await exports.play()
+  assert.equal(exports.badge(), '未知')
+  assert.equal(playerState.playQuality, 'hires')
+  resolved = { ...resolved, actualQuality: '320k' }
+  await exports.play()
+  assert.equal(exports.badge(), 'HQ')
+  assert.equal(exports.replayQuality(), '320k')
 })

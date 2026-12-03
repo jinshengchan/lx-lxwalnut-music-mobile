@@ -65,7 +65,9 @@ export default memo(({ compact = false, qualityOnly = false }: { compact?: boole
       ? { text: t('player__matched_local'), type: 'grey' as BadgeType }
       : isLocal
         ? localQualityBadge
-        : QUALITY_BADGES[playQuality] || { text: 'Ciallo', type: 'sq' as BadgeType }
+        : playMusicInfo.isFileQualityUnknown
+          ? { text: '未知', type: 'grey' as BadgeType }
+          : QUALITY_BADGES[playQuality] || { text: 'Ciallo', type: 'sq' as BadgeType }
   const sourceKey = isWebDAV ? 'webdav' : playMusicInfo.actualSource || musicInfo?.source || ''
   const sourceLabel = SOURCE_LABELS[sourceKey] || sourceKey.toUpperCase()
   const sourceColor = SOURCE_COLORS[sourceKey] || '#888888'

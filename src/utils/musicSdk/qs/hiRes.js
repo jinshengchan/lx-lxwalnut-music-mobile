@@ -4,15 +4,10 @@ const WAVE_PCM_GUID = '0100000000001000800000aa00389b71'
 
 const isHiRes = (sampleRate, bitDepth) => sampleRate >= 48_000 && bitDepth >= 24 && bitDepth <= 32
 
-// Hi-Res 达标判定口径：
-// - 无损格式（flac / wav / alac 等能读到位深的）：沿用既有口径，
-//   sampleRate >= 48000 且 24 <= bitDepth <= 32。
-// - AAC（mp4a）没有位深概念，stsd 里的 sampleSize 恒写 16、不能当位深用，
-//   这类只看采样率：sampleRate > 44100 才算达标（48000 及以上过，44100 不过）。
+// Hi-Res 需要从无损音频头读到符合要求的采样率和位深。
 export const isHiResAudioFormat = (fmt) => {
-  if (!fmt || !Number.isFinite(fmt.sampleRate) || fmt.sampleRate <= 0) return false
-  if (fmt.bitDepth != null) return isHiRes(fmt.sampleRate, fmt.bitDepth)
-  return fmt.sampleRate > 44_100
+  return !!fmt && fmt.codec !== 'mp4a' && Number.isFinite(fmt.sampleRate) &&
+    isHiRes(fmt.sampleRate, fmt.bitDepth)
 }
 
 // 解析 FLAC STREAMINFO（位于 'fLaC' 后的第一个 metadata block）。
