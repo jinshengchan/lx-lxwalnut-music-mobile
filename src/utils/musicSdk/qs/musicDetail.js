@@ -503,8 +503,9 @@ const probeVerifiedClear = async (rows, type) => {
       typeof value === 'string' && /^https:\/\/(?:[a-z0-9-]+\.)*(?:ixigua|douyinvod|douyinstatic)\.com\//i.test(value)
     )
   })
+  const probeTimeout = type === 'master' ? 6000 : 2500
   for (const url of [...new Set(candidates)].slice(0, 2)) {
-    const probe = await probeAudioRange(url, playHeaders, 2500, true)
+    const probe = await probeAudioRange(url, playHeaders, probeTimeout, true)
     if (!probe?.hasBody || (probe.status !== 200 &&
         !(probe.status === 206 && /^bytes\s+0-/i.test(probe.headers.get('content-range') ?? '')))) continue
     const format = type === 'master'
@@ -701,6 +702,16 @@ export const fetchActualQualities = async (musicInfo) => {
   for (const [type, size] of Object.entries(sizes)) {
     const format = type === 'master' ? official?.original?.format : type === 'hires' ? official?.hires?.format : undefined
     result[type] = { size: size > 0 ? sizeFormate(size) : null, format }
+  }
+  // 单档探头偶尔失败（如母带 WAV 探头超时）会让本次结果缺档，但这档此前
+  // 已验证过——把缓存里有、本次缺失的档位补回来；本次查到的新值优先，不覆盖。
+  const cached = actualQualitiesCache.get(trackId)
+  if (cached) {
+    const mergedTiers = Object.keys(cached).filter((type) => !(type in result))
+    for (const type of mergedTiers) result[type] = cached[type]
+    if (mergedTiers.length) {
+      log.warn(`actual_qualities source=qs track_id=${trackId} action=merge_cache tiers=${mergedTiers.join(',')}`)
+    }
   }
   if (actualQualitiesCache.size >= CACHE_MAX) actualQualitiesCache.clear()
   actualQualitiesCache.set(trackId, result)

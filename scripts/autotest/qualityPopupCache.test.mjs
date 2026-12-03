@@ -103,6 +103,44 @@ test('queried-but-empty returns {} and does not poison the cache', async () => {
   assert.equal(await fetchActualQualities({ trackId: 't2' }), null)
 })
 
+test('re-query that drops master (probe failed) merges it back from cache', async () => {
+  let masterProbeOk = true
+  const fetchActualQualities = loadFetchActualQualities({
+    fetchOfficialSizes: async () => masterProbeOk
+      ? { sizes: { master: 41543742, '320k': 7600000 }, original: { format: 'wav' }, hires: null }
+      : { sizes: { '320k': 7600000 }, original: null, hires: null },
+    fetchSeoTrack: async () => ({ sizes: {} }),
+  })
+  const first = await fetchActualQualities({ trackId: 't3' })
+  assert.deepEqual(Object.keys(first).sort(), ['320k', 'master'])
+  masterProbeOk = false
+  const second = await fetchActualQualities({ trackId: 't3' })
+  assert.deepEqual(Object.keys(second).sort(), ['320k', 'master'], 'verified master must survive a re-query that drops it')
+  assert.deepEqual(second.master, first.master, 'master must come from the cached verified entry')
+  assert.deepEqual(second['320k'], first['320k'])
+})
+
+test('cache merge keeps fresh values and only fills in missing tiers', async () => {
+  let round = 1
+  const fetchActualQualities = loadFetchActualQualities({
+    fetchOfficialSizes: async () => round === 1
+      ? { sizes: { master: 41543742, '320k': 7600000 }, original: { format: 'wav' }, hires: null }
+      : { sizes: { '320k': 8000000 }, original: null, hires: null },
+    fetchSeoTrack: async () => ({ sizes: {} }),
+  })
+  await fetchActualQualities({ trackId: 't4' })
+  round = 2
+  const second = await fetchActualQualities({ trackId: 't4' })
+  assert.equal(second['320k'].size, '8000000', 'fresh size must win over the cached one')
+  assert.equal(second.master.size, '41543742', 'missing master must be filled from cache')
+})
+
+test('master probe timeout is relaxed to 6000ms, other tiers stay at 2500ms', () => {
+  const detail = read('src/utils/musicSdk/qs/musicDetail.js')
+  assert.match(detail, /type === 'master' \? 6000 : 2500/)
+  assert.match(detail, /probeAudioRange\(url, playHeaders, probeTimeout, true\)/)
+})
+
 test('popup separates query failure (with retry) from checked-but-empty', () => {
   const popup = read('src/screens/PlayDetail/components/QualitySelectPopup.tsx')
   assert.match(popup, /values === null/)
