@@ -767,8 +767,15 @@ export const setMusicUrl = (
     .catch((error: unknown) => {
       if (!isCurrentRequest()) return
       if (onlineQuality != null) {
-        setStatusText('')
-        toast(global.i18n.t('player__online_quality_failed'))
+        // 手动精确选档走到这里，说明所选档位最终没拿到可用音轨：
+        // qs 给明确的「该音质不可用」，不要只报通用的切换失败。
+        if (originalMusicInfo.source === 'qs') {
+          setStatusText('该音质不可用')
+          toast('该音质不可用')
+        } else {
+          setStatusText('')
+          toast(global.i18n.t('player__online_quality_failed'))
+        }
         return
       }
       const message = error instanceof Error ? error.message : String(error)

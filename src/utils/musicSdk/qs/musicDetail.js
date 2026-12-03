@@ -3,7 +3,7 @@ import { httpFetch } from '../../request'
 import { sizeFormate } from '../../index'
 import { getConfiguredUserApiId } from '@/core/userApi'
 import { probeAudioRange } from '@/utils/urlProbe'
-import { hasPcmWavHeader, readHiResFormat } from './hiRes'
+import { hasPcmWavHeader, readAudioFormat, readHiResFormat, isHiResAudioFormat } from './hiRes'
 import { searchLog } from '@/utils/searchLog'
 import { decryptQsUrl, resolveKey, decryptAudioAsync } from '@/utils/qsCencDecrypt'
 
@@ -266,7 +266,9 @@ const downloadAndDecrypt = async (encUrl, spadeA, ext, headers) => {
     )
     await RNFetchBlob.fs.writeFile(decPath, Buffer.from(result.buffer).toString('base64'), 'base64')
     await RNFetchBlob.fs.unlink(encPath).catch(() => {})
-    return { url: `file://${decPath}`, ext: result.extension }
+    // 带上解密产物前 16KB，供 hires 按解密后实际参数验档（见 getMusicUrl 的 hires 分支）
+    const prefixBase64 = Buffer.from(result.buffer.slice(0, 16384)).toString('base64')
+    return { url: `file://${decPath}`, ext: result.extension, prefixBase64 }
   } catch (err) {
     await RNFetchBlob.fs.unlink(encPath).catch(() => {})
     await RNFetchBlob.fs.unlink(decPath).catch(() => {})
@@ -286,7 +288,10 @@ export const getMusicUrl = (songInfo, type) => {
     } else if (type === 'hires') {
       const result = await fetchOfficialSizes(trackId).catch(() => null)
       if (result?.hires) return { url: result.hires.url, type, headers: { ...playHeaders } }
-      throw new Error('汽水音乐没有可验证的 Hi-Res 音轨')
+      // 查不到可验证的明文 Hi-Res 不再直接抛错：回落到下面的 fplay 流程选 hi_res 档，
+      // 拿到音轨后按实际参数验（明文探头、加密档解密后读头），达标报 hires、
+      // 不达标降标 320k 照常返回播放——解码成功不等于 Hi-Res 规格，
+      // 但也不因为规格不符就把能播的音轨扔掉。
     }
 
     let picked = null
@@ -317,8 +322,17 @@ export const getMusicUrl = (songInfo, type) => {
     const encUrl = decryptQsUrl(encRaw, keySeed)
     if (!encUrl.startsWith('http')) throw new Error('汽水音乐播放地址解密失败')
 
-    // 明文档：直接返回直链
+    // 明文档：直接返回直链；hires 先探头按实际参数验档，不达标降标 320k
     if (isPlain(meta)) {
+      if (type === 'hires') {
+        const probe = await probeAudioRange(encUrl, playHeaders, 2500, true).catch(() => null)
+        const fmt = probe?.prefixBase64 ? readAudioFormat(probe.prefixBase64) : undefined
+        const verified = isHiResAudioFormat(fmt)
+        log.warn(
+          `hires_verify source=qs track_id=${trackId} stage=plain codec=${fmt?.codec || 'unknown'} sample_rate=${fmt?.sampleRate || 0} result=${verified ? 'hires' : 'downgrade_320k'}`
+        )
+        return { url: encUrl, type: verified ? 'hires' : '320k', headers: { ...playHeaders } }
+      }
       return { url: encUrl, type, headers: { ...playHeaders } }
     }
 
@@ -328,6 +342,15 @@ export const getMusicUrl = (songInfo, type) => {
     const ext = meta.vtype === 'flac' ? 'flac' : 'm4a'
     const decrypted = await downloadAndDecrypt(encUrl, spadeA, ext, playHeaders)
     log.warn(`cenc_decrypted source=qs track_id=${trackId} quality=${type} ext=${decrypted.ext}`)
+    if (type === 'hires') {
+      // 解密后读产物文件头验实际参数：达标才报 hires，不达标降标 320k（音轨照常返回）
+      const fmt = decrypted.prefixBase64 ? readAudioFormat(decrypted.prefixBase64) : undefined
+      const verified = isHiResAudioFormat(fmt)
+      log.warn(
+        `hires_verify source=qs track_id=${trackId} stage=cenc codec=${fmt?.codec || 'unknown'} sample_rate=${fmt?.sampleRate || 0} result=${verified ? 'hires' : 'downgrade_320k'}`
+      )
+      return { url: decrypted.url, type: verified ? 'hires' : '320k', headers: { ...playHeaders } }
+    }
     return { url: decrypted.url, type, headers: { ...playHeaders } }
   })().catch((err) => {
     log.error(`load_url_failed source=qs stage=get_music_url reason=${err?.message || 'unknown'}`)
