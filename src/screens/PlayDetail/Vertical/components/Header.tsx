@@ -13,7 +13,7 @@ import { HEADER_HEIGHT as _HEADER_HEIGHT, NAV_SHEAR_NATIVE_IDS } from '@/config/
 import commonState from '@/store/common/state'
 import SettingPopup, { type SettingPopupType } from '../../components/SettingPopup'
 import { useStatusbarHeight } from '@/store/common/hook'
-import Btn from './Btn'
+import Btn, { ImmersiveEntryButton } from './Btn'
 import Marquee from './Marquee'
 import StatusBar from '@/components/common/StatusBar'
 import { handleShowArtistDetail } from '@/components/OnlineList/listAction'
@@ -116,7 +116,7 @@ const Title = () => {
   )
 }
 
-const HeaderOld = memo(({ pageIndex }: { pageIndex?: number }) => {
+const HeaderOld = memo(({ onEnterImmersive }: { onEnterImmersive?: () => void }) => {
   const popupRef = useRef<SettingPopupType>(null)
   const statusBarHeight = useStatusbarHeight()
   const { isPlayingMatchedLocal, musicInfo, listId } = usePlayMusicInfo()
@@ -139,6 +139,7 @@ const HeaderOld = memo(({ pageIndex }: { pageIndex?: number }) => {
       <StatusBar />
       <View style={styles.containerOld}>
         <Btn icon="chevron-left" onPress={back} />
+        {onEnterImmersive && <ImmersiveEntryButton onPress={onEnterImmersive} />}
         <Title />
         {showQuality ? (
           <View style={styles.quality}>
@@ -157,15 +158,17 @@ export default memo(
     isNewUI,
     pageIndex,
     pageCount,
+    onEnterImmersive,
   }: {
     isNewUI: boolean
     pageIndex?: number
     pageCount?: 2 | 3
+    onEnterImmersive?: () => void
   }) => {
     return isNewUI ? (
-      <HeaderNew pageIndex={pageIndex} pageCount={pageCount} />
+      <HeaderNew pageIndex={pageIndex} pageCount={pageCount} onEnterImmersive={onEnterImmersive} />
     ) : (
-      <HeaderOld pageIndex={pageIndex} />
+      <HeaderOld onEnterImmersive={onEnterImmersive} />
     )
   }
 )
