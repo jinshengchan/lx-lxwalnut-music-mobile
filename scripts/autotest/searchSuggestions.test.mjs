@@ -109,9 +109,21 @@ test('search page submits only explicit selections and filters rerun only the la
       getSearchHistory: async () => historyList,
       addHistoryWord: async (word) => historyList.push(word),
     },
-    '@/utils/musicSdk/kw/tipSearch': {
-      search: async (word) => { suggestionQueries.push(word); return [word + '的歌'] },
-      cancelTipSearch() {},
+    '@/utils/musicSdk': {
+      kw: { tipSearch: {
+        search: async (word) => {
+          suggestionQueries.push(['kw', word])
+          return suggestionQueries.length === 1 ? [] : [word + '的歌']
+        },
+        cancelTipSearch() {},
+      } },
+      tx: { tipSearch: {
+        search: async (word) => { suggestionQueries.push(['tx', word]); return [word + '的企鹅歌'] },
+        cancelTipSearch() {},
+      } },
+      wy: {},
+      kg: {},
+      bilibili: {},
     },
     '@/utils/tools': { createStyle: (styles) => styles },
     '@/utils/pixelRatio': { setSpText: (size) => size },
@@ -159,11 +171,12 @@ test('search page submits only explicit selections and filters rerun only the la
   input().onChangeText('你')
   render()
   await drainTimers()
-  assert.deepEqual(suggestionQueries, ['你'])
+  assert.deepEqual(suggestionQueries, [['kw', '你'], ['tx', '你']])
   assert.deepEqual(queries, [])
   selectChip('酷我')
   render()
   assert.deepEqual(queries, [])
+  await drainTimers()
   const suggestion = find(render(), ({ type, props }) => type === 'TouchableOpacity' &&
     props.children?.[1]?.props?.children === '你的歌')
   suggestion.props.onPress()

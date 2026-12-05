@@ -1,9 +1,7 @@
 import { useRef, useImperativeHandle, forwardRef, useState, useEffect } from 'react'
 import Text from '@/components/common/Text'
 import { Keyboard, TouchableOpacity, View } from 'react-native'
-import SubPanel, {
-  type SubPanelType,
-} from '@/screens/PlayDetail/components/SettingPopup/components/SubPanel'
+import ConfirmAlert, { type ConfirmAlertType } from '@/components/common/ConfirmAlert'
 import { useSurface, useTheme } from '@/store/theme/hook'
 import Input from '@/components/common/Input'
 import { createStyle, toast } from '@/utils/tools'
@@ -127,7 +125,7 @@ interface TimeoutExitEditModalProps {
 
 export default forwardRef<TimeoutExitEditModalType, TimeoutExitEditModalProps>(
   ({ timeInfo }, ref) => {
-    const subPanelRef = useRef<SubPanelType>(null)
+    const alertRef = useRef<ConfirmAlertType>(null)
     const [minutes, setMinutes] = useState('')
     const t = useI18n()
     const theme = useTheme()
@@ -137,7 +135,7 @@ export default forwardRef<TimeoutExitEditModalType, TimeoutExitEditModalProps>(
     useImperativeHandle(ref, () => ({
       show() {
         setMinutes(settingState.setting['player.timeoutExit'] || '')
-        subPanelRef.current?.show()
+        alertRef.current?.setVisible(true)
       },
     }))
 
@@ -167,12 +165,19 @@ export default forwardRef<TimeoutExitEditModalType, TimeoutExitEditModalProps>(
       toast(t('timeout_exit_tip_on', { time: formatTime(getTimeoutExitTime()) }))
       updateSetting({ 'player.timeoutExit': String(time) })
       Keyboard.dismiss()
-      subPanelRef.current?.hide?.()
+      alertRef.current?.setVisible(false)
     }
 
     return (
-      <SubPanel ref={subPanelRef} title={t('timeout_exit_title')} height={340} keyboardAware>
-        <View style={{ paddingHorizontal: 16 }}>
+      <ConfirmAlert
+        ref={alertRef}
+        title={t('timeout_exit_title')}
+        cancelText={timeInfo.cancelText}
+        confirmText={timeInfo.confirmText}
+        onCancel={handleCancel}
+        onConfirm={handleConfirm}
+      >
+        <View>
           <Status />
           <View style={styles.inputContent}>
             <Input
@@ -203,38 +208,8 @@ export default forwardRef<TimeoutExitEditModalType, TimeoutExitEditModalProps>(
             })}
           </View>
           <Setting />
-          <View style={styles.btnRow}>
-            {timeInfo.cancelText ? (
-              <TouchableOpacity
-                activeOpacity={0.7}
-                onPress={handleCancel}
-                style={[
-                  styles.btn,
-                  { backgroundColor: surface.surface, borderColor: surface.border },
-                ]}
-              >
-                <Text size={13} color={theme['c-primary']}>
-                  {timeInfo.cancelText}
-                </Text>
-              </TouchableOpacity>
-            ) : null}
-            {timeInfo.confirmText ? (
-              <TouchableOpacity
-                activeOpacity={0.7}
-                onPress={handleConfirm}
-                style={[
-                  styles.btn,
-                  { backgroundColor: theme['c-primary'], borderColor: theme['c-primary'] },
-                ]}
-              >
-                <Text size={13} color={theme['c-on-primary']}>
-                  {timeInfo.confirmText}
-                </Text>
-              </TouchableOpacity>
-            ) : null}
-          </View>
         </View>
-      </SubPanel>
+      </ConfirmAlert>
     )
   }
 )
@@ -268,13 +243,6 @@ const styles = createStyle({
     marginVertical: 10,
   },
 
-  btnRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'center',
-    gap: 8,
-    marginTop: 16,
-  },
   btn: {
     paddingHorizontal: 14,
     paddingVertical: 8,

@@ -26,7 +26,7 @@ import {
 } from '@/core/search/search'
 import { startMusicRecognition } from '@/core/musicRecognition'
 import { getList as getHotSearchList } from '@/core/hotSearch'
-import tipSearch from '@/utils/musicSdk/kw/tipSearch'
+import musicSdk from '@/utils/musicSdk'
 
 import { createStyle } from '@/utils/tools'
 import { setSpText } from '@/utils/pixelRatio'
@@ -82,6 +82,13 @@ const RANK_COLOR = SEARCH.board.rankColor
 const SEARCH_TYPES: SearchType[] = ['music', 'singer', 'songlist', 'album', 'mv']
 
 type PlatformId = LX.OnlineSource | 'bilibili' | 'qs'
+const TIP_SEARCH: Partial<Record<PlatformId, Pick<typeof musicSdk.kw.tipSearch, 'search' | 'cancelTipSearch'>>> = {
+  kw: musicSdk.kw.tipSearch,
+  tx: musicSdk.tx.tipSearch,
+  wy: musicSdk.wy.tipSearch,
+  kg: musicSdk.kg.tipSearch,
+  bilibili: musicSdk.bilibili.tipSearch,
+}
 
 interface PlatformOption {
   id: PlatformId
@@ -275,43 +282,53 @@ const SearchPage = memo(() => {
   const [hotError, setHotError] = useState(false)
   const [history, setHistory] = useState<string[]>([])
   const [searchFocused, setSearchFocused] = useState(false)
-  const [suggestions, setSuggestions] = useState<{ query: string; words: string[] } | null>(null)
+  const [suggestions, setSuggestions] = useState<{ query: string; source: PlatformId; words: string[] } | null>(null)
 
   const onlineVisibility = useSettingValue('online.platformVisibility')
   const isShowHotSearch = useSettingValue('search.isShowHotSearch')
   const isShowHistorySearch = useSettingValue('search.isShowHistorySearch')
   const query = keyword.trim()
-  const canFetchSuggestions = isOnlinePlatformVisible('kw', 'search')
+  const kuwoTip = isOnlinePlatformVisible('kw', 'search') ? TIP_SEARCH.kw : undefined
+  const sourceTip = isOnlinePlatformVisible(source, 'search') ? TIP_SEARCH[source] : undefined
+  const primaryTip = kuwoTip ?? sourceTip
+  const fallbackTip = sourceTip === primaryTip ? undefined : sourceTip
 
   useEffect(() => {
-    if (!searchFocused || !query || !canFetchSuggestions) return
+    if (!searchFocused || !query || !primaryTip) return
     let active = true
-    let requested = false
+    let request = primaryTip
+    let started = false
+    const fetchWords = async () => {
+      started = true
+      let words = await request.search(query).catch(() => [])
+      if (!active) return
+      if (words.length === 0 && fallbackTip) {
+        request = fallbackTip
+        words = await request.search(query).catch(() => [])
+      }
+      if (active) setSuggestions({ query, source, words })
+    }
     const timer = setTimeout(() => {
-      requested = true
-      void tipSearch.search(query).then((words: string[]) => {
-        if (active) setSuggestions({ query, words })
-      }).catch(() => {
-        if (active) setSuggestions({ query, words: [] })
-      })
+      void fetchWords()
     }, SUGGESTION_DEBOUNCE_MS)
     return () => {
       active = false
       clearTimeout(timer)
-      if (requested) tipSearch.cancelTipSearch()
+      if (started) request.cancelTipSearch()
     }
-  }, [searchFocused, query, canFetchSuggestions])
+  }, [searchFocused, query, source, primaryTip, fallbackTip])
 
   const suggestionWords = useMemo(() => {
     if (!searchFocused || !query) return []
-    const remote = canFetchSuggestions && suggestions?.query === query ? suggestions.words : []
+    const remote = primaryTip && suggestions?.query === query && suggestions.source === source
+      ? suggestions.words : []
     const match = query.toLowerCase()
     const local = [
       ...(isShowHistorySearch ? history : []),
       ...(isShowHotSearch ? hotWords : []),
     ].filter((word) => word.toLowerCase().includes(match))
     return [...new Set([...remote, ...local])].slice(0, SUGGESTION_LIMIT)
-  }, [searchFocused, query, canFetchSuggestions, suggestions, isShowHistorySearch, history, isShowHotSearch, hotWords])
+  }, [searchFocused, query, source, primaryTip, suggestions, isShowHistorySearch, history, isShowHotSearch, hotWords])
   const availableSources = useMemo(() => {
     const runtime = runtimeSources().filter((id) => isOnlinePlatformVisible(id, 'search'))
     return (id: PlatformId) => runtime.includes(id)
