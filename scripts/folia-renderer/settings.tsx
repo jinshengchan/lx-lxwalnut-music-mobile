@@ -20,6 +20,7 @@ import { FOLIA_MODES, isFoliaExternalPage, type FoliaMode } from './playback';
 import { defaultTypography, getFoliaBackground, getFoliaSettings, readFoliaTypographyBackup, saveFoliaTypography, selectFoliaGyro, settingsChannel, syncFoliaSong, type PlaybackDetails, useFoliaTypography } from './preferences';
 import { createFoliaTypographyBackup, foliaFontFallbacks, FOLIA_MV_RESOLUTIONS, type FoliaSubtitleContent } from './typography';
 import { useFoliaAssets } from './assets';
+import { setJizuraExtraEffects, useJizuraExtraEffects } from './jizuraPreference';
 import './settings.css';
 
 type SettingsState = { mode: 'native' | FoliaMode; random: boolean; pool: FoliaMode[]; isDaylight: boolean; translation: boolean; romanization: boolean };
@@ -70,6 +71,7 @@ const subtitleOptions: Record<FoliaSubtitleContent, string> = {
 };
 
 export default function Settings() {
+    const jizuraExtraEffects = useJizuraExtraEffects();
     const [state, setState] = useState<SettingsState>();
     const [tab, setTab] = useState<typeof tabs[number]>('样式');
     const settings = useVisualizerSettingsStore();
@@ -189,6 +191,7 @@ export default function Settings() {
                     break;
                 }
                 updateText({ intensity: defaultTypography.intensity });
+                if (mode === 'kinetic') setJizuraExtraEffects(false);
                 if (tuner?.settingsResetterKey) actions[tuner.settingsResetterKey]?.();
                 if (mode === 'classic') post({ type: 'settings-classic-rotation', enabled: useVisualizerSettingsStore.getState().classicTuning.enableWordRotation });
                 break;
@@ -237,6 +240,7 @@ export default function Settings() {
                         setPool(pool);
                     }} />)}
                 </details>}
+                {mode === 'kinetic' && <Toggle label="新版动效（实验）" checked={jizuraExtraEffects} change={setJizuraExtraEffects} />}
                 {mode === 'machi' && <button type="button" className="lx-action" onClick={() => {
                     const channel = new BroadcastChannel(settingsChannel);
                     channel.postMessage('machi-camera');

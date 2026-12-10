@@ -2,11 +2,12 @@ import { execFileSync } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { prepareJizuraExtra } from './jizuraBuild.mjs'
 
 const revision = 'fe2f2a86a1ffba669f3964555550beacb9bb0140'
 const script = dirname(fileURLToPath(import.meta.url))
 const lx = resolve(script, '../..')
-if (!process.argv[2]) throw new Error('Usage: node scripts/folia-renderer/build.mjs <Folia source directory>')
+if (!process.argv[2] || !process.argv[3]) throw new Error('Usage: node scripts/folia-renderer/build.mjs <Folia source directory> <JIZURA source directory>')
 const folia = resolve(process.argv[2])
 if (existsSync(join(folia, '.git'))) {
   const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: folia, encoding: 'utf8' }).trim()
@@ -21,7 +22,7 @@ const entry = join(folia, 'lx-folia')
 const publicDir = join(entry, 'public')
 mkdirSync(join(publicDir, 'jizura'), { recursive: true })
 mkdirSync(join(publicDir, 'fonts'), { recursive: true })
-for (const file of ['index.html', 'main.tsx', 'preferences.ts', 'settings.tsx', 'settings.css', 'assets.ts', 'useClassicViewportFit.ts', 'vite.config.ts']) {
+for (const file of ['index.html', 'main.tsx', 'preferences.ts', 'settings.tsx', 'settings.css', 'assets.ts', 'useClassicViewportFit.ts', 'vite.config.ts', 'jizuraBuild.mjs', 'jizuraPreference.ts']) {
   copyFileSync(join(script, file), join(entry, file))
 }
 copyFileSync(join(lx, 'src/screens/PlayDetail/folia/playback.ts'), join(entry, 'playback.ts'))
@@ -40,11 +41,14 @@ if (!fontDownload.test(renderPage)) throw new Error('Folia PV font loading code 
 const pvHead = `<head>
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data: blob:; connect-src 'self'; base-uri 'none'; form-action 'none'">
 <style>@font-face{font-family:Inter;src:url('/fonts/InterVariable.woff2') format('woff2');font-weight:100 900;font-display:swap}</style>`
-writeFileSync(join(publicDir, 'jizura/render.html'), renderPage.replace('<head>', pvHead).replace(fontDownload, ''))
+const render = renderPage.replace('<head>', pvHead).replace(fontDownload, '')
+writeFileSync(join(publicDir, 'jizura/render.html'), render)
 const editorPage = readFileSync(join(folia, 'public/jizura/editor.html'), 'utf8')
 const editorHead = `<head>
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' data: blob:; worker-src 'self' blob:; base-uri 'none'; form-action 'none'">`
-writeFileSync(join(publicDir, 'jizura/editor.html'), editorPage.replace('<head>', editorHead))
+const editor = editorPage.replace('<head>', editorHead)
+writeFileSync(join(publicDir, 'jizura/editor.html'), editor)
+prepareJizuraExtra({ source: resolve(process.argv[3]), dest: join(publicDir, 'jizura'), editor, render })
 copyFileSync(join(folia, 'LICENSE'), join(publicDir, 'LICENSE-Folia.txt'))
 writeFileSync(join(publicDir, 'FOLIA-SOURCE.txt'), `https://github.com/Folia-CE/folia-sonnet/tree/${revision}\n`)
 

@@ -37,16 +37,24 @@ jobs:
           ref: fe2f2a86a1ffba669f3964555550beacb9bb0140
           path: folia-sonnet
 
+      - name: Check out JIZURA effects (pinned)
+        uses: actions/checkout@v4
+        with:
+          repository: 852wa/JIZURA
+          ref: 46a33b7efda08eab72c14e458394f6350959a798
+          path: jizura-source
+          persist-credentials: false
+
       - name: Build Folia offline assets
         shell: bash
         run: |
           cd folia-sonnet
           npm ci --ignore-scripts
           cd ..
-          node scripts/folia-renderer/build.mjs folia-sonnet
+          node scripts/folia-renderer/build.mjs folia-sonnet jizura-source
           test -f .tmp/folia-assets/folia/index.html
           du -sh .tmp/folia-assets
-          rm -rf folia-sonnet
+          rm -rf folia-sonnet jizura-source
 
       - name: Setup Env
         uses: ./.github/actions/setup

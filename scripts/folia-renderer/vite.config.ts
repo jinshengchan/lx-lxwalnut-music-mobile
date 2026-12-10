@@ -1,4 +1,5 @@
-import { resolve } from 'node:path';
+import { basename, resolve } from 'node:path';
+import { adaptKineticSource } from './jizuraBuild.mjs';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { commandPinyinPlugin } from '../dev/pinyin/commandPinyinPlugin.mjs';
@@ -19,6 +20,9 @@ export default defineConfig({
             name: 'lx-folia-renderer-adapters',
             enforce: 'pre',
             transform(code, id) {
+                if (/\/visualizer\/kinetic\/(?:VisualizerKinetic\.tsx|KineticEditorOverlay\.tsx|kineticProjectMemory\.ts)$/.test(id)) {
+                    return adaptKineticSource(code, basename(id));
+                }
                 if (id.endsWith('/visualizer/diorama/VisualizerDiorama.tsx')) {
                     const fiber = "import { Canvas, useFrame } from '@react-three/fiber';";
                     const firstFrame = 'const FirstFrame: React.FC<{ onDrawn: () => void }> = ({ onDrawn }) => {';
