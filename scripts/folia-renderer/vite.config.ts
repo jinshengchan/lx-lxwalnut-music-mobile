@@ -1,5 +1,6 @@
 import { basename, resolve } from 'node:path';
 import { adaptKineticSource } from './jizuraBuild.mjs';
+import { foliaAndroidStylesPlugin } from './foliaAndroidStyles.mjs';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { commandPinyinPlugin } from '../dev/pinyin/commandPinyinPlugin.mjs';
@@ -15,6 +16,7 @@ export default defineConfig({
     build: { rollupOptions: { input: resolve('lx-folia/index.html') } },
     resolve: { alias: { '@': resolve('src') } },
     plugins: [
+        foliaAndroidStylesPlugin(),
         commandPinyinPlugin(), traditionalLocalePlugin(), icuFoliaDataPlugin(), nebbiaStrokesPlugin(),
         {
             name: 'lx-folia-renderer-adapters',
