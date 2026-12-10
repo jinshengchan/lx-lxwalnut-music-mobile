@@ -205,6 +205,61 @@ export function resolveFoliaEdgeTones(
   return previous && tones.every((tone, index) => tone === previous[index]) ? previous : tones
 }
 
+// Only sample in a frame (while the presented WebGL buffer is readable). The
+// longer final retries allow asynchronous covers/canvases to finish loading;
+// even a continuously animated or unreadable surface cannot poll indefinitely.
+type EdgeTone = string | FoliaEdgeTones
+const edgeRetryMs = [450, 1100, 1100, 1500, 2000]
+
+function edgeToneClose(a: EdgeTone, b: EdgeTone) {
+  const xs = typeof a === 'string' ? [a] : a
+  const ys = typeof b === 'string' ? [b] : b
+  return xs.length === ys.length && xs.every((x, i) =>
+    [1, 3, 5].every(offset => Math.abs(
+      parseInt(x.slice(offset, offset + 2), 16) - parseInt(ys[i].slice(offset, offset + 2), 16)
+    ) <= 3)
+  )
+}
+
+export function createFoliaEdgeSampleBurst(read: () => EdgeTone | null, schedule: {
+  frame: (cb: () => void) => number
+  cancelFrame: (handle: number) => void
+  delay: (cb: () => void, ms: number) => number
+  cancelDelay: (handle: number) => void
+}) {
+  let timer: number | undefined
+  let frame: number | undefined
+
+  function cancel() {
+    if (timer !== undefined) schedule.cancelDelay(timer)
+    if (frame !== undefined) schedule.cancelFrame(frame)
+    timer = frame = undefined
+  }
+
+  function restart(debounceMs = 0) {
+    cancel()
+    let count = 0
+    let stable = 0
+    let anchor: EdgeTone | null = null
+    function probe() {
+      frame = undefined
+      const next = read()
+      if (next !== null && anchor !== null && edgeToneClose(anchor, next)) stable++
+      else { anchor = next; stable = next === null ? 0 : 1 }
+      count++
+      if (stable >= 3 || count > edgeRetryMs.length) return
+      timer = schedule.delay(queueFrame, edgeRetryMs[count - 1])
+    }
+    function queueFrame() {
+      timer = undefined
+      frame = schedule.frame(probe)
+    }
+    if (debounceMs) timer = schedule.delay(queueFrame, debounceMs)
+    else queueFrame()
+  }
+  return { restart, cancel }
+}
+
 export function findFoliaLine(lines: FoliaLine[], seconds: number) {
   let lo = 0
   let hi = lines.length

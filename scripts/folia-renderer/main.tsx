@@ -26,7 +26,7 @@ import { buildBuiltinDualTheme } from '../src/hooks/themeControllerState';
 import { useBridgedAudio } from '../src/entries/useWallpaperBridgedAudio';
 import '../src/index.css';
 import {
-    createFoliaClock, findFoliaLine, isFoliaExternalPage, resolveFoliaEdgeTones, resolveFoliaSampledTone,
+    createFoliaClock, createFoliaEdgeSampleBurst, findFoliaLine, isFoliaExternalPage, resolveFoliaEdgeTones, resolveFoliaSampledTone,
     type FoliaEdgeTones, type FoliaMessage, type FoliaSong,
 } from './playback';
 
@@ -329,7 +329,7 @@ function FoliaView() {
         ?? theme.backgroundColor;
     useEffect(() => {
         setSampledTone(null);
-    }, [blendEdges, isDaylight, songMode, background.mode]);
+    }, [blendEdges, isDaylight, songMode, background.mode, song?.trackId, song?.cover]);
     useEffect(() => {
         if (!blendEdges || !foreground) return;
         const sampleLeftEdge = blendEdges === 'left';
@@ -339,45 +339,60 @@ function FoliaView() {
         sample.height = sampleLeftEdge ? 9 : 8;
         const context = sample.getContext('2d', { willReadFrequently: true });
         if (!context) return;
-        let timer: number;
-        let frame: number;
-        const read = () => {
-            if (!document.hidden) {
-                const stage = stageRef.current;
-                const backdrop = stage?.querySelector<HTMLCanvasElement>('[data-lx-folia-backdrop] canvas');
-                // Some styles draw their scene in their own full-size canvas. Skip smaller overlays such as the spectrum.
-                const scene = sampleLeftEdge && !backdrop
-                    ? stage?.querySelector<HTMLCanvasElement>(`[data-visualizer-style="${songMode}"] canvas`) : null;
-                const fullScene = scene && stage && scene.clientWidth >= stage.clientWidth && scene.clientHeight >= stage.clientHeight;
-                const source = backdrop ?? (fullScene ? scene : null);
-                if (source?.width && source.height) {
-                    try {
-                        context.clearRect(0, 0, sample.width, sample.height);
-                        const sourceWidth = sampleLeftEdge ? Math.max(1, Math.round(source.width * 0.08)) : source.width;
-                        context.drawImage(source, 0, 0, sourceWidth, source.height, 0, 0, sample.width, sample.height);
-                        const pixels = context.getImageData(0, 0, sample.width, sample.height).data;
-                        setSampledTone(previous => {
-                            if (sampleLeftEdge) return resolveFoliaEdgeTones(pixels, isDaylight, fallbackTone,
-                                typeof previous === 'string' ? null : previous);
-                            const oldTone = typeof previous === 'string' ? previous : null;
-                            return resolveFoliaSampledTone(pixels, isDaylight, oldTone) ?? oldTone;
-                        });
-                    } catch {
-                        // Reset the scratch canvas after a read error so a later cover can be sampled.
-                        sample.width = 8;
-                        setSampledTone(null);
-                    }
-                }
+        const stage = stageRef.current;
+        if (!stage) return;
+        const read = (): string | FoliaEdgeTones | null => {
+            if (document.hidden) return null;
+            const backdrop = stage.querySelector<HTMLCanvasElement>('[data-lx-folia-backdrop] canvas');
+            // A style may own its full-size scene; never sample a smaller overlay such as the spectrum.
+            const scene = sampleLeftEdge && !backdrop
+                ? stage.querySelector<HTMLCanvasElement>(`[data-visualizer-style="${songMode}"] canvas`) : null;
+            const fullScene = scene && scene.clientWidth >= stage.clientWidth && scene.clientHeight >= stage.clientHeight;
+            const source = backdrop ?? (fullScene ? scene : null);
+            if (!source?.width || !source.height) return null;
+            try {
+                context.clearRect(0, 0, sample.width, sample.height);
+                const sourceWidth = sampleLeftEdge ? Math.max(1, Math.round(source.width * 0.08)) : source.width;
+                context.drawImage(source, 0, 0, sourceWidth, source.height, 0, 0, sample.width, sample.height);
+                const pixels = context.getImageData(0, 0, sample.width, sample.height).data;
+                // Judge stability using the unsmoothed sample, not the previous tone returned for empty pixels.
+                const raw = sampleLeftEdge ? resolveFoliaEdgeTones(pixels, isDaylight, fallbackTone)
+                    : resolveFoliaSampledTone(pixels, isDaylight);
+                if (raw !== null) setSampledTone(previous => sampleLeftEdge
+                    ? resolveFoliaEdgeTones(pixels, isDaylight, fallbackTone, typeof previous === 'string' ? null : previous)
+                    : resolveFoliaSampledTone(pixels, isDaylight, typeof previous === 'string' ? previous : null));
+                return raw;
+            } catch {
+                sample.width = 8; // reset tainted scratch surface; bounded retries handle transient read failures
+                return null;
             }
-            timer = window.setTimeout(() => { frame = requestAnimationFrame(read); }, playing ? 900 : 2400);
         };
-        // Sample in a frame, before the WebGL drawing buffer can be cleared for presentation.
-        frame = requestAnimationFrame(read);
+        const burst = createFoliaEdgeSampleBurst(read, {
+            frame: cb => window.requestAnimationFrame(cb), cancelFrame: id => window.cancelAnimationFrame(id),
+            delay: (cb, ms) => window.setTimeout(cb, ms), cancelDelay: id => window.clearTimeout(id),
+        });
+        const refresh = () => { if (!document.hidden) burst.restart(150); };
+        const onVisibility = () => { if (document.hidden) burst.cancel(); else burst.restart(); };
+        // ResizeObserver also covers changes to the lyric pane with unchanged screen orientation.
+        let width = stage.clientWidth, height = stage.clientHeight;
+        const onResize = () => {
+            if (width === stage.clientWidth && height === stage.clientHeight) return;
+            width = stage.clientWidth; height = stage.clientHeight;
+            refresh();
+        };
+        const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(onResize);
+        observer?.observe(stage);
+        window.addEventListener('resize', onResize);
+        document.addEventListener('visibilitychange', onVisibility);
+        onVisibility();
         return () => {
-            cancelAnimationFrame(frame);
-            clearTimeout(timer);
+            burst.cancel();
+            observer?.disconnect();
+            window.removeEventListener('resize', onResize);
+            document.removeEventListener('visibilitychange', onVisibility);
         };
-    }, [blendEdges, foreground, playing, isDaylight, songMode, background.mode, theme.backgroundColor]);
+    }, [blendEdges, foreground, playing, isDaylight, songMode, song?.trackId, song?.cover, background,
+        sharedBackdrop, nomandImage, videoUrl, reducedMotion, text.staticRendering, theme.backgroundColor]);
 
     useEffect(() => {
         if (song?.blendEdges) send('background', { revision: song.revision, color: edgeTone, edgeTones });

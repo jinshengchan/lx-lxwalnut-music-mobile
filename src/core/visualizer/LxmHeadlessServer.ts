@@ -19,12 +19,14 @@ const SOURCE_REFERERS: Record<string, string> = {
 }
 
 class LxmHeadlessServer {
-  private webViewRef: React.RefObject<any> = null
+  private webViewRef: React.RefObject<any> | null = null
   private isReady = false
   private pendingMessages: string[] = []
   private proxyPort = -1
 
-  setWebViewRef(ref: React.RefObject<any>) {
+  setWebViewRef(ref: React.RefObject<any> | null) {
+    this.pendingMessages = []
+    this.isReady = false
     this.webViewRef = ref
   }
 
@@ -64,7 +66,6 @@ class LxmHeadlessServer {
   setReady(ready: boolean) {
     this.isReady = ready
     if (ready) {
-      this.initProxy()
       if (this.pendingMessages.length > 0) {
         this.pendingMessages.forEach((m) => this.sendRaw(m))
         this.pendingMessages = []
@@ -74,7 +75,7 @@ class LxmHeadlessServer {
 
   private sendRaw(json: string) {
     try {
-      const js = `window.__handleRNMessage && window.__handleRNMessage(${JSON.stringify(json)})`
+      const js = `window.lxVisualizerReceive && window.lxVisualizerReceive(${JSON.stringify(json)})`
       if (!this.webViewRef?.current) return
       this.webViewRef.current.injectJavaScript(js)
     } catch (e: any) {
@@ -83,7 +84,7 @@ class LxmHeadlessServer {
   }
 
   send(type: string, data: Record<string, any> = {}) {
-    if (type === 'loadAndPlay' && data.url) {
+    if (type === 'prepareAudio' && data.url) {
       const isLocal = data.url.includes('127.0.0.1') || data.url.startsWith('file://')
       if (!isLocal) {
         const webdavUrl = settingState.setting['sync.webdav.url']
@@ -104,7 +105,8 @@ class LxmHeadlessServer {
     if (typeof logData.url === 'string' && logData.url.includes('auth=')) {
       logData.url = logData.url.replace(/auth=[^&]+/, 'auth=***')
     }
-    if (type === 'loadAndPlay') delete logData.lrc
+    if (type === 'prepareAudio') delete logData.url
+    if (type === 'setLyrics') delete logData.lrc
     if (type === 'loadPlaylist') logData.list = `[${logData.list?.length ?? 0} songs]`
     if (!this.isReady) {
       this.pendingMessages.push(msg)
@@ -121,13 +123,12 @@ class LxmHeadlessServer {
     const isWebDAVMusic = 'webdav' in pMusicInfo.meta && (pMusicInfo.meta as any).webdav === true
     if (isWebDAVMusic) {
       try {
-        await this.initProxy()
         setStatusText('Web播放器: 获取WebDAV URL...')
         webPlayerLog('get_url', 'webdav_song', { name: pMusicInfo.name })
         const { getWebDAVDownloadUrl } = await import('@/core/webdavMusic/drive')
         const url = await getWebDAVDownloadUrl(pMusicInfo)
         if (url && url.startsWith('http')) {
-          webPlayerLog('get_url', 'webdav_direct_url', { url })
+          webPlayerLog('get_url', 'webdav_direct_url')
           setStatusText('')
           return url
         }
@@ -159,7 +160,7 @@ class LxmHeadlessServer {
         allowToggleSource: true,
       })
 
-      webPlayerLog('get_url', 'url_fetched', { url: url || 'empty', len: (url || '').length })
+      webPlayerLog('get_url', 'url_fetched', { len: (url || '').length })
 
       if (!url || url.length <= 10) {
         webPlayerLog('get_url', 'url_empty_or_too_short', {})
@@ -198,7 +199,7 @@ class LxmHeadlessServer {
     const pMusicInfo = (playerState.playMusicInfo as any)?.musicInfo
     if (!pMusicInfo) return ''
 
-    const cached = (playerState as any).musicInfo?.lrc
+    const cached = playerState.musicInfo.id === pMusicInfo.id ? playerState.musicInfo.lrc : null
     if (cached && cached.length > 10) return cached
 
     try {

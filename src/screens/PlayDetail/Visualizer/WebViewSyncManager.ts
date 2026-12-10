@@ -5,7 +5,8 @@ import playerState from '@/store/player/state'
 import settingState from '@/store/setting/state'
 import { lxmHeadlessServer } from '@/core/visualizer/LxmHeadlessServer'
 import { recordExternalPlay } from '@/core/init/player/playStats'
-import { pause } from '@/core/player/player'
+import { getPlayIntent, pause, play, setMusicUrl } from '@/core/player/player'
+import { setNowPlayTime } from '@/core/player/progress'
 import { webPlayerLog } from '@/utils/webPlayerLog'
 
 export type PlayMode = 'listLoop' | 'singleLoop' | 'random' | 'list' | 'none'
@@ -20,7 +21,17 @@ export class WebViewSyncManager {
   private playlist: Array<{ id: string; title: string; artist: string; index: number }> = []
   private currentIndex = -1
   private playMode: PlayMode = 'listLoop'
-  private dispatchLock = false
+  private active = false
+  private ready = false
+  private sequence = 0
+  private attempt: { id: string; token: number; autoplay: boolean; started: boolean; nativeIntent: boolean } | null = null
+  private deadline: ReturnType<typeof setTimeout> | null = null
+  private pausePending: Promise<void> | null = null
+  private nativeTrackId = ''
+  private webPlaying = false
+  private lastPosition = 0
+  private forceWebPlay = false
+  private static owner: WebViewSyncManager | null = null
   private nativePausedByWeb = false
 
   private static SWITCH_DEBOUNCE_MS = 800
@@ -37,23 +48,84 @@ export class WebViewSyncManager {
   }
 
   activate() {
-    webPlayerLog('takeover', 'web_player_active, taking over native playback')
-    this.takeoverNativePlayback()
+    WebViewSyncManager.owner = this
+    this.nativeTrackId = this.getCurrentUIId()
+    this.active = true
   }
 
-  private takeoverNativePlayback() {
-    if (this.nativePausedByWeb) return
-    this.nativePausedByWeb = true
-    webPlayerLog('takeover', 'native_player_paused (avoid double audio)')
-    pause().catch(() => {
-      webPlayerLog('takeover', 'pause_native_player_error', {})
+  private valid(a: NonNullable<WebViewSyncManager['attempt']>) {
+    return this.active && this.attempt === a && this.getCurrentUIId() === a.id
+  }
+
+  private clearDeadline() {
+    if (this.deadline) clearTimeout(this.deadline)
+    this.deadline = null
+  }
+
+  private async confirmPlaying(a: NonNullable<WebViewSyncManager['attempt']>) {
+    if (!this.valid(a)) return
+    this.webPlaying = true
+    if (!this.nativePausedByWeb && (playerState.isPlay || getPlayIntent())) {
+      this.nativePausedByWeb = true
+      this.pausePending = pause()
+    } else if (!this.nativePausedByWeb && a.nativeIntent && !a.started) {
+      // The user paused the native player while this stream was loading.
+      this.webPlaying = false
+      this.cancelAttempt()
+      return
+    }
+    try {
+      if (this.pausePending) await this.pausePending
+      if (!this.valid(a) || !this.webPlaying) return
+      this.clearDeadline()
+      lxmHeadlessServer.send('commitAudio', { token: a.token, id: a.id })
+      if (!a.started) {
+        a.started = true
+        const info = playerState.playMusicInfo.musicInfo as LX.Music.MusicInfo
+        void recordExternalPlay(info, 'web', this.parseInterval(info.interval))
+      }
+    } catch {
+      if (this.valid(a)) this.fail()
+    }
+  }
+
+  private restoreNative(resume: boolean) {
+    if (!this.nativePausedByWeb && !this.webPlaying && !this.attempt?.started) return
+    this.nativePausedByWeb = false
+    const pending = this.pausePending
+    const id = this.getCurrentUIId()
+    const sameNative = this.nativeTrackId === id
+    const position = this.lastPosition
+    this.pausePending = null
+    if (!resume) return
+    void Promise.resolve(pending).catch(() => {}).then(() => {
+      if (this.getCurrentUIId() !== id || this.nativePausedByWeb ||
+          (WebViewSyncManager.owner && WebViewSyncManager.owner !== this)) return
+      if (sameNative) {
+        if (position > 0) global.app_event.setProgress(position)
+        play()
+      } else {
+        const info = playerState.playMusicInfo.musicInfo
+        if (!info) return
+        setNowPlayTime(position)
+        setMusicUrl(info, true)
+      }
     })
   }
 
-  private releaseNativePlayback() {
-    if (!this.nativePausedByWeb) return
-    this.nativePausedByWeb = false
-    webPlayerLog('takeover', 'release_takeover (control back to native, stay paused)')
+  private cancelAttempt() {
+    this.clearDeadline()
+    this.attempt = null
+    if (this.ready) lxmHeadlessServer.send('stopPrepared')
+  }
+
+  fail() {
+    if (!this.active) return
+    const resume = this.webPlaying || (!this.attempt?.started && !!this.attempt?.autoplay)
+    this.cancelAttempt()
+    this.restoreNative(resume)
+    this.webPlaying = false
+    this.syncCallbacks.forEach(cb => cb('failed', {}))
   }
 
   deactivate() {
@@ -72,7 +144,7 @@ export class WebViewSyncManager {
   }
 
   private getCurrentUIId() {
-    return (playerState.playMusicInfo as any)?.musicInfo?.id || ''
+    return String(playerState.playMusicInfo?.musicInfo?.id ?? '')
   }
 
   private markSwitchStart(id: string) {
@@ -94,12 +166,13 @@ export class WebViewSyncManager {
     const item = this.playlist[newIndex]
     if (!listId || !item) return
     this.lastDispatchedId = ''
+    this.forceWebPlay = true
     this.markSwitchStart(item.id)
     webPlayerLog('switch', 'switch_to_list_item', { newIndex, id: item.id, title: item.title })
     try {
       const { playListHeadlessServer } = await import('@/core/player/player')
       await playListHeadlessServer(listId, newIndex)
-      this.pollDataReady(item.id)
+      if (this.active) this.pollDataReady(item.id)
     } catch (e: any) {
       webPlayerLog('switch', 'switch_failed', { error: e?.message })
       this.markSwitchEnd()
@@ -117,14 +190,13 @@ export class WebViewSyncManager {
       if (uiId === expectedId) {
         this.markSwitchEnd()
         this.lastDispatchedId = expectedId
-        setTimeout(() => this.dispatch(), 100)
+        void this.dispatch()
         return
       }
       if (Date.now() - t0 > WebViewSyncManager.POLL_TIMEOUT) {
         this.markSwitchEnd()
-        this.lastDispatchedId = expectedId
-        webPlayerLog('sync', 'poll_timeout, force_dispatch', {})
-        this.dispatch()
+        this.lastDispatchedId = ''
+        this.fail()
         return
       }
       this.pollTimer = setTimeout(poll, WebViewSyncManager.POLL_INTERVAL)
@@ -133,12 +205,17 @@ export class WebViewSyncManager {
   }
 
   onTrackChanged() {
-    if (this.isSwitchingTrack) return
+    if (!this.active || !this.ready || this.isSwitchingTrack) return
     const id = this.getCurrentUIId()
-    if (id) this.pollDataReady(id)
+    if (id && id !== this.lastDispatchedId) {
+      this.lastDispatchedId = id
+      void this.dispatch()
+    }
   }
 
   setReady(ready: boolean) {
+    if (!this.active || this.ready === ready) return
+    this.ready = ready
     lxmHeadlessServer.setReady(ready)
     if (ready) this.syncCallbacks.forEach((cb) => cb('ready', {}))
   }
@@ -168,6 +245,7 @@ export class WebViewSyncManager {
   }
 
   handleWebViewMessage(event: any) {
+    if (!this.active) return
     try {
       const data = JSON.parse(event.nativeEvent.data)
       webPlayerLog('web_to_rn', data.type, data.type === 'log' ? (data.message ?? data) : data)
@@ -175,13 +253,28 @@ export class WebViewSyncManager {
         case 'ready':
           this.setReady(true)
           break
+        case 'audioReady':
+        case 'audioPlaying':
+        case 'audioPaused':
+        case 'audioPosition':
+        case 'audioEnded':
+        case 'audioFailed': {
+          const a = this.attempt
+          if (!a || !this.valid(a) || data.token !== a.token || data.id !== a.id) break
+          if (data.type === 'audioReady' && !a.autoplay) this.clearDeadline()
+          if (data.type === 'audioPlaying') void this.confirmPlaying(a)
+          if (data.type === 'audioPaused' && a.started) this.webPlaying = false
+          if (data.type === 'audioEnded' && a.started && !this.isSwitchingTrack) { this.webPlaying = false; this.handleEnded() }
+          if (data.type === 'audioFailed') this.fail()
+          if (typeof data.position === 'number' && Number.isFinite(data.position)) this.lastPosition = data.position
+          break
+        }
         case 'playbackState':
           webPlayerLog('playback_state', 'web_reported_playback_state', {
             playing: data.playing,
             paused: data.paused,
             ended: data.ended,
           })
-          if (!this.isSwitchingTrack && data.ended) this.handleEnded()
           break
         case 'prev': {
           if (this.canSwitchTrack()) {
@@ -210,11 +303,11 @@ export class WebViewSyncManager {
           break
         case 'needTrackData':
           if (!this.isSwitchingTrack) {
-            this.dispatch()
+            void this.dispatch()
           }
           break
         case 'exitSync':
-          this.deactivate()
+          this.destroy()
           webPlayerLog('sync', 'web_request_exit_sync')
           break
         case 'rendered':
@@ -251,70 +344,41 @@ export class WebViewSyncManager {
   }
 
   private async dispatch() {
-    if (this.dispatchLock) return
-    this.dispatchLock = true
+    if (!this.active || !this.ready) return
+    const pMusicInfo = playerState.playMusicInfo?.musicInfo as LX.Music.MusicInfo | null
+    const id = this.getCurrentUIId()
+    if (!pMusicInfo || !id || (this.expectedSongId && this.expectedSongId !== id) || (this.attempt?.id === id && !this.forceWebPlay)) return
+    const nativeIntent = !this.nativePausedByWeb && (playerState.isPlay || getPlayIntent())
+    const autoplay = this.forceWebPlay || nativeIntent || this.webPlaying
+    this.forceWebPlay = false
+    this.cancelAttempt()
+    this.webPlaying = false
+    this.lastPosition = 0
+    const a = this.attempt = { id, token: ++this.sequence, autoplay, nativeIntent, started: false }
+    this.deadline = setTimeout(() => { if (this.valid(a)) this.fail() }, 20000)
+    this.syncCallbacks.forEach(cb => cb('loading', {}))
     try {
-      const pMusicInfo = (playerState.playMusicInfo as any)?.musicInfo
-      if (!pMusicInfo) {
-        webPlayerLog('sync', 'no_current_track, abort_dispatch')
-        return
-      }
-      const uiId = pMusicInfo.id || ''
-      if (this.expectedSongId && uiId !== this.expectedSongId) {
-        webPlayerLog('sync', 'track_id_mismatch, skip', {
-          expected: this.expectedSongId,
-          actual: uiId,
-        })
-        return
-      }
-
-      this.takeoverNativePlayback()
-
-      webPlayerLog('sync', 'fetch_url_and_lyric_start', {
-        id: uiId,
-        name: pMusicInfo.name,
-        source: pMusicInfo.source,
-        singer: pMusicInfo.singer,
+      const url = await lxmHeadlessServer.getSongUrl()
+      if (!this.valid(a)) return
+      if (!url) { this.fail(); return }
+      await lxmHeadlessServer.initProxy()
+      if (!this.valid(a)) return
+      lxmHeadlessServer.send('prepareAudio', {
+        token: a.token, id, title: pMusicInfo.name || '', singer: pMusicInfo.singer || '', url,
+        pic: pMusicInfo.meta?.picUrl || '', autoplay,
+        position: this.nativeTrackId === id ? playerState.progress.nowPlayTime : 0,
       })
-      const [url, lrc] = await Promise.all([
-        lxmHeadlessServer.getSongUrl(),
-        lxmHeadlessServer.getLrc(),
-      ])
-      if (!url) {
-        webPlayerLog('sync', 'get_url_failed, try_next', {})
-        const { playNext } = await import('@/core/player/player')
-        void playNext(true)
-        return
-      }
-
+      void lxmHeadlessServer.getLrc().then(lrc => {
+        if (lrc && this.valid(a)) lxmHeadlessServer.send('setLyrics', { id, token: a.token, lrc })
+      }).catch(() => {})
       const list = await lxmHeadlessServer.getPlaylist()
+      if (!this.valid(a)) return
       this.playlist = list
-      this.currentIndex = list.findIndex((i) => i.title === (pMusicInfo.name || ''))
-      if (this.currentIndex < 0) this.currentIndex = 0
-
-      void recordExternalPlay(
-        pMusicInfo as LX.Music.MusicInfo,
-        'web',
-        this.parseInterval(pMusicInfo.interval)
-      )
-
-      lxmHeadlessServer.send('loadAndPlay', {
-        id: uiId,
-        title: pMusicInfo.name || '',
-        singer: pMusicInfo.singer || '',
-        url,
-        pic: pMusicInfo.meta?.picUrl || '',
-        duration: this.parseInterval(pMusicInfo.interval),
-        album: pMusicInfo.meta?.albumName || '',
-        lrc: lrc || '',
-      })
-      lxmHeadlessServer.send('play', {})
-      if (list.length > 0) {
-        lxmHeadlessServer.send('loadPlaylist', { list, currentIndex: this.currentIndex })
-      }
+      this.currentIndex = list.findIndex(item => item.id === id)
+      lxmHeadlessServer.send('loadPlaylist', { list, currentIndex: this.currentIndex })
       lxmHeadlessServer.send('playMode', { mode: this.playMode })
-    } finally {
-      this.dispatchLock = false
+    } catch {
+      if (this.valid(a)) this.fail()
     }
   }
 
@@ -348,13 +412,18 @@ export class WebViewSyncManager {
   }
 
   destroy() {
+    if (!this.active) return
+    this.active = false
+    const resume = this.webPlaying || (!this.attempt?.started && !!this.attempt?.autoplay)
     this.deactivate()
-    this.releaseNativePlayback()
-    webPlayerLog('sync', 'destroy', {})
-    try {
-      lxmHeadlessServer.send('exitSync', {})
-      this.webViewRef.current?.injectJavaScript('window.pauseAudio()')
-    } catch {}
+    this.clearDeadline()
+    if (WebViewSyncManager.owner === this) {
+      this.cancelAttempt()
+      lxmHeadlessServer.setWebViewRef(null)
+      WebViewSyncManager.owner = null
+    }
+    this.restoreNative(resume)
+    this.webPlaying = false
     this.syncCallbacks = []
     this.playlist = []
     this.lastDispatchedId = ''
