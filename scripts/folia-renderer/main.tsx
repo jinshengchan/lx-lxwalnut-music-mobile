@@ -1,3 +1,6 @@
+import VisualizerSubtitleOverlay from '../src/components/visualizer/VisualizerSubtitleOverlay';
+import CommunityFrame from './CommunityFrame';
+import { findCommunityStyle } from './communityCatalog';
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { useMotionValue } from 'framer-motion';
@@ -169,7 +172,14 @@ function FoliaView() {
         return { ...config, customImage: assets.monetBackgroundImage, common: { ...config.common, useCoverColorBg: text.coverColor } };
     }, [settings, assets.monetBackgroundImage, text.coverColor]);
     const tunings = useMemo(() => collectVisualizerTunings(settings as unknown as Record<string, unknown>), [settings]);
-    const entry = song && getVisualizerRegistryEntry(song.mode);
+    const communityMode = findCommunityStyle(song?.mode);
+    const [availableRevision, setAvailableRevision] = useState<number>();
+    const [communityHostSubtitles, setCommunityHostSubtitles] = useState(false);
+    const builtInMode = communityMode ? 'classic' : song?.mode as Parameters<typeof getVisualizerRegistryEntry>[0];
+    const entry = song && getVisualizerRegistryEntry(builtInMode);
+    const communityVisible = Boolean(communityMode && foreground && !text.staticRendering && !reducedMotion);
+    const communityReady = communityVisible && availableRevision === song?.revision;
+    useEffect(() => { if (!communityVisible) setAvailableRevision(undefined); }, [communityVisible]);
     const sharedBackdrop = Boolean(entry && entry.background !== false && (entry.showsBackground?.(tunings) ?? true));
     const nomandActive = sharedBackdrop && background.mode === 'nomand';
     const nomandCover = useMemo(() => {
@@ -403,14 +413,14 @@ function FoliaView() {
     }, [song]);
     const onTuningChange = React.useCallback((patch: object) => {
         const mode = songRef.current?.mode;
-        const tuning = mode && getVisualizerTuning(mode);
+        const tuning = mode && !findCommunityStyle(mode) && getVisualizerTuning(mode as Parameters<typeof getVisualizerTuning>[0]);
         if (!tuning) return;
         const state = useVisualizerSettingsStore.getState() as unknown as Record<string, (value: object) => void>;
         state[tuning.settingsSetterKey]?.(patch);
     }, []);
     const revision = song?.revision;
     const styleFrame = React.useCallback<NonNullable<React.ContextType<typeof StyleFrameContext>>>((mode, content) => (
-        <FoliaStyleFrame revision={mode === songMode ? revision : undefined}>{content}</FoliaStyleFrame>
+        <FoliaStyleFrame revision={mode === (findCommunityStyle(songMode) ? 'classic' : songMode) ? revision : undefined}>{content}</FoliaStyleFrame>
     ), [songMode, revision]);
     if (!song) return null;
     const statusBarInset = song.statusBarInset ?? 0;
@@ -430,8 +440,8 @@ function FoliaView() {
                 style={{ background: 'linear-gradient(to bottom, rgba(0,0,0,0.15), rgba(0,0,0,0.35))' }} />}
             <HarmonyTopContext.Provider value={HARMONY_TOP_PX + statusBarInset}>
                 <StyleFrameContext.Provider value={styleFrame}>
-                    <LyricRenderer
-                        mode={song.mode}
+                    {!communityReady && <LyricRenderer
+                        mode={builtInMode}
                         animateStyleSwitch={foreground && text.animateStyleSwitch && !reducedMotion}
                         currentTime={currentTime}
                         duration={song.duration}
@@ -470,7 +480,24 @@ function FoliaView() {
                         paused={!playing}
                         seed={song.title}
                         onLyricLineSeek={song.canSeek ? seekLine : undefined}
-                    />
+                    />}
+                    {communityVisible && <CommunityFrame key={song.revision} song={song} time={currentTime} paused={!playing}
+                        staticMode={false} visible={communityReady} index={lineIndex} theme={theme} scale={text.scale} power={audioPower} bands={audioBands}
+                        cap={Number(useVisualizerSettingsStore.getState().visualizerFrameRate) || 30}
+                        onAvailable={(ok, subtitles) => {
+                            setAvailableRevision(ok ? song.revision : undefined);
+                            setCommunityHostSubtitles(ok && Boolean(subtitles));
+                            if (ok) send('first-frame', { revision: song.revision });
+                        }} />}
+                    {communityReady && communityHostSubtitles && <VisualizerSubtitleOverlay showText
+                        activeLine={song.lines[lineIndex] ?? null}
+                        recentCompletedLine={lineIndex < 0 ? [...song.lines].reverse().find(line => line.endTime <= currentTime.get()) ?? null : null}
+                        nextLines={lineIndex < 0 ? song.lines.filter(line => line.startTime > currentTime.get()).slice(0, 2) : song.lines.slice(lineIndex + 1, lineIndex + 3)}
+                        theme={theme} subtitleTheme={subtitleTheme} translationFontSize="1rem" upcomingFontSize="0.85rem"
+                        subtitleFontScale={text.subtitleScale} subtitleOverlayLayout={text.layout}
+                        subtitleOverlayOpacity={text.subtitleOpacity} subtitleOverlayBackground={text.subtitleBackground}
+                        subtitleUpcomingLyricsBlur={text.upcomingBlur}
+                        hideTranslationSubtitle={text.hideBottomSubtitle || (text.subtitleContent === 'inherit' ? song.subtitles : text.subtitleContent) === 'none'} />}
                 </StyleFrameContext.Provider>
             </HarmonyTopContext.Provider>
             {blendEdges === 'left' ? (

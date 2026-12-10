@@ -21,6 +21,8 @@ import { defaultTypography, getFoliaBackground, getFoliaSettings, readFoliaTypog
 import { createFoliaTypographyBackup, foliaFontFallbacks, FOLIA_MV_RESOLUTIONS, type FoliaSubtitleContent } from './typography';
 import { useFoliaAssets } from './assets';
 import { setJizuraExtraEffects, useJizuraExtraEffects } from './jizuraPreference';
+import CommunitySettings from './CommunitySettings';
+import { findCommunityStyle } from './communityCatalog';
 import './settings.css';
 
 type SettingsState = { mode: 'native' | FoliaMode; random: boolean; pool: FoliaMode[]; isDaylight: boolean; translation: boolean; romanization: boolean };
@@ -137,7 +139,11 @@ export default function Settings() {
     const config = { ...savedBackground, customImage: assets.monetBackgroundImage,
         common: { ...savedBackground.common, useCoverColorBg: text.coverColor } };
     const mode = state.mode;
-    const entry = mode === 'native' ? null : getVisualizerRegistryEntry(mode);
+    const chooseMode = (id: SettingsState['mode'] | 'random') => {
+        setState({ ...state, mode: id === 'random' ? mode : id, random: id === 'random' });
+        post({ type: 'settings-mode', mode: id });
+    };
+    const entry = mode === 'native' || findCommunityStyle(mode) ? null : getVisualizerRegistryEntry(mode as Parameters<typeof getVisualizerRegistryEntry>[0]);
     const tuner = entry && getVisualizerTuning(entry.mode);
     const actions = settings as unknown as Record<string, any>;
     const tuning = tuner?.read(collectVisualizerTunings(actions));
@@ -219,12 +225,10 @@ export default function Settings() {
         <section aria-label={tab}>
             <button type="button" className="lx-reset" onClick={reset}>恢复本页默认</button>
             {tab === '样式' && <>
-                <Choice label="歌词样式" choices={['native', 'random', ...FOLIA_MODES] as const} value={state.random ? 'random' : mode}
-                    name={id => id === 'native' ? '原生' : id === 'random' ? '随机' : getVisualizerModeLabel(id, t)}
-                    change={id => {
-                        setState({ ...state, mode: id === 'random' ? mode : id, random: id === 'random' });
-                        post({ type: 'settings-mode', mode: id });
-                    }} />
+                <Choice label="歌词样式" choices={['native', 'random', ...FOLIA_MODES, ...(findCommunityStyle(mode) ? [mode] : [])] as const} value={state.random ? 'random' : mode}
+                    name={id => id === 'native' ? '原生' : id === 'random' ? '随机' : (findCommunityStyle(id)?.label ?? getVisualizerModeLabel(id as typeof FOLIA_MODES[number], t))}
+                    change={chooseMode} />
+                <CommunitySettings selected={state.random ? undefined : mode} onMode={chooseMode} />
                 <div className="lx-row"><span className="lx-row-label">动效强度</span>
                     <div className="lx-segments" role="group" aria-label="动效强度">
                         {(['calm', 'normal', 'chaotic'] as const).map(intensity =>
@@ -233,7 +237,7 @@ export default function Settings() {
                     </div>
                 </div>
                 {state.random && <details><summary>随机候选 · {state.pool.length}/{FOLIA_MODES.length}</summary>
-                    <p>正在使用 {mode === 'native' ? '原生歌词' : getVisualizerModeLabel(mode, t)}</p>
+                    <p>正在使用 {mode === 'native' ? '原生歌词' : (findCommunityStyle(mode)?.label ?? getVisualizerModeLabel(mode as typeof FOLIA_MODES[number], t))}</p>
                     <button type="button" className="lx-action" onClick={() => setPool([...FOLIA_MODES])}>全选</button>
                     {FOLIA_MODES.map(id => <Toggle key={id} label={getVisualizerModeLabel(id, t)} checked={state.pool.includes(id)} change={on => {
                         const pool = on ? [...state.pool, id] : state.pool.filter(item => item !== id);

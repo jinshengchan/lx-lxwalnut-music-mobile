@@ -1,3 +1,5 @@
+import { findCommunityStyle, type CommunityMode } from './communityCatalog'
+
 interface ParsedLine {
   time: number
   text: string
@@ -81,7 +83,9 @@ export const FOLIA_MODES = [
   'pendolo',
   'cappella',
 ] as const
-export type FoliaMode = (typeof FOLIA_MODES)[number]
+export type FoliaMode = (typeof FOLIA_MODES)[number] | CommunityMode
+export const findFoliaMode = (value: unknown): FoliaMode | undefined =>
+  FOLIA_MODES.find(id => id === value) ?? findCommunityStyle(value)?.mode
 
 export function isFoliaExternalPage(value: unknown): value is string {
   if (typeof value !== 'string' || /[\s\\]/.test(value)) return false

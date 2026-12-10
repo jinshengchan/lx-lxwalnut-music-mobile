@@ -5,6 +5,7 @@ import { useI18n } from '@/lang'
 import { useSettingValue } from '@/store/setting/hook'
 import settingState from '@/store/setting/state'
 import { toast } from '@/utils/tools'
+import { findCommunityStyle } from '../../../folia/communityCatalog'
 import { useFoliaAssets } from '../../../folia/FoliaSurface'
 import { FOLIA_MODES, normalizeFoliaRandomModes, type FoliaMode } from '../../../folia/playback'
 import Text from '../PopupText'
@@ -21,6 +22,8 @@ export default function SettingFoliaMode() {
   const available = useFoliaAssets()
   if (!available) return null
 
+  const currentCommunity = findCommunityStyle(value)
+  const options = OPTIONS.map(id => ({ id, label: t(`play_detail_setting_folia_${id}`) }))
   const candidates = normalizeFoliaRandomModes(pool)
   const setCandidate = (mode: FoliaMode, checked: boolean) => {
     const current = normalizeFoliaRandomModes(settingState.setting['playDetail.foliaRandomModes'])
@@ -36,7 +39,7 @@ export default function SettingFoliaMode() {
     <>
       <AlignRow
         label={t('play_detail_setting_folia_mode')}
-        options={OPTIONS.map((id) => ({ id, label: t(`play_detail_setting_folia_${id}`) }))}
+        options={currentCommunity ? [...options, { id: currentCommunity.mode, label: currentCommunity.label }] : options}
         activeId={random ? 'random' : value}
         onSelect={(id) => {
           if (id === 'random') {
@@ -63,7 +66,7 @@ export default function SettingFoliaMode() {
             </TouchableOpacity>
           </View>
           <Text size={13}>
-            {t('play_detail_setting_folia_random_current', { style: t(`play_detail_setting_folia_${value}`) })}
+            {t('play_detail_setting_folia_random_current', { style: currentCommunity?.label ?? t(`play_detail_setting_folia_${value as typeof MODES[number]}`) })}
           </Text>
           <View style={styles.candidates}>
             {FOLIA_MODES.map((mode) => (

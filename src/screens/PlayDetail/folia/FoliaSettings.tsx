@@ -1,3 +1,5 @@
+import { Buffer } from '@craftzdog/react-native-buffer'
+import { findCommunityStyle } from './communityCatalog'
 import { useEffect, useRef, useState } from 'react'
 import { Modal, PermissionsAndroid, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native'
 import WebView, { type WebViewMessageEvent } from 'react-native-webview'
@@ -7,7 +9,7 @@ import { play, pause } from '@/core/player/player'
 import { usePlayerMusicInfo, useProgress } from '@/store/player/hook'
 import { useSettingValue } from '@/store/setting/hook'
 import { useTheme } from '@/store/theme/hook'
-import { FOLIA_MODES, normalizeFoliaRandomModes } from './playback'
+import { FOLIA_MODES, findFoliaMode, normalizeFoliaRandomModes } from './playback'
 import { FOLIA_ORIGIN, FOLIA_PAGE, foliaNativeConfig, setFoliaClassicRotation, useFoliaAssets, useFoliaLines } from './FoliaSurface'
 import { saveFoliaTypographyFromPage, useFoliaTypographyBridge } from './useFoliaTypographyBridge'
 
@@ -24,6 +26,8 @@ export function useFoliaSettings() {
 
 function FoliaSettings({ onClose, available }: { onClose: () => void; available: boolean }) {
   const web = useRef<WebView>(null)
+  const communityDownload = useRef<AbortController>()
+  useEffect(() => () => communityDownload.current?.abort(), [])
   const theme = useTheme()
   const mode = useSettingValue('playDetail.foliaMode')
   const random = useSettingValue('playDetail.foliaRandom')
@@ -75,11 +79,41 @@ function FoliaSettings({ onClose, available }: { onClose: () => void; available:
         setFoliaClassicRotation(message.enabled)
       } else if (message.type === 'settings-machi-camera' && mode === 'machi') {
         onClose()
+      } else if (message.type === 'community-download') {
+        const style = findCommunityStyle(message.mode)
+        if (!style || communityDownload.current) return
+        const controller = new AbortController()
+        communityDownload.current = controller
+        const timer = setTimeout(() => controller.abort(), 15000)
+        const sendChunk = (chunk: string | null, done: boolean) => web.current?.injectJavaScript(
+          `window.lxFoliaCommunityDownloaded?.(${JSON.stringify(style.mode)}, ${JSON.stringify(chunk)}, ${done}); true;`)
+        const respond = (base64: string | null) => {
+          if (!base64) { sendChunk(null, true); return }
+          // Small bridge messages avoid platform IPC limits on larger style archives.
+          for (let offset = 0; offset < base64.length; offset += 48 * 1024) {
+            const end = offset + 48 * 1024
+            sendChunk(base64.slice(offset, end), end >= base64.length)
+          }
+        }
+        void (async () => {
+          try {
+            const response = await fetch(style.url, { signal: controller.signal, credentials: 'omit', redirect: 'error' })
+            const length = Number(response.headers.get('content-length'))
+            if (!response.ok || (length > 0 && length !== style.size)) throw Error('Unexpected download')
+            const bytes = await response.arrayBuffer()
+            if (bytes.byteLength !== style.size) throw Error('Unexpected download size')
+            respond(Buffer.from(bytes).toString('base64'))
+          } catch { respond(null) }
+          finally {
+            clearTimeout(timer)
+            if (communityDownload.current === controller) communityDownload.current = undefined
+          }
+        })()
       } else if (message.type === 'settings-mode') {
         if (message.mode === 'random') {
           updateSetting({ 'playDetail.foliaRandom': true })
         } else {
-          const selected = message.mode === 'native' ? 'native' : FOLIA_MODES.find(id => id === message.mode)
+          const selected = message.mode === 'native' ? 'native' : findFoliaMode(message.mode)
           if (selected) updateSetting({ 'playDetail.foliaMode': selected, 'playDetail.foliaRandom': false })
         }
       } else if (message.type === 'settings-pool' && Array.isArray(message.pool)) {

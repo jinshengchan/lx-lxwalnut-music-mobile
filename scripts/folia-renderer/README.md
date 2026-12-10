@@ -26,3 +26,11 @@ Folia 原版主体按固定提交和 npm 锁文件构建。文字 PV 子页的�
 播放桥接使用 LX 现有的播放器状态和歌词字段。当前阶段可读到歌词行和逐字时序，音频频段沿用 Folia 在无信号时的行为。验证花火等节奏响应需要接入真实 Android 播放数据。
 
 仅将 [Folia Android v0.8.2-android.522](https://github.com/whycfawa/folia-android/tree/698e117a8fc6cf7c2f4e926bc130c69b51c1e4a8) 的绘光纹理上限、莫奈歌名阴影、隐喻镜头三项修复回迁到固定底座（见 `foliaAndroidStyles.mjs`）。不切换 Android 外壳，不改变现有 19 套模式、不接入 Folium 模组导入。
+
+## 社区歌词样式（Android 实验）
+
+播放页 → Folia 设置 → 样式 → 社区样式。在线按需从 [Folium 目录](https://folium-compound.cielaniska.top/catalog.json) 下载固定版本，校验大小和 SHA-256 后缓存 ZIP、离线可用。已安装项可单独使用或移除；19 套内置样式及其随机池不变。来源目录及摘要见 `src/screens/PlayDetail/folia/communityCatalog.ts`，不把第三方模组或其预览素材随 APK 分发。
+
+当前仅支持白名单内纯歌词渲染入口、随包 JS/图片/字体和默认参数，不接入通用模组市场、不支持用户导入任意文件、音源、账号、自动更新、运行 Node 的模组或宿主权限。确认为纯教程用途的 52Hz `ponder.targets` 不在 LX 开启。需要 eval 的「字潮」未放行。隔离 iframe 禁止跨源网络和宿主 API；仅现代、只允许主帧发送 Android 消息的 WebView 才提供此入口。模组失败、未安装或选用低动效/静态时回退流光，继续用 LX 的播放器。
+
+回归重点：首次下载/破损下载、重开后离线使用、暂停/继续/切歌、横竖屏、切后台、移除正在使用的样式，以及较低配置手机的帧率和温度。

@@ -90,6 +90,12 @@ public class FoliaWebViewManager extends RNCWebViewManager {
             public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
                 Uri uri = request.getUrl();
                 if (!HOST.equals(uri.getHost())) return null;
+                // The legacy JS interface is available to subframes; never execute a community module there.
+                if (uri.getPath() != null && uri.getPath().startsWith("/community/")
+                        && !WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+                    return new WebResourceResponse("text/plain", "UTF-8", 403, "Forbidden",
+                            Collections.emptyMap(), null);
+                }
                 if (isLocal(uri) && !uri.getPathSegments().contains("..")) {
                     WebResourceResponse resource = loader.shouldInterceptRequest(uri);
                     if (resource != null) return resource;

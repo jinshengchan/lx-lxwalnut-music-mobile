@@ -19,7 +19,7 @@ import useFoliaSpectrum from './useFoliaSpectrum'
 import { saveFoliaTypographyFromPage, useFoliaTypographyBridge } from './useFoliaTypographyBridge'
 import { FOLIA_MV_RESOLUTIONS, type FoliaMvResolution } from './typography'
 import {
-  buildFoliaLines, FOLIA_MODES, isFoliaExternalPage, isFoliaFirstFrame, readFoliaBackground, readFoliaEdgeTones,
+  buildFoliaLines, findFoliaMode, isFoliaExternalPage, isFoliaFirstFrame, readFoliaBackground, readFoliaEdgeTones,
   type FoliaEdgeTones, type FoliaMessage, type FoliaMode, type FoliaSong,
 } from './playback'
 
@@ -406,7 +406,7 @@ export default function FoliaSurface({ direction, active = true, canSeek, immers
   const [revealFinished, setRevealFinished] = useState(false)
   const opacity = useRef(new Animated.Value(0)).current
   const mountedMode = useRef<FoliaMode>()
-  const selectedMode = orientation === direction ? FOLIA_MODES.find((id) => id === mode) : undefined
+  const selectedMode = orientation === direction ? findFoliaMode(mode) : undefined
   // Keep the same WebView and its last background when the app is hidden.
   const renderMode = selectedMode && available === true ? (foreground ? selectedMode : mountedMode.current) : undefined
 

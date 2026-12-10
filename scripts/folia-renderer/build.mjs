@@ -22,9 +22,12 @@ const entry = join(folia, 'lx-folia')
 const publicDir = join(entry, 'public')
 mkdirSync(join(publicDir, 'jizura'), { recursive: true })
 mkdirSync(join(publicDir, 'fonts'), { recursive: true })
-for (const file of ['index.html', 'main.tsx', 'preferences.ts', 'settings.tsx', 'settings.css', 'assets.ts', 'useClassicViewportFit.ts', 'vite.config.ts', 'jizuraBuild.mjs', 'jizuraPreference.ts', 'foliaAndroidStyles.mjs']) {
+for (const file of ['index.html', 'main.tsx', 'preferences.ts', 'settings.tsx', 'settings.css', 'assets.ts', 'useClassicViewportFit.ts', 'vite.config.ts', 'jizuraBuild.mjs', 'jizuraPreference.ts', 'foliaAndroidStyles.mjs', 'communityPackage.ts', 'CommunityFrame.tsx', 'CommunitySettings.tsx']) {
   copyFileSync(join(script, file), join(entry, file))
 }
+mkdirSync(join(publicDir, 'community'), { recursive: true })
+for (const file of ['index.html', 'runner.js']) copyFileSync(join(script, 'community', file), join(publicDir, 'community', file))
+copyFileSync(join(lx, 'src/screens/PlayDetail/folia/communityCatalog.ts'), join(entry, 'communityCatalog.ts'))
 copyFileSync(join(lx, 'src/screens/PlayDetail/folia/playback.ts'), join(entry, 'playback.ts'))
 copyFileSync(join(lx, 'src/screens/PlayDetail/folia/typography.ts'), join(entry, 'typography.ts'))
 for (const file of ['jizura/jizura.engine.js', 'icon.svg']) {
