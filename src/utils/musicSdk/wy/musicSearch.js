@@ -46,7 +46,7 @@ export default {
   page: 0,
   allPage: 1,
 
-  musicSearch(str, page, limit) {
+  async musicSearch(str, page, limit) {
     const searchRequest = eapiRequest('/api/search/song/list/page', {
       keyword: str,
       needCorrect: '1',
@@ -56,7 +56,32 @@ export default {
       total: page == 1,
       limit,
     })
-    return searchRequest.promise.then(({ body }) => body)
+    const { statusCode, body } = await searchRequest.promise
+    if (statusCode !== 200) throw new Error(`网易搜索 HTTP ${statusCode}`)
+    // NetEase's mobile song route can report this application error even for known songs.
+    // Use the same catalog's other search route; do not retry through it on auth/rate-limit failures.
+    if (body?.code !== 400 || body.message !== '搜索结果空，请稍后重试') return body
+    const fallback = await eapiRequest('/api/cloudsearch/pc', {
+      s: str,
+      type: 1,
+      offset: limit * (page - 1),
+      total: page === 1,
+      limit,
+    }).promise
+    if (fallback.statusCode !== 200 || fallback.body?.code !== 200) {
+      throw new Error(`网易备用搜索失败：HTTP ${fallback.statusCode} / API ${fallback.body?.code ?? 'unknown'}`)
+    }
+    const result = fallback.body.result
+    if (!result || (!Array.isArray(result.songs) && result.songCount !== 0)) {
+      throw new Error('网易备用搜索返回格式异常')
+    }
+    return {
+      code: 200,
+      data: {
+        resources: (result.songs ?? []).map(simpleSongData => ({ baseInfo: { simpleSongData } })),
+        totalCount: result.songCount,
+      },
+    }
   },
 
   async searchBySerpApi(str) {
@@ -90,8 +115,9 @@ export default {
   handleResult(rawList) {
     if (!rawList) return []
 
-    return rawList.map((item) => {
-      item = item.baseInfo.simpleSongData
+    return rawList.flatMap((resource) => {
+      const item = resource?.baseInfo?.simpleSongData
+      if (item?.id == null || typeof item.name !== 'string' || !Array.isArray(item.ar) || !item.al) return []
 
       const types = []
       const _types = {}
@@ -124,7 +150,7 @@ export default {
       }
       types.reverse()
 
-      return {
+      return [{
         singer: this.getSinger(item.ar),
         artists: item.ar,
         name: item.name,
@@ -152,57 +178,44 @@ export default {
           noCopyrightRcmd: item.noCopyrightRcmd,
           mv: item.mv,
         },
-      }
+      }]
     })
   },
 
-  search(str, page = 1, limit, retryNum = 0, options = {}) {
-    if (++retryNum > 3) return Promise.reject(new Error('try max num'))
-    if (limit == null) limit = this.limit
-    return this.musicSearch(str, page, limit)
-      .then(async (result) => {
-        if (!result || result.code !== 200) {
-          console.log('retry search:', retryNum)
-          return this.search(str, page, limit, retryNum, options)
+  async search(str, page = 1, limit = this.limit, retryNum = 0, options = {}) {
+    limit ??= this.limit
+    let failure
+    for (let attempt = retryNum + 1; attempt <= 3; attempt++) {
+      try {
+        const result = await this.musicSearch(str, page, limit)
+        if (result?.code !== 200 || !result.data) {
+          throw new Error(`网易歌曲搜索失败：API ${result?.code ?? 'unknown'}`)
         }
         let list = this.handleResult(result.data.resources || [])
         if (list.length) {
           try {
-            const detail = await musicDetailApi.getList(
-              list.map((item) => item.songmid),
-              0,
-              true
-            )
-            list = detail.list
+            const detail = await musicDetailApi.getList(list.map((item) => item.songmid), 0, true)
+            // Details are optional; a filtered/empty detail response must not hide usable results.
+            const detailsById = new Map((detail?.list || []).map(item => [String(item.songmid ?? item.meta?.songId), item]))
+            list = list.map(item => detailsById.get(String(item.songmid)) ?? item)
           } catch (err) {
-            console.log(
-              'song detail supplement failed, fallback to raw search result:',
-              err.message
-            )
+            console.log('song detail supplement failed, fallback to raw search result:', err.message)
           }
         }
-        if (!list) return this.search(str, page, limit, retryNum, options)
         if (page === 1 && options.enableSerpApi) {
           const serpList = await this.searchBySerpApi(str)
           if (serpList.length) list = uniqueListBySongId([...serpList, ...list])
         }
-
         this.total = Math.max(result.data.totalCount || 0, list.length)
         this.page = page
-        this.allPage = this.total ? Math.ceil(this.total / this.limit) : 0
-
-        return {
-          list,
-          allPage: this.allPage,
-          limit: this.limit,
-          total: this.total,
-          source: 'wy',
-        }
-      })
-      .catch((err) => {
-        console.log('[WY][search] search_error, retry:', err.message, 'attempt:', retryNum)
-        return this.search(str, page, limit, retryNum, options)
-      })
+        this.allPage = Math.ceil(this.total / limit)
+        return { list, allPage: this.allPage, limit, total: this.total, source: 'wy' }
+      } catch (err) {
+        failure = err
+        console.log('[WY][search] search_error:', err.message, 'attempt:', attempt)
+      }
+    }
+    throw failure ?? new Error('网易歌曲搜索重试次数已用完')
   },
 
   searchSinger(str, page = 1, limit = 20, retryNum = 0) {
