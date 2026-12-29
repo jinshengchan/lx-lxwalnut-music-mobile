@@ -1,4 +1,5 @@
 import * as webdav from '@/utils/webdav'
+import type { ReviewKind, ReviewPicker } from './webdavReview'
 import { overwriteListFull } from '@/core/list'
 import { filterSensitiveSettingsForSync, getAllDataForSync, restoreBackupData } from './syncHelpers'
 import { confirmDialog, toast } from '@/utils/tools'
@@ -75,8 +76,8 @@ const debouncedSync = debounce(() => {
   if (settingState.setting['sync.webdav.autoSyncFrequency'] !== 'realtime') return
   if (!pendingDomains.size || isSyncing || !isAutomaticSyncEnabled()) return
   const requestVersion = pendingVersion
-  void uploadSelectedBackup().then((success) => {
-    if (!success) return
+  void uploadSelectedBackup(new Set(pendingDomains)).then((success) => {
+    if (!success) { if (requestVersion !== pendingVersion && pendingDomains.size) debouncedSync(); return }
     if (requestVersion === pendingVersion) {
       pendingDomains.clear()
       listsChanged = false
@@ -224,9 +225,11 @@ const uploadBackup = async (selection: LX.ConfigFile.BackupSelection) => {
   return timestamp
 }
 
-const uploadSelectedBackup = async (): Promise<boolean> => {
+const uploadSelectedBackup = async (changed?: ReadonlySet<WebDAVSyncDomain>): Promise<boolean> => {
   if (isSyncing || !isAutomaticSyncEnabled()) return false
   const selection = getWebDAVSelection()
+  if (changed) for (const key of Object.keys(selection) as Array<keyof typeof selection>)
+    if (key === 'webAccounts' || !changed.has(key as WebDAVSyncDomain)) selection[key] = false
   if (!Object.values(selection).some(Boolean)) return false
 
   isSyncing = true
@@ -253,8 +256,26 @@ export const triggerScheduledWebDAVSync = async () => {
   const frequency = settingState.setting['sync.webdav.autoSyncFrequency']
   if (!settingState.setting['sync.webdav.autoSync'] || !settingState.setting['sync.webdav.url'])
     return false
-  if (frequency === 'realtime') return false
   if (!isAutomaticSyncEnabled()) return false
+  if (frequency === 'realtime') {
+    // A cold launch is not a local edit. Never publish an empty/new device
+    // over another device's backup merely because the home screen mounted.
+    if (isSyncing) return false
+    const key = reviewConnection()
+    try {
+      const saved = await webdav.readBackupManifest(getRemoteBackupDirectory() + '/backup-manifest.json')
+      if (key !== reviewConnection() || !isAutomaticSyncEnabled()) return false
+      if (saved) {
+        const seen = Number(settingState.setting['sync.webdav.lastSyncTimeLists'] || 0)
+        const files = parseManifest(saved.content).files
+        const selected = getSelectedWebDAVBackupFileNames(getWebDAVSelection())
+        if (selected.some(name => (files[name]?.lastModified ?? 0) > seen))
+          toast('云端备份有更新，可在设置 → 同步中查看后恢复', 'long')
+      }
+      if (pendingDomains.size) debouncedSync()
+      return true
+    } catch { webDAVLog.warn('realtime_startup_check_failed'); return false }
+  }
 
   const now = new Date()
   const day = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
@@ -500,6 +521,7 @@ export async function manualUploadBackup() {
     toast(`上传失败: ${message}`, 'long')
   } finally {
     isSyncing = false
+    if (pendingDomains.size) debouncedSync()
   }
 }
 
@@ -597,9 +619,73 @@ export async function manualDownloadBackup() {
     toast(`下载失败: ${message}`, 'long')
   } finally {
     isSyncing = false
+    if (pendingDomains.size) debouncedSync()
   }
 }
 
 const resetClientAfterRestore = (selection: LX.ConfigFile.BackupSelection) => {
   if (selection.webAccounts) webdav.resetClient()
+}
+
+// Reviewed restore intentionally uses the current fork's versioned manifest,
+// not a second incompatible remote store. Never sends user changes to WebDAV.
+const reviewConnection = () => JSON.stringify(['sync.webdav.url', 'sync.webdav.username', 'sync.webdav.password', 'sync.webdav.path']
+  .map(k => settingState.setting[k as keyof LX.AppSetting]))
+const readReviewData = async (kind: ReviewKind) => {
+  const name = kind === 'lists' ? 'playlists.json' : 'settings.json'
+  const dir = getRemoteBackupDirectory()
+  const saved = await webdav.readBackupManifest(dir + '/backup-manifest.json')
+  const part = saved && parseManifest(saved.content).files[name]
+  const names = part ? [getVersionedName(name, part)] : kind === 'lists' ? [name, 'lists.json'] : [name]
+  for (const path of names) {
+    const content = await webdav.downloadFile(dir + '/' + path)
+    if (content === null && !part) continue
+    if (!content) throw new Error('备份清单中的文件缺失，已保留本机数据')
+    const view = parseWebDAVJsonFile(name, content)
+    if (part && view.lastModified !== part.lastModified) throw new Error('备份文件与清单不一致')
+    return view.data[kind]
+  }
+  throw new Error('没有找到可逐项恢复的备份，请检查 WebDAV 目录')
+}
+const listSelection: LX.ConfigFile.BackupSelection = {
+  lists: true, settings: false, cookies: false, images: false, themes: false,
+  webAccounts: false, playStats: false, downloadTasks: false,
+}
+export async function reviewWebDAVBackup(kind: ReviewKind, pick: ReviewPicker) {
+  if (isSyncing || !settingState.setting['sync.webdav.url']) { toast('请先配置 WebDAV 或等待当前同步结束'); return }
+  const { fingerprint, playlistReview, settingsReview } = require('./webdavReview') as typeof import('./webdavReview')
+  const conn = reviewConnection()
+  const selectKey = kind === 'lists' ? 'sync.webdav.syncLists' : 'sync.webdav.syncSettings'
+  const current = () => conn === reviewConnection() && settingState.setting[selectKey]
+  if (!current()) { toast('请先勾选此类同步内容'); return }
+  isSyncing = true
+  try {
+    const remote = await readReviewData(kind)
+    if (!current()) throw new Error('同步配置已变化，请重新查看')
+    const local = kind === 'lists' ? (await getAllDataForSync(listSelection)).lists : settingState.setting
+    const plan = kind === 'lists' ? playlistReview(local, remote) : settingsReview(settingState.setting, remote)
+    if (!plan.rows.length) { toast('没有需要恢复的差异'); return }
+    const rev = fingerprint(kind === 'lists' ? local : plan.rows)
+    const selected = await pick(plan.rows)
+    if (!selected?.size) return
+    if (!current()) throw new Error('同步配置已变化，请重新查看')
+    const again = await readReviewData(kind)
+    if (!current() || fingerprint(remote) !== fingerprint(again)) throw new Error('云端备份已变化，请重新查看')
+    if (kind === 'lists') {
+      const now = (await getAllDataForSync(listSelection)).lists
+      if (!current() || rev !== fingerprint(now)) throw new Error('本机歌单已变化，请重新查看')
+      const lists = playlistReview(now, remote).apply(selected)
+      await withAutoSyncSuppressed(() => restoreBackupData({ lists }, listSelection))
+    } else {
+      const next = settingsReview(settingState.setting, remote)
+      if (!current() || rev !== fingerprint(next.rows)) throw new Error('本机设置已变化，请重新查看')
+      await withAutoSyncSuppressed(async () => updateSetting(next.apply(selected)))
+    }
+    toast('已恢复所选项目，其他内容保持不变')
+  } catch (err: unknown) {
+    toast('未完成恢复：' + (err instanceof Error ? err.message : String(err)), 'long')
+  } finally {
+    isSyncing = false
+    if (pendingDomains.size) debouncedSync()
+  }
 }

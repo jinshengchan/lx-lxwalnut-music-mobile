@@ -17,10 +17,13 @@ import { useTheme } from '@/store/theme/hook'
 import { SvgIcon } from '@/components/common/SvgIcon'
 import { getSyncHost } from '@/utils/data'
 import { testConnection, resetClient } from '@/utils/webdav'
-import { manualDownloadBackup, manualUploadBackup } from '@/core/sync/webdavSync'
+import { manualDownloadBackup, manualUploadBackup, reviewWebDAVBackup } from '@/core/sync/webdavSync'
 import IsEnable from '@/screens/Home/Views/Setting/settings/Sync/IsEnable.tsx'
 
+import { useWebDAVReviewDialog } from './WebDAVReviewDialog'
+
 export default memo(() => {
+  const { pick, dialog } = useWebDAVReviewDialog()
   const t = useI18n()
   const theme = useTheme()
   const isAutoSync = useSettingValue('sync.webdav.autoSync')
@@ -234,6 +237,11 @@ export default memo(() => {
           </Button>
         </View>
 
+        <View style={styles.btnRow}>
+          <Button disabled={!isSyncLists} onPress={() => { void reviewWebDAVBackup('lists', pick) }}>按歌单恢复</Button>
+          <Button disabled={!isSyncSettings} onPress={() => { void reviewWebDAVBackup('settings', pick) }}>按项恢复常用设置</Button>
+        </View>
+        {dialog}
         <Text style={styles.lastSyncText} size={12} color={theme['c-font-label']}>
           上次 WebDAV 同步时间: {lastSyncTimeStr}
         </Text>
