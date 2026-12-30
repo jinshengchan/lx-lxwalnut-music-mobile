@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useRef, useState } from 'react'
-import { View, StatusBar, BackHandler } from 'react-native'
+import { View, Text, StatusBar, BackHandler } from 'react-native'
 import { Navigation } from 'react-native-navigation'
 import { WebView, type WebViewMessageEvent } from 'react-native-webview'
 import { usePlayMusicInfo } from '@/store/player/hook'
@@ -49,7 +49,8 @@ export default memo(({ componentId }: { componentId: string }) => {
   const [ready, setReady] = useState(false)
   const [jsReady, setJsReady] = useState(false)
   const playMusicInfo = usePlayMusicInfo()
-  const lastTrackRef = useRef('')
+  const trackId = playMusicInfo?.musicInfo?.id
+  const [failed, setFailed] = useState(false)
   const keptAwakeByThisRef = useRef(false)
 
   useEffect(() => {
@@ -78,9 +79,6 @@ export default memo(({ componentId }: { componentId: string }) => {
     syncRef.current.activate()
     return () => {
       webPlayerLog('page', 'page_unmount, release resources')
-      try {
-        webViewRef.current?.injectJavaScript('window.pauseAudio&&window.pauseAudio()')
-      } catch {}
       syncRef.current?.destroy()
       syncRef.current = null
     }
@@ -89,9 +87,6 @@ export default memo(({ componentId }: { componentId: string }) => {
   useEffect(() => {
     const onBackPress = () => {
       webPlayerLog('page', 'user_back, pause audio and release takeover')
-      try {
-        webViewRef.current?.injectJavaScript('window.pauseAudio&&window.pauseAudio()')
-      } catch {}
       syncRef.current?.destroy()
       setTimeout(() => {
         Navigation.pop(componentId)
@@ -104,21 +99,8 @@ export default memo(({ componentId }: { componentId: string }) => {
 
   useEffect(() => {
     if (!ready || !jsReady) return
-    syncRef.current?.setReady(true)
-    const t1 = setTimeout(() => syncRef.current?.onTrackChanged(), 500)
-    return () => {
-      clearTimeout(t1)
-    }
-  }, [ready, jsReady])
-
-  useEffect(() => {
-    if (!ready || !jsReady || !playMusicInfo) return
-    const key = `${playMusicInfo.musicInfo?.name || ''}_${playMusicInfo.musicInfo?.singer || ''}`
-    if (key !== lastTrackRef.current && key !== '_') {
-      lastTrackRef.current = key
-      setTimeout(() => syncRef.current?.onTrackChanged(), 100)
-    }
-  }, [playMusicInfo, ready, jsReady])
+    syncRef.current?.onTrackChanged()
+  }, [ready, jsReady, trackId])
 
   const onMsg = useCallback((e: WebViewMessageEvent) => {
     syncRef.current?.handleWebViewMessage(e)
@@ -131,6 +113,7 @@ export default memo(({ componentId }: { componentId: string }) => {
   useEffect(() => {
     syncRef.current?.addSyncCallback((t) => {
       if (t === 'ready') onReady()
+      if (t === 'failed' || t === 'loading') setFailed(t === 'failed')
     })
   }, [onReady])
 
@@ -152,12 +135,15 @@ export default memo(({ componentId }: { componentId: string }) => {
         allowFileAccess
         allowUniversalAccessFromFileURLs
         onLoadEnd={onLoadEnd}
+        onError={() => syncRef.current?.fail()}
+        onRenderProcessGone={() => syncRef.current?.fail()}
         setWebContentsDebuggingEnabled
         androidLayerType="hardware"
         injectedJavaScript={RENDER_DETECT_SCRIPT}
       />
+      {failed && <Text style={s.error}>可视化音频加载失败，请返回普通播放或更换音源。</Text>}
     </View>
   )
 })
 
-const s = createStyle({ root: { flex: 1, backgroundColor: '#000' }, wv: { flex: 1 } })
+const s = createStyle({ root: { flex: 1, backgroundColor: '#000' }, wv: { flex: 1 }, error: { color: '#fff', backgroundColor: '#222', padding: 10 } })

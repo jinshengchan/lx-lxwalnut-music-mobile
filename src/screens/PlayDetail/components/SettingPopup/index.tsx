@@ -25,6 +25,7 @@ import SettingMiniLyricFontSize from './settings/SettingMiniLyricFontSize'
 import SettingShowPlayerOnLyric from './settings/SettingShowPlayerOnLyric'
 import SettingVolume from './settings/SettingVolume'
 import SettingPlaybackRate from './settings/SettingPlaybackRate'
+import SettingFoliaMode from './settings/SettingFoliaMode'
 
 interface SettingPopupProps {
   direction: 'vertical' | 'horizontal'
@@ -97,6 +98,7 @@ export default forwardRef<SettingPopupType, SettingPopupProps>(({ direction }, r
               <GroupCard>
                 <SettingMiniLyricAlign />
                 <SettingLrcAlign />
+                <SettingFoliaMode />
                 <SettingLyricProgress />
                 <SettingCoverSpin />
                 <SettingShowPlayerOnLyric />

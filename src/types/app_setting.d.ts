@@ -1,4 +1,6 @@
 import type { I18n } from '@/lang/i18n'
+import type { FoliaMode } from '@/screens/PlayDetail/folia/playback'
+import type { FoliaTypographyBackup } from '@/screens/PlayDetail/folia/typography'
 import { NAV_ID_Type } from '@/config/constant.ts'
 
 declare global {
@@ -319,6 +321,10 @@ declare global {
       'playDetail.bgTuneRev': number
 
       'playDetail.profiles': PlayDetailProfiles
+      'playDetail.foliaMode': 'native' | FoliaMode
+      'playDetail.foliaRandom': boolean
+      'playDetail.foliaRandomModes': FoliaMode[]
+      'playDetail.foliaTypography': FoliaTypographyBackup | null
       'playDetail.isKeepAwake': boolean
 
       'desktopLyric.enable': boolean

@@ -19,6 +19,7 @@ import StatusBar from '@/components/common/StatusBar'
 import useCoverLuminance from '@/utils/hooks/useCoverLuminance'
 import PlaybackSourceQuality from '../../components/PlaybackSourceQuality'
 import TransitionGuardView from '../../components/TransitionGuardView'
+import { ImmersiveEntryButton } from './Btn'
 const HEADER_HEIGHT = scaleSizeH(_HEADER_HEIGHT)
 const ICON_SIZE = 22
 const DOT_ACTIVE_WIDTH = scaleSizeW(18)
@@ -56,7 +57,9 @@ const AnimatedIndicatorDot = ({ isActive, color }: { isActive: boolean; color: s
 }
 
 const HeaderNew = memo(
-  ({ pageIndex, pageCount = 2 }: { pageIndex?: number; pageCount?: 2 | 3 }) => {
+  ({ pageIndex, pageCount = 2, onEnterImmersive }: {
+    pageIndex?: number; pageCount?: 2 | 3; onEnterImmersive?: () => void
+  }) => {
     const popupRef = useRef<SettingPopupType>(null)
     const statusBarHeight = useStatusbarHeight()
     const theme = useTheme()
@@ -79,6 +82,7 @@ const HeaderNew = memo(
     const iconGap = scaleSizeW(12)
     const dotGap = scaleSizeW(8)
     const containerPadding = scaleSizeW(10)
+    const indicatorWidth = DOT_ACTIVE_WIDTH + (pageCount - 1) * (DOT_INACTIVE_WIDTH + dotGap)
 
     return (
       <TransitionGuardView
@@ -105,6 +109,17 @@ const HeaderNew = memo(
               <Icon name="chevron-left" color={iconColor} size={24} />
             </TouchableOpacity>
           </View>
+          {onEnterImmersive && (
+            <View
+              pointerEvents="box-none"
+              style={[styles.immersiveEntrySlot, {
+                left: containerPadding + scaleSizeW(44),
+                right: (winWidth + indicatorWidth) / 2,
+              }]}
+            >
+              <ImmersiveEntryButton color={iconColor} onPress={onEnterImmersive} />
+            </View>
+          )}
           <View style={styles.centerArea}>
             <View style={[styles.pageIndicator, { gap: dotGap }]}>
               <AnimatedIndicatorDot isActive={activeIndex === 0} color={iconColor} />
@@ -136,6 +151,12 @@ const styles = StyleSheet.create({
   },
   leftArea: {
     alignItems: 'flex-start',
+  },
+  immersiveEntrySlot: {
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
+    alignItems: 'center',
   },
   centerArea: {
     flex: 1,
