@@ -75,6 +75,7 @@ import java.util.Set;
 import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 
+import com.facebook.react.modules.network.OkHttpClientProvider;
 import okhttp3.Call;
 import okhttp3.Callback;
 import okhttp3.CookieJar;
@@ -84,6 +85,7 @@ import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.RequestBody;
 import okhttp3.Response;
+import okhttp3.ResponseBody;
 
 import com.lxwalnut.music.mobile.XiaoAiForegroundService;
 
@@ -1731,6 +1733,68 @@ public class UtilsModule extends ReactContextBaseJavaModule {
   }
 
   // https://blog.51cto.com/u_15298568/3121162
+  @ReactMethod
+  public void probeAudioRange(String url, ReadableMap headers, int timeoutMs, Promise promise) {
+    probeAudio(url, headers, timeoutMs, false, promise);
+  }
+
+  @ReactMethod
+  public void probeAudioHeader(String url, ReadableMap headers, int timeoutMs, Promise promise) {
+    probeAudio(url, headers, timeoutMs, true, promise);
+  }
+
+  private void probeAudio(String url, ReadableMap headers, int timeoutMs, boolean readHeader, Promise promise) {
+    try {
+      Request.Builder request = new Request.Builder().url(url);
+      ReadableMapKeySetIterator keys = headers.keySetIterator();
+      while (keys.hasNextKey()) {
+        String name = keys.nextKey();
+        request.header(name, headers.getString(name));
+      }
+      final int headerBytes = 4096;
+      request.header("Range", readHeader ? "bytes=0-" + (headerBytes - 1) : "bytes=0-0")
+          .header("Accept-Encoding", "identity");
+      Call probe = OkHttpClientProvider.getOkHttpClient().newCall(request.build());
+      probe.timeout().timeout(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS);
+      probe.enqueue(new Callback() {
+        @Override
+        public void onFailure(Call call, java.io.IOException error) {
+          promise.reject("AUDIO_PROBE_FAILED", error);
+        }
+
+        @Override
+        public void onResponse(Call call, Response response) {
+          try {
+            WritableMap result = Arguments.createMap();
+            result.putInt("status", response.code());
+            WritableMap responseHeaders = Arguments.createMap();
+            for (String name : response.headers().names()) {
+              responseHeaders.putString(name.toLowerCase(java.util.Locale.ROOT), response.header(name));
+            }
+            result.putMap("headers", responseHeaders);
+            ResponseBody body = response.body();
+            boolean hasBody = body != null && response.isSuccessful()
+                && body.contentLength() != 0 && body.source().request(1);
+            result.putBoolean("hasBody", hasBody);
+            if (hasBody && readHeader) {
+              byte[] prefix = response.peekBody(headerBytes).bytes();
+              result.putString("prefixBase64", android.util.Base64.encodeToString(prefix, android.util.Base64.NO_WRAP));
+            }
+            promise.resolve(result);
+          } catch (java.io.IOException error) {
+            promise.reject("AUDIO_PROBE_FAILED", error);
+          } finally {
+            // Cancel first: closing an active OkHttp response can drain unread bytes for reuse.
+            call.cancel();
+            response.close();
+          }
+        }
+      });
+    } catch (IllegalArgumentException error) {
+      promise.reject("AUDIO_PROBE_FAILED", error);
+    }
+  }
+
   @ReactMethod
   public void openNotificationPermissionActivity(Promise promise) {
     Intent intent = new Intent();

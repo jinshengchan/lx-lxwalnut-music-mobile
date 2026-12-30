@@ -2,6 +2,8 @@ import RNFetchBlob from 'rn-fetch-blob'
 import { httpFetch } from '../../request'
 import { sizeFormate } from '../../index'
 import { getConfiguredUserApiId } from '@/core/userApi'
+import { probeAudioRange } from '@/utils/urlProbe'
+import { hasPcmWavHeader, readAudioFormat, readHiResFormat, isHiResAudioFormat } from './hiRes'
 import { searchLog } from '@/utils/log'
 import { decryptQsUrl, resolveKey, decryptAudioAsync } from '@/utils/qsCencDecrypt'
 
@@ -86,24 +88,11 @@ const fetchSeoTrack = async (trackId) => {
   throw lastErr || new Error('汽水音乐未返回播放信息')
 }
 
-const QUALITY_SCORE = {
-  highest: 3,
-  higher: 2,
-  medium: 1,
-}
-
 const selectVideo = (videos, type) => {
-  const candidates = (Array.isArray(videos) ? videos : []).filter(
-    (item) => item && (item.main_url || item.backup_url)
-  )
-  if (!candidates.length) return null
-  const score = (item) => QUALITY_SCORE[item.video_meta?.quality] ?? 0
-  const sorted = candidates.slice().sort((a, b) => score(b) - score(a))
-  // 汽水只有 AAC 三档，128k 走 higher，其余音质一律给最高档
-  if (type === '128k') {
-    return sorted.find((item) => item.video_meta?.quality === 'higher') || sorted[sorted.length - 1]
-  }
-  return sorted[0]
+  const grade = type === '320k' ? 'highest' : type === '128k' ? 'higher' : null
+  if (!grade || !Array.isArray(videos)) return null
+  return videos.find(item => (item?.main_url || item?.backup_url) &&
+    parseVideoModel(item.video_meta)?.quality === grade) ?? null
 }
 
 const parseVideoModel = (raw) => {
@@ -277,7 +266,9 @@ const downloadAndDecrypt = async (encUrl, spadeA, ext, headers) => {
     )
     await RNFetchBlob.fs.writeFile(decPath, Buffer.from(result.buffer).toString('base64'), 'base64')
     await RNFetchBlob.fs.unlink(encPath).catch(() => {})
-    return { url: `file://${decPath}`, ext: result.extension }
+    // 带上解密产物前 16KB，供 hires 按解密后实际参数验档（见 getMusicUrl 的 hires 分支）
+    const prefixBase64 = Buffer.from(result.buffer.slice(0, 16384)).toString('base64')
+    return { url: `file://${decPath}`, ext: result.extension, prefixBase64 }
   } catch (err) {
     await RNFetchBlob.fs.unlink(encPath).catch(() => {})
     await RNFetchBlob.fs.unlink(decPath).catch(() => {})
@@ -285,11 +276,32 @@ const downloadAndDecrypt = async (encUrl, spadeA, ext, headers) => {
   }
 }
 
-export const getMusicUrl = (songInfo, type) => {
+export const getMusicUrl = (songInfo, type, requireExactQuality = false) => {
   const requestObj = {}
   requestObj.promise = (async () => {
     const trackId = resolveQsTrackId(songInfo)
     if (!trackId) throw new Error('汽水音乐缺少 track_id')
+
+    const verifyHiRes = (url, prefixBase64) => {
+      const fmt = readAudioFormat(prefixBase64)
+      if (isHiResAudioFormat(fmt)) return { url, type, headers: { ...playHeaders } }
+      log.warn(
+        `hires_verify source=qs track_id=${trackId} codec=${fmt?.codec || 'unknown'} sample_rate=${fmt?.sampleRate || 0} result=unverified`
+      )
+      if (requireExactQuality) throw new Error('汽水音乐 Hi-Res 音频规格未通过验证')
+      return getMusicUrl(songInfo, '320k', true).promise.catch(() =>
+        getMusicUrl(songInfo, '128k', true).promise
+      )
+    }
+
+    if (type === 'master') {
+      const wav = await fetchOriginalWav(trackId).catch(() => null)
+      if (wav) return { url: wav.url, type, headers: { ...playHeaders } }
+    } else if (type === 'hires') {
+      const result = await fetchOfficialSizes(trackId).catch(() => null)
+      if (result?.hires) return { url: result.hires.url, type, headers: { ...playHeaders } }
+      // 明文 Hi-Res 未确认时继续查询音轨，再按实际音频参数验档。
+    }
 
     let picked = null
     let keySeed = ''
@@ -314,13 +326,23 @@ export const getMusicUrl = (songInfo, type) => {
       return { url, type, headers: { ...playHeaders } }
     }
 
+    if (type === 'master') {
+      const wav = await probeVerifiedClear([picked], 'master')
+      if (!wav) throw new Error('汽水音乐没有可验证的原始 WAV')
+      return { url: wav.url, type, headers: { ...playHeaders } }
+    }
+
     const meta = picked.video_meta || picked
     const encRaw = picked.main_url || picked.backup_url_1 || picked.backup_url
     const encUrl = decryptQsUrl(encRaw, keySeed)
     if (!encUrl.startsWith('http')) throw new Error('汽水音乐播放地址解密失败')
 
-    // 明文档：直接返回直链
+    // 明文 Hi-Res 先探测文件头。
     if (isPlain(meta)) {
+      if (type === 'hires') {
+        const probe = await probeAudioRange(encUrl, playHeaders, 2500, true).catch(() => null)
+        return verifyHiRes(encUrl, probe?.prefixBase64)
+      }
       return { url: encUrl, type, headers: { ...playHeaders } }
     }
 
@@ -330,6 +352,7 @@ export const getMusicUrl = (songInfo, type) => {
     const ext = meta.vtype === 'flac' ? 'flac' : 'm4a'
     const decrypted = await downloadAndDecrypt(encUrl, spadeA, ext, playHeaders)
     log.warn(`cenc_decrypted source=qs track_id=${trackId} quality=${type} ext=${decrypted.ext}`)
+    if (type === 'hires') return verifyHiRes(decrypted.url, decrypted.prefixBase64)
     return { url: decrypted.url, type, headers: { ...playHeaders } }
   })().catch((err) => {
     log.error(`load_url_failed source=qs stage=get_music_url reason=${err?.message || 'unknown'}`)
@@ -460,17 +483,66 @@ const fetchVideoTicket = (vid, params) => {
         model = null
       }
     }
-    const rawList = model?.video_list || data?.data?.video_list || []
+    const directList = data?.data?.video_list || []
+    const rawList = model?.video_list || directList
     const videoList = Array.isArray(rawList) ? rawList : Object.values(rawList)
     const result = {
       fallbackApi: data?.data?.fallback_api || model?.fallback_api || '',
       keySeed: data?.data?.key_seed || model?.key_seed || '',
       videoList,
+      directVideoList: Array.isArray(directList) ? directList : Object.values(directList),
     }
     if (videoUrlCache.size >= CACHE_MAX) videoUrlCache.clear()
     videoUrlCache.set(key, { expire: Date.now() + CACHE_TTL, data: result })
     return result
   })
+}
+
+const probeVerifiedClear = async (rows, type) => {
+  const candidates = rows.flatMap(row => {
+    const meta = parseVideoModel(row?.video_meta) ?? row
+    if (!meta || (type === 'master' ? meta.quality && meta.quality !== 'original' : meta.quality !== 'hi_res')) return []
+    const method = String(meta.encryption_method ?? row.encryption_method ?? '').toLowerCase()
+    if ((method && method !== 'none') || meta.encrypted || row.encrypted ||
+        Number(meta.encrypt ?? row.encrypt) > 0 || meta.spade_a || row.spade_a) return []
+    return [row.main_url, row.backup_url_1, row.backup_url]
+      .filter(value => typeof value === 'string')
+      // 原始 WAV 票据也会把明文 HTTPS 地址用 Base64 包装。
+      .map(value => type === 'master' && /^[a-z0-9+/]+={0,2}$/i.test(value)
+        ? Buffer.from(value, 'base64').toString('utf8')
+        : value)
+      .filter(url =>
+        /^https:\/\/(?:[a-z0-9-]+\.)*(?:ixigua|douyinvod|douyinstatic)\.com\/[^\s\\]*$/i.test(url) ||
+        (type === 'master' && /^https:\/\/(?:[a-z0-9-]+\.)+volcautovod\.com\/[^\s\\]*$/i.test(url))
+      )
+  })
+  const probeTimeout = type === 'master' ? 6000 : 2500
+  for (const url of [...new Set(candidates)].slice(0, 2)) {
+    const probe = await probeAudioRange(url, playHeaders, probeTimeout, true)
+    if (!probe?.hasBody || (probe.status !== 200 &&
+        !(probe.status === 206 && /^bytes\s+0-/i.test(probe.headers.get('content-range') ?? '')))) continue
+    const format = type === 'master'
+      ? (hasPcmWavHeader(probe.prefixBase64) ? 'wav' : null)
+      : readHiResFormat(probe.prefixBase64)
+    if (format) return { url, format, bytes: probe.totalBytes }
+  }
+  return null
+}
+
+const verifyOriginalTicket = (ticket) => {
+  if (!ticket) return Promise.resolve(null)
+  ticket.verifiedWav ??= probeVerifiedClear([...ticket.directVideoList, ...ticket.videoList], 'master')
+    .catch(() => null)
+    .then(wav => {
+      if (!wav) delete ticket.verifiedWav
+      return wav
+    })
+  return ticket.verifiedWav
+}
+
+const fetchOriginalWav = async (trackId) => {
+  const vid = await fetchVideoId(trackId)
+  return verifyOriginalTicket(await fetchVideoTicket(vid, { codec_type: '6', format_type: '0' }))
 }
 
 // 手动拆 query：Hermes 引擎里 URL.searchParams 支持不完整，直接用字符串拆分更稳。
@@ -539,7 +611,7 @@ const sizesFromOfficial = (lists) => {
       const meta = item?.video_meta || item
       const quality = OFFICIAL_QUALITY[meta?.quality]
       const size = Number(meta?.size)
-      if (!quality || !Number.isFinite(size) || size <= 0) continue
+      if (!quality || quality === 'hires' || quality === 'atmos' || !Number.isFinite(size) || size <= 0) continue
       const enc = String(meta?.encryption_method || '').toLowerCase()
       const encrypted = enc !== '' && enc !== 'none'
       if (!candidates[quality] || (!encrypted && candidates[quality].encrypted)) {
@@ -563,17 +635,11 @@ const fetchOfficialSizes = async (trackId) => {
     log.warn(`official_sizes_fail stage=vid track_id=${trackId} reason=${err?.message}`)
     throw err
   }
-  let ticket
-  try {
-    ticket = await fetchVideoTicket(vid, { format_type: '6' })
-  } catch (err) {
-    log.warn(`official_sizes_fail stage=ticket track_id=${trackId} reason=${err?.message}`)
-    throw err
-  }
+  const ticket = await fetchVideoTicket(vid, { format_type: '6' }).catch(() => null)
   const [fplayList, masterTicket] = await Promise.all([
-    fetchFplayList(ticket.fallbackApi, ticket.keySeed).catch((err) => {
+    (ticket ? fetchFplayList(ticket.fallbackApi, ticket.keySeed) : Promise.resolve([])).catch((err) => {
       log.warn(`official_sizes_fail stage=fplay track_id=${trackId} reason=${err?.message}`)
-      return []
+      return null
     }),
     // 母带 original wav 来自 codec_type=6 的 video_model
     fetchVideoTicket(vid, { codec_type: '6', format_type: '0' }).catch((err) => {
@@ -581,13 +647,23 @@ const fetchOfficialSizes = async (trackId) => {
       return null
     }),
   ])
-  const sizes = sizesFromOfficial([fplayList, masterTicket?.videoList || [], ticket.videoList])
+  const lists = [fplayList ?? [], masterTicket?.videoList ?? [], ticket?.videoList ?? []]
+  const sizes = sizesFromOfficial(lists)
+  const [original, hires] = await Promise.all([
+    verifyOriginalTicket(masterTicket),
+    probeVerifiedClear(lists.flat(), 'hires'),
+  ])
+  if (original) sizes.master = original.bytes
+  if (hires) sizes.hires = hires.bytes
+  if (!Object.keys(sizes).length && (!ticket || !masterTicket || !fplayList)) {
+    throw new Error('汽水音乐官方档位查询未完成')
+  }
   log.warn(
-    `official_sizes_done track_id=${trackId} fplay=${fplayList.length} master=${
+    `official_sizes_done track_id=${trackId} fplay=${fplayList?.length ?? 0} master=${
       masterTicket?.videoList?.length || 0
-    } ticket=${ticket.videoList.length} mapped=${Object.keys(sizes).join(',')}`
+    } ticket=${ticket?.videoList?.length ?? 0} mapped=${Object.keys(sizes).join(',')}`
   )
-  return sizes
+  return { sizes, original, hires }
 }
 
 // 从 seo_track 提取体积（官方 video/url 不可用时的兜底）
@@ -605,20 +681,22 @@ const sizesFromSeoTrack = (data) => {
   return sizes
 }
 
+// 按 trackId 缓存上次验证过的档位结果：查询失败时回落到这份缓存，
+// 而不是把网络失败误报成「这首歌没有档位」。
+const actualQualitiesCache = new Map()
+
 // 查询这首歌「实际拥有」的明文档位及真实体积：{ [quality]: { size: 'x MB' } }
 // 以官方 video/url 明文档位为准，失败回退 seo_track（仅 128k/320k）。
 // 下载弹窗和播放切换音质都用它重建列表——歌曲没有的档位一律不展示。
-// 返回 null 表示没查到任何档位，调用方应保留原列表。
+// 返回约定：非空对象=查到的档位；空对象=查询完成但这首歌没有可展示的档位；
+// null=两路查询都失败且无缓存（真失败，调用方应保留原列表/提示查询失败）。
+/** @returns {Promise<Record<string, { size: string | null, format?: string }> | null>} */
 export const fetchActualQualities = async (musicInfo) => {
   const trackId = resolveQsTrackId(musicInfo)
   if (!trackId) return null
 
-  let sizes = null
-  try {
-    sizes = await fetchOfficialSizes(trackId)
-  } catch {
-    sizes = null
-  }
+  const official = await fetchOfficialSizes(trackId).catch(() => null)
+  let sizes = official?.sizes
   if (!sizes || !Object.keys(sizes).length) {
     try {
       const data = await fetchSeoTrack(trackId)
@@ -627,12 +705,34 @@ export const fetchActualQualities = async (musicInfo) => {
       sizes = null
     }
   }
-  if (!sizes || !Object.keys(sizes).length) return null
+  if (!sizes || !Object.keys(sizes).length) {
+    if (official) return {}
+    const cached = actualQualitiesCache.get(trackId)
+    if (cached) {
+      log.warn(`actual_qualities source=qs track_id=${trackId} action=use_cache reason=query_failed`)
+      return cached
+    }
+    log.warn(`actual_qualities source=qs track_id=${trackId} action=query_failed cache=miss`)
+    return null
+  }
 
   const result = {}
   for (const [type, size] of Object.entries(sizes)) {
-    result[type] = { size: sizeFormate(size) }
+    const format = type === 'master' ? official?.original?.format : type === 'hires' ? official?.hires?.format : undefined
+    result[type] = { size: size > 0 ? sizeFormate(size) : null, format }
   }
+  // 单档探头偶尔失败（如母带 WAV 探头超时）会让本次结果缺档，但这档此前
+  // 已验证过——把缓存里有、本次缺失的档位补回来；本次查到的新值优先，不覆盖。
+  const cached = actualQualitiesCache.get(trackId)
+  if (cached) {
+    const mergedTiers = Object.keys(cached).filter((type) => !(type in result))
+    for (const type of mergedTiers) result[type] = cached[type]
+    if (mergedTiers.length) {
+      log.warn(`actual_qualities source=qs track_id=${trackId} action=merge_cache tiers=${mergedTiers.join(',')}`)
+    }
+  }
+  if (actualQualitiesCache.size >= CACHE_MAX) actualQualitiesCache.clear()
+  actualQualitiesCache.set(trackId, result)
   log.warn(
     `actual_qualities source=qs track_id=${trackId} ${Object.entries(sizes)
       .map(([type, size]) => `${type}=${sizeFormate(size)}`)

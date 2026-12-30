@@ -33,7 +33,8 @@ export default {
         tag_num: 10,
       },
     })
-    const { body } = await this.requestObj.promise
+    const { statusCode, body } = await this.requestObj.promise
+    if (statusCode !== 200) return []
     const data = typeof body === 'string' ? JSON.parse(body) : body
     if (data?.code != 0 || !Array.isArray(data?.result?.tag)) return []
     const words = data.result.tag.map((item) => clean(item?.value ?? item?.term)).filter(Boolean)

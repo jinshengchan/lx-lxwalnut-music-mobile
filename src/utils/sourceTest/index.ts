@@ -78,7 +78,7 @@ export const testSource = async ({
 
   const sourceApis = global.lx.apis?.[source.id]
   const isSupported =
-    (global.lx.qualityList?.[source.id]?.length ?? 0) > 0 || !!sourceApis?.getMusicUrl
+    source.id === 'qs' || (global.lx.qualityList?.[source.id]?.length ?? 0) > 0 || !!sourceApis?.getMusicUrl
   if (!isSupported) {
     sourceTestLog.event(
       `[${source.name}] 当前音源不支持该平台，跳过测试`,

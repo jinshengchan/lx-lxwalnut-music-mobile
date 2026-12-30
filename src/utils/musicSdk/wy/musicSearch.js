@@ -129,8 +129,9 @@ export default {
   handleResult(rawList) {
     if (!rawList) return []
 
-    return rawList.map((item) => {
-      item = item.baseInfo.simpleSongData
+    return rawList.flatMap((resource) => {
+      const item = resource?.baseInfo?.simpleSongData
+      if (item?.id == null || typeof item.name !== 'string' || !Array.isArray(item.ar) || !item.al) return []
 
       const types = []
       const _types = {}
@@ -163,7 +164,7 @@ export default {
       }
       types.reverse()
 
-      return {
+      return [{
         singer: this.getSinger(item.ar),
         artists: item.ar,
         name: item.name,
@@ -191,7 +192,7 @@ export default {
           noCopyrightRcmd: item.noCopyrightRcmd,
           mv: item.mv,
         },
-      }
+      }]
     })
   },
 
@@ -207,12 +208,10 @@ export default {
         let list = this.handleResult(result.data.resources || [])
         if (list.length) {
           try {
-            const detail = await musicDetailApi.getList(
-              list.map((item) => item.songmid),
-              0,
-              true
-            )
-            list = detail.list
+            const detail = await musicDetailApi.getList(list.map((item) => item.songmid), 0, true)
+            // Details are optional; a filtered/empty detail response must not hide usable results.
+            const detailsById = new Map((detail?.list || []).map(item => [String(item.songmid ?? item.meta?.songId), item]))
+            list = list.map(item => detailsById.get(String(item.songmid)) ?? item)
           } catch (err) {
             console.log(
               'song detail supplement failed, fallback to raw search result:',

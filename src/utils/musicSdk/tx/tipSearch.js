@@ -13,17 +13,19 @@ export default {
       }
     )
     return this.requestObj.promise.then(({ statusCode, body }) => {
-      if (statusCode != 200 || body.code != 0) return Promise.reject(new Error('请求失败'))
+      if (statusCode != 200 || body?.code != 0) return Promise.reject(new Error('请求失败'))
       return body.data
     })
   },
   handleResult(rawData) {
-    return (rawData || []).map((info) => `${info.name} - ${info.singer}`)
+    return Array.isArray(rawData)
+      ? rawData.flatMap((info) => typeof info?.name === 'string' && info.name.trim() ? [info.name.trim()] : [])
+      : []
   },
   cancelTipSearch() {
     if (this.requestObj && this.requestObj.cancelHttp) this.requestObj.cancelHttp()
   },
   async search(str) {
-    return this.tipSearch(str).then((result) => this.handleResult(result.song?.itemlist))
+    return this.tipSearch(str).then((result) => this.handleResult(result?.song?.itemlist))
   },
 }

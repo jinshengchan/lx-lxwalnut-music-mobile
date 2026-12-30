@@ -230,6 +230,11 @@ export const search = async (
     })
   } else {
     if (listInfo?.key == key && listInfo?.list.length) {
+      if (sourceId === 'qs') {
+        // 上游 qs 无本地档位缓存：命中缓存时异步补查实际档位，列表先原样返回
+        const qsList = listInfo.list.filter((item) => item.source === 'qs')
+        if (qsList.length) void supplementQuality(qsList, 'qs')
+      }
       return listInfo?.list
     }
 

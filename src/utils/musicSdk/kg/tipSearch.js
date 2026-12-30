@@ -18,7 +18,7 @@ export default {
     return this.requestObj.then((body) => body?.[0]?.RecordDatas ?? [])
   },
   handleResult(rawData) {
-    return (rawData || []).map((info) => info.HintInfo)
+    return (rawData || []).flatMap((info) => typeof info?.HintInfo === 'string' && info.HintInfo.trim() ? [info.HintInfo.trim()] : [])
   },
   async search(str) {
     return this.tipSearchBySong(str).then((result) => this.handleResult(result))

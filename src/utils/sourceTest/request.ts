@@ -118,6 +118,7 @@ export const getMusicUrlWithTimeout = async (
       quality,
       isRefresh: true,
       allowToggleSource: false,
+      requireExactQuality: musicInfoForApi.source === 'qs',
       silent: true,
     }),
     timeoutPromise,

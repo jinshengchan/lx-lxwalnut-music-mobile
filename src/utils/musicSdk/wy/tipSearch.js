@@ -1,6 +1,5 @@
 import { httpFetch } from '../../request'
 import { weapi } from './utils/crypto'
-import { formatSingerName } from '../utils'
 
 export default {
   requestObj: null,
@@ -18,12 +17,14 @@ export default {
       form: weapi({ s: str }),
     })
     return this.requestObj.promise.then(({ statusCode, body }) => {
-      if (statusCode != 200 || body.code != 200) return Promise.reject(new Error('请求失败'))
-      return body.result.songs
+      if (statusCode != 200 || body?.code != 200) return Promise.reject(new Error('请求失败'))
+      return body.result?.songs
     })
   },
   handleResult(rawData) {
-    return (rawData || []).map((info) => `${info.name} - ${formatSingerName(info.artists, 'name')}`)
+    return Array.isArray(rawData)
+      ? rawData.flatMap((info) => typeof info?.name === 'string' && info.name.trim() ? [info.name.trim()] : [])
+      : []
   },
   async search(str) {
     return this.tipSearchBySong(str).then((result) => this.handleResult(result))

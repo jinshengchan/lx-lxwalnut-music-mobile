@@ -12,6 +12,7 @@ import { setStatusText } from '@/core/player/playStatus'
 import { useI18n } from '@/lang'
 import playerAction from '@/store/player/action'
 import playerState from '@/store/player/state'
+import { fetchActualQualities } from '@/utils/musicSdk/qs/musicDetail.js'
 
 export interface QualitySelectPopupType {
   show: () => void
@@ -66,11 +67,43 @@ export default forwardRef<QualitySelectPopupType, { compact?: boolean }>((_props
   const { s, palette } = useSheetPalette()
   const { height: windowHeight } = useWindowSize()
   const [selectedQuality, setSelectedQuality] = useState<LX.Quality>(playerState.playQuality)
+  const [qsQualities, setQsQualities] = useState<Record<string, { size?: string | null; format?: string }> | null>(null)
+  // 查询真失败（fetchActualQualities 返回 null：两路都失败且无缓存）与
+  // 「查到了但这首歌没档位」（返回空对象）要分开显示，别把网络失败说成没档位。
+  const [qsQueryFailed, setQsQueryFailed] = useState(false)
+  const requestId = useRef(0)
   const panelRef = useRef<AnimatedSlideUpPanelType>(null)
+
+  const loadQsQualities = useCallback((info: LX.Music.MusicInfo) => {
+    const request = ++requestId.current
+    setQsQualities(null)
+    setQsQueryFailed(false)
+    void fetchActualQualities(info as LX.Music.MusicInfoOnline).then((values: Record<string, { size?: string | null; format?: string }> | null) => {
+      if (requestId.current !== request || playerState.playMusicInfo.musicInfo?.id !== info.id) return
+      if (values === null) {
+        setQsQueryFailed(true)
+        setQsQualities({})
+      } else {
+        setQsQualities(values)
+      }
+    })
+  }, [])
+
+  const handleRetryQsQualities = useCallback(() => {
+    const info = playerState.playMusicInfo.musicInfo
+    if (info && !('progress' in info) && info.source === 'qs') loadQsQualities(info)
+  }, [loadQsQualities])
 
   useImperativeHandle(ref, () => ({
     show() {
       setSelectedQuality(playerState.playQuality)
+      const info = playerState.playMusicInfo.musicInfo
+      if (info && !('progress' in info) && info.source === 'qs') {
+        loadQsQualities(info)
+      } else {
+        setQsQualities(null)
+        setQsQueryFailed(false)
+      }
       panelRef.current?.setVisible(true)
     },
   }))
@@ -81,7 +114,8 @@ export default forwardRef<QualitySelectPopupType, { compact?: boolean }>((_props
 
   const handleSelect = useCallback(async (quality: LX.Quality) => {
     const musicInfo = playerState.playMusicInfo.musicInfo as LX.Music.MusicInfoOnline | null
-    if (!musicInfo) return
+    if (!musicInfo || 'progress' in musicInfo) return
+    if (musicInfo.source === 'qs' && !qsQualities?.[quality]) return
 
     panelRef.current?.setVisible(false)
     setSelectedQuality(quality)
@@ -90,21 +124,30 @@ export default forwardRef<QualitySelectPopupType, { compact?: boolean }>((_props
     setStatusText(`尝试切换 ${quality.toUpperCase()}`)
 
     const { setMusicUrl } = await import('@/core/player/player')
-    setMusicUrl(musicInfo, true)
-  }, [])
+    if (playerState.playMusicInfo.musicInfo?.id === musicInfo.id) {
+      setMusicUrl(musicInfo, true)
+    }
+  }, [qsQualities])
 
   const musicInfo = playerState.playMusicInfo.musicInfo as LX.Music.MusicInfoOnline | null
-  const qualitys = musicInfo?.meta?._qualitys as
-    | Record<string, { size?: number | string | null }>
+  const isQs = musicInfo?.source === 'qs'
+  const qualitys = (isQs
+    ? qsQualities ?? undefined
+    : musicInfo?.meta?._qualitys) as
+    | Record<string, { size?: number | string | null; format?: string }>
     | undefined
 
   const items = QUALITY_RANK
     .filter((quality) => Boolean(qualitys?.[quality]))
-    .map((quality) => ({
-      quality,
-      ...labelOf(quality),
-      size: sizeText(qualitys?.[quality]?.size),
-    }))
+    .map((quality) => {
+      const meta = labelOf(quality)
+      return {
+        quality,
+        label: isQs && quality === 'master' ? '原始音质' : meta.label,
+        name: (isQs && qualitys?.[quality]?.format?.toUpperCase()) || meta.name,
+        size: sizeText(qualitys?.[quality]?.size),
+      }
+    })
 
   const sheetHeight = Math.min(
     Math.floor((windowHeight || 844) * 0.86),
@@ -127,6 +170,23 @@ export default forwardRef<QualitySelectPopupType, { compact?: boolean }>((_props
               overflow: 'hidden',
             }}
           >
+            {isQs && !items.length ? (
+              <Pressable
+                onPress={qsQueryFailed ? handleRetryQsQualities : undefined}
+                accessibilityRole={qsQueryFailed ? 'button' : undefined}
+                style={{
+                  height: s(48),
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  paddingHorizontal: s(16),
+                }}
+              >
+                <Text size={15} color={palette.fg2} numberOfLines={1}>
+                  {qsQualities === null ? '正在查询实际档位…' : qsQueryFailed ? '档位查询失败，点击重试' : '这首歌没有可展示的档位'}
+                </Text>
+              </Pressable>
+            ) : null}
             {items.map((item) => {
               const active = item.quality === selectedQuality
               return (
@@ -152,7 +212,7 @@ export default forwardRef<QualitySelectPopupType, { compact?: boolean }>((_props
                     numberOfLines={1}
                     style={{ fontWeight: active ? '700' : '400' }}
                   >
-                    {item.name}
+                    {item.label} {item.name}
                   </Text>
                   <Text size={12.5} color={palette.fg2} numberOfLines={1}>
                     {item.size}
