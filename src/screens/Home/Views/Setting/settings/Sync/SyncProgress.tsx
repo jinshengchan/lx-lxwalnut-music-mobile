@@ -19,6 +19,7 @@ import { AK_SHAPE } from '../../prts/tokens'
 const LABEL_KEYS = {
   lists: 'setting_backup_option_lists',
   playStats: 'setting_backup_option_play_stats',
+  downloadTasks: 'setting_backup_option_download_tasks',
   settings: 'setting_sync_webdav_system_settings',
   userApis: 'setting_sync_webdav_custom_sources',
   themes: 'setting_backup_option_themes',

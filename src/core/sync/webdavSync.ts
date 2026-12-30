@@ -9,6 +9,7 @@ import { debounce } from '@/utils/common'
 import { webdavSyncSettingDomain, webdavSettingItemId, isIgnoredWebDAVItem, isWebDAVIgnoreItem, isWebDAVComparedItem, getWebDAVSettingScope, filterWebDAVSettingScope, sameWebDAVSettingRevision, type WebDAVSettingScope } from './syncHelpers'
 import { syncOrdinary } from './webdavOrdinarySync'
 import { syncPlayStatsMonths } from './webdavStats'
+import { syncDownloadTasks } from './webdavDownloads'
 import BackgroundTimer from 'react-native-background-timer'
 import {
   clearSharedReads, contentTarget, getRecord, safeWebDAVFailure,
@@ -21,9 +22,9 @@ import { WEBDAV_COOKIE_PLATFORMS, getRawWebDAVCookieState, type WebDAVCookiePlat
 import type { WebDAVCookieProof } from '@/core/platformAccount'
 import { isWebDAVLocalDataReady } from './webdavReadiness'
 
-type Domain = 'lists' | 'userApis' | 'cookies' | 'playStats' | 'settings' | 'themes' | 'images'
+type Domain = 'lists' | 'userApis' | 'cookies' | 'playStats' | 'downloadTasks' | 'settings' | 'themes' | 'images'
 const labels: Record<Domain, string> = {
-  lists: '歌单', userApis: '自定义音源', cookies: 'Cookie', playStats: '听歌统计',
+  lists: '歌单', userApis: '自定义音源', cookies: 'Cookie', playStats: '听歌统计', downloadTasks: '下载记录',
   settings: '系统设置', themes: '主题', images: '导入的图片',
 }
 type Busy = 'sync' | 'upload' | 'download'
@@ -154,12 +155,13 @@ const enabled = (): Record<Domain, boolean> => {
     userApis: settings['sync.webdav.syncUserApis'],
     cookies: settings['sync.webdav.syncCookies'],
     playStats: settings['sync.webdav.syncPlayStats'],
+    downloadTasks: settings['sync.webdav.syncDownloadTasks'],
     settings: settings['sync.webdav.syncSettings'],
     themes: false,
     images: false,
   }
 }
-const domainOrder: Domain[] = ['lists', 'playStats', 'settings', 'userApis', 'themes', 'images', 'cookies']
+const domainOrder: Domain[] = ['lists', 'playStats', 'downloadTasks', 'settings', 'userApis', 'themes', 'images', 'cookies']
 const orderDomains = (domains: Iterable<Domain>) =>
   [...domains].sort((a, b) => domainOrder.indexOf(a) - domainOrder.indexOf(b))
 const selectedDomains = () => orderDomains(Object.entries(enabled()).filter(([, yes]) => yes).map(([domain]) => domain as Domain))
@@ -311,7 +313,7 @@ const sharedGroup = (row: WebDAVConflictRow) => row.group ?? row.id
 const domainForRow = (row: WebDAVConflictRow): Exclude<Domain, 'playStats'> | undefined => {
   const key = sharedGroup(row)
   if (key.startsWith('cookies:')) return 'cookies'
-  return key === 'lists' || key === 'userApis' || key === 'settings' || key === 'themes' || key === 'images' ? key : undefined
+  return key === 'lists' || key === 'userApis' || key === 'downloadTasks' || key === 'settings' || key === 'themes' || key === 'images' ? key : undefined
 }
 const keepSettingConflict = (
   row: WebDAVConflictRow, group: string, previous: WebDAVSettingScope, scope: WebDAVSettingScope,
@@ -339,6 +341,9 @@ export const publishWebDAVCookieRenewal = (platform: WebDAVCookiePlatform, proof
   drainCookieWrites()
 }
 global.app_event.on('webdavCookieRenewed', publishWebDAVCookieRenewal)
+global.app_event.on('download_list_changed', () => {
+  if (!(status.busy && status.progress?.current === 'downloadTasks')) mark('downloadTasks')
+})
 global.app_event.on('webdavSyncChanged', (domain: Domain, immediate?: boolean) => {
   // Explicit theme events mean the custom theme registry/resources changed.
   if (domain !== 'themes' || !isIgnoredWebDAVItem('themes:pack')) mark(domain, immediate)
@@ -388,10 +393,10 @@ global.state_event.on('configUpdated', (keys: Array<keyof LX.AppSetting>, _value
 
 const filesFor = {
   lists: 'playlists.json', userApis: 'user_apis.json', cookies: 'cookies.json',
-  settings: 'settings.json', playStats: 'play-history.json',
+  settings: 'settings.json', playStats: 'play-history.json', downloadTasks: 'download-tasks.json',
   themes: 'themes.zip', images: 'images.zip',
 } satisfies Record<Domain, string>
-export const loadWebDAVSyncStatus = async (domains: ReadonlySet<Domain> = new Set(['lists', 'userApis', 'cookies', 'settings', 'themes', 'images']), onlyCookie?: WebDAVCookiePlatform) => {
+export const loadWebDAVSyncStatus = async (domains: ReadonlySet<Domain> = new Set(['lists', 'userApis', 'cookies', 'downloadTasks', 'settings', 'themes', 'images']), onlyCookie?: WebDAVCookiePlatform) => {
   if (simulatedConflicts) return
   if (!settingState.setting['sync.webdav.url']) return
   const fence = connectionFence()
@@ -558,6 +563,8 @@ const run = async (
           failures.push(...result.failures)
           if (mode === 'resolve') onResolved?.(result.outcomes)
           if (result.failures.length && autoEnabled() && isCurrent()) failedDomains.add(domain)
+        } else if (domain === 'downloadTasks') {
+          rows.push(...await syncDownloadTasks({ target, mode, isCurrent, onProgress }))
         } else if (domain === 'playStats') {
           const errors = await syncPlayStatsMonths({ target, mode, automatic, isCurrent, onProgress })
           failures.push(...errors.map(error => labels[domain] + '：' + error))
@@ -698,7 +705,7 @@ AppState.addEventListener('change', (next: AppStateStatus) => {
   const was = appState
   appState = next
   if (next === 'active' && was !== 'active') {
-    queueDomains(['lists', 'userApis', 'cookies', 'settings'])
+    queueDomains(['lists', 'userApis', 'cookies', 'downloadTasks', 'settings'])
   }
 })
 

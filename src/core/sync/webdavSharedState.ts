@@ -108,7 +108,7 @@ export const writeTarget = async (target: SharedTarget, body: string, current: S
   else if (result.kind === 'precondition_failed') reads.delete(target.key)
   const name = target.path.slice(target.path.lastIndexOf('/') + 1)
   const file = /^\d{4}-\d{2}\.json$/.test(name) ? 'play-stats-month' :
-    ['playlists.json', 'user_apis.json', 'cookies.json', 'settings.json', 'themes.zip', 'images.zip', 'play-history.json'].includes(name) ? name : 'other'
+    ['playlists.json', 'user_apis.json', 'cookies.json', 'settings.json', 'themes.zip', 'images.zip', 'play-history.json', 'download-tasks.json'].includes(name) ? name : 'other'
   webDAVSyncLog.info(`event=cloud_write status=${result.kind} file=${file}`)
   return result.kind
 }

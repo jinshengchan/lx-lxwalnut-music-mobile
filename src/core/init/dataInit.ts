@@ -6,6 +6,8 @@ import { unlink } from '@/utils/fs'
 import { ensurePersistedAvatar } from '@/core/localAvatar'
 import { TEMP_FILE_PATH } from '@/utils/tools'
 import { getDownloadTasks } from '@/utils/data/download.ts'
+import { removeData } from '@/plugins/storage'
+import { storageDataPrefix } from '@/config/constant'
 import {
   preloadHomeFeeds,
   startHomeFeedPreload,
@@ -39,6 +41,8 @@ const migrateRecListOrigins = async (): Promise<{ migrated: number; remaining: n
 }
 
 export default async (appSetting: LX.AppSetting) => {
+  // Fork-era sync op queue, superseded by the shared-state records.
+  void removeData(storageDataPrefix.sync + 'op_queue_v2').catch(() => {})
   // Started first, awaited before the home screen is pushed: the feed must be in memory
   // before the first render, not read on mount.
   const savedFeedSource = appSetting['common.homeFeedSource'] as FeedSource

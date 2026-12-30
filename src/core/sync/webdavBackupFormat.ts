@@ -45,9 +45,9 @@ const parseEnvelope = (content: string) => {
   return { lastModified, data: value.data, metadata: value as Record<string, unknown> }
 }
 
-export const parseWebDAVJsonFile = (name: 'play-stats.json' | 'playlists.json', content: string): BackupPart => {
+export const parseWebDAVJsonFile = (name: 'play-stats.json' | 'playlists.json' | 'download-tasks.json', content: string): BackupPart => {
   const envelope = parseEnvelope(content)
-  if (name === 'play-stats.json' && (!envelope.data || typeof envelope.data !== 'object')) throw new Error(`${name} 格式无效`)
+  if (name !== 'playlists.json' && (!envelope.data || typeof envelope.data !== 'object')) throw new Error(`${name} 格式无效`)
   const source = (name === 'playlists.json' ? envelope.metadata : envelope.data) as BackupData
   return {
     lastModified: envelope.lastModified,
@@ -55,6 +55,9 @@ export const parseWebDAVJsonFile = (name: 'play-stats.json' | 'playlists.json', 
       playHistory: name === 'play-stats.json' || Array.isArray(source.playHistory) ? source.playHistory : undefined,
       // Keep a present invalid value for the selected statistics restore to reject.
       playStats: source.playStats,
+      // Fork builds piggybacked download tasks in the playlists envelope;
+      // download-tasks.json carries them under data. Absent in old backups.
+      downloadTasks: Array.isArray(source.downloadTasks) ? source.downloadTasks : undefined,
     },
   }
 }
