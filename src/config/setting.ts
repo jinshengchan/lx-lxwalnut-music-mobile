@@ -13,6 +13,7 @@ import { migrateMetaData, migrateListData } from './migrate'
 import { exitApp, tipDialog } from '@/utils/tools'
 import { compareVer } from '@/utils'
 import { normalizeWyCookie } from '@/utils/cookie'
+import { normalizeFoliaTypographyBackup } from '@/screens/PlayDetail/folia/typography'
 
 const primitiveType = ['string', 'boolean', 'number']
 const checkPrimitiveType = (val: any): boolean => val === null || primitiveType.includes(typeof val)
@@ -58,9 +59,11 @@ const mergeSetting = (
       const targetValue: any =
         key === 'common.wy_cookie' && typeof rawValue === 'string'
           ? normalizeWyCookie(rawValue)
-          : rawValue
+          : key === 'playDetail.foliaTypography'
+            ? normalizeFoliaTypographyBackup(rawValue)
+            : rawValue
       const defaultValue = defaultSetting[key]
-      const structured = (defaultValue !== null && typeof defaultValue === 'object') || key === 'localRec.dailyCache'
+      const structured = (defaultValue !== null && typeof defaultValue === 'object') || key === 'localRec.dailyCache' || key === 'playDetail.foliaTypography'
       let shouldSkip = false
 
       if (!checkPrimitiveType(targetValue) && !structured) {

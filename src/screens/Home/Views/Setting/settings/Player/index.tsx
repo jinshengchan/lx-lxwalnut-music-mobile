@@ -14,6 +14,7 @@ import LiquidGlassSettings from './LiquidGlassSettings'
 import PlayerSwitch from './PlayerSwitch'
 import QualityRows, { useQualityRowCount } from './QualityRows'
 import RequestTimeout from './RequestTimeout'
+import SavePlaybackCache from './SavePlaybackCache'
 import ToggleSourceMaxRetry from './ToggleSourceMaxRetry'
 
 export const PlayerStyleSettings = () => {
@@ -26,7 +27,7 @@ export const PlayerStyleSettings = () => {
         <Section
           title={t('setting_player_group_playback')}
         index="01"
-        count={7}
+        count={10}
         sectionId="player_playback"
         defaultExpanded
       >
@@ -42,7 +43,17 @@ export const PlayerStyleSettings = () => {
           settingKey="playDetail.isKeepAwake"
           labelKey="setting_basic_play_detail_keep_awake"
         />
-          <IsShowBluetoothLyric last />
+        <IsShowBluetoothLyric />
+        <SavePlaybackCache />
+        <PlayerSwitch
+          settingKey="player.preferLocalAudio"
+          labelKey="setting_play_prefer_local_audio"
+        />
+        <PlayerSwitch
+          settingKey="player.isShowCarLyric"
+          labelKey="setting_play_show_car_lyric"
+          last
+        />
         </Section>
       </EnterBlock>
 

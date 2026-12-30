@@ -123,6 +123,7 @@ const DebugPanel = memo(({ componentId }: { componentId: string }) => {
   const isEnableSoundSetting = useSettingValue('player.isEnableSoundSetting') as boolean
   const showRelaySetting = useSettingValue('debug.showRelaySetting') as boolean
   const showLiquidGlass = useSettingValue('debug.showLiquidGlass') === true
+  const showPlaybackIdentity = useSettingValue('debug.showPlaybackIdentity') as boolean
   const showCkRefresh = useSettingValue('debug.showCkRefresh') as boolean
   const debugCacheMode = (useSettingValue('player.debugCacheMode') ?? 'none') as DebugCacheMode
   const debugInjectFakeUrl = useSettingValue('player.debugInjectFakeUrl') as boolean
@@ -480,6 +481,12 @@ const DebugPanel = memo(({ componentId }: { componentId: string }) => {
                   desc="在播放设置中显示均衡器与音效配置入口"
                   value={!!isEnableSoundSetting}
                   onChange={(v) => updateSetting({ 'player.isEnableSoundSetting': v })}
+                />
+                <SwitchItem
+                  label="歌曲标识"
+                  desc="在歌曲更多菜单中提供各平台原生歌曲 ID 的查看与复制入口"
+                  value={!!showPlaybackIdentity}
+                  onChange={(value) => updateSetting({ 'debug.showPlaybackIdentity': value })}
                 />
                 <SwitchItem
                   label="液态玻璃效果"

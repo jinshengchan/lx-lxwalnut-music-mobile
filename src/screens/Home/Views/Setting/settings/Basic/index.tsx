@@ -10,6 +10,7 @@ import IsUseSystemFileSelector from './IsUseSystemFileSelector'
 import IsStartupAutoPlay from './IsStartupAutoPlay'
 import IsStartupPushPlayDetailScreen from './IsStartupPushPlayDetailScreen'
 import IsHomePageScroll from './IsHomePageScroll'
+import IsAlwaysKeepStatusbarHeight from './IsAlwaysKeepStatusbarHeight'
 import ShowSidebarFooter from './ShowSidebarFooter'
 import LandscapeMode from './LandscapeMode'
 import ImmersiveFullscreen from './ImmersiveFullscreen'
@@ -27,10 +28,11 @@ export default memo(() => {
         <Section
           title={t('setting_basic_group_general')}
           index="01"
-          count={5}
+          count={6}
           sectionId="setting_basic_general"
         >
           <SplitLeaderboard />
+          <IsAlwaysKeepStatusbarHeight />
           <IsUseSystemFileSelector />
           <IsStartupAutoPlay />
           <IsStartupPushPlayDetailScreen />

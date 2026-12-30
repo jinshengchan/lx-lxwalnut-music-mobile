@@ -6,7 +6,8 @@ const { UtilsModule } = NativeModules
 let projected = false
 let monitoring: Promise<void> | undefined
 const listeners = new Set<() => void>()
-const autoLandscapeSetting = 'common.autoCarWithLandscape'
+// 上游同名功能键（投屏/车机时自动横屏），fork 原键 common.autoCarWithLandscape 已合并至此
+const autoLandscapeSetting = 'common.autoLandscapeOnCar'
 
 const subscribe = (listener: () => void) => {
   listeners.add(listener)

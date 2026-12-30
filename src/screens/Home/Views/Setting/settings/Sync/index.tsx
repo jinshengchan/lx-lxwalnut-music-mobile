@@ -42,6 +42,7 @@ export default memo(() => {
   const autoSyncFrequency = useSettingValue('sync.webdav.autoSyncFrequency')
   const isSyncLists = useSettingValue('sync.webdav.syncLists')
   const isSyncPlayStats = useSettingValue('sync.webdav.syncPlayStats')
+  const isSyncDownloadTasks = useSettingValue('sync.webdav.syncDownloadTasks')
   const isSyncSettings = useSettingValue('sync.webdav.syncSettings')
   const isSyncUserApis = useSettingValue('sync.webdav.syncUserApis')
   const isSyncCookies = useSettingValue('sync.webdav.syncCookies')
@@ -142,6 +143,12 @@ export default memo(() => {
       label: t('setting_backup_option_play_stats'),
       value: isSyncPlayStats,
       onChange: setSyncOption('sync.webdav.syncPlayStats'),
+    },
+    {
+      key: 'downloadTasks',
+      label: t('setting_backup_option_download_tasks'),
+      value: isSyncDownloadTasks,
+      onChange: setSyncOption('sync.webdav.syncDownloadTasks'),
     },
     {
       key: 'settings',

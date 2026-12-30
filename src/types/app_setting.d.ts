@@ -115,6 +115,7 @@ declare global {
       'common.lockLandscape': boolean
 
       'common.autoLandscapeOnCar': boolean
+      'common.alwaysKeepStatusbarHeight': boolean
 
       'common.hideNavigationBar': boolean
       'common.hideStatusBar': boolean
@@ -227,6 +228,9 @@ declare global {
       'player.isHandleAudioFocus': boolean
 
       'player.isEnableAudioPreload': boolean
+      'player.savePlaybackCache': boolean
+      'player.preferLocalAudio': boolean
+      'player.savePlaybackCacheDelay': '0' | '5' | '10' | '30'
 
       'player.isShowLyricTranslation': boolean
 
@@ -239,6 +243,7 @@ declare global {
       'player.isS2t': boolean
 
       'player.isShowBluetoothLyric': boolean
+      'player.isShowCarLyric': boolean
 
       'player.isEnableWordByWordLyric': boolean
 
@@ -267,6 +272,7 @@ declare global {
       'debug.showCkRefresh': boolean
 
       'debug.showLiquidGlass': boolean
+      'debug.showPlaybackIdentity': boolean
 
       'player.isEnableSoundSetting': boolean
 
@@ -413,6 +419,7 @@ declare global {
       'sync.webdav.lastAutoSyncDay': string
       'sync.webdav.lastAutoSyncWeek': string
       'sync.webdav.syncLists': boolean
+      'sync.webdav.syncDownloadTasks': boolean
       'sync.webdav.syncPlayStats': boolean
       'sync.webdav.syncSettings': boolean
       'sync.webdav.syncUserApis': boolean
