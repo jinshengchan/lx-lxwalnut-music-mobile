@@ -14,7 +14,28 @@ const deferred = () => {
   return { promise, resolve }
 }
 
+const cacheAutoSaveMock = {
+  canExportPlaybackCache: false,
+  setCacheSaveAvailable: noop,
+  markCacheSaveDownloadsReady: noop,
+  hasCacheSaveCandidates: () => false,
+  restoreCacheSaveCandidates: noop,
+  registerCacheSaveTrack: noop,
+  updateCacheSavePlayback: asyncNoop,
+}
+
 function load(path, mocks, globals = {}, extra = '') {
+  mocks = {
+    './cacheAutoSave': cacheAutoSaveMock,
+    '@/plugins/player/cacheAutoSave': cacheAutoSaveMock,
+    './preferLocalAudio': {
+      shouldPreferLocalAudio: () => false,
+      findPreferredLocalAudio: async () => null,
+    },
+    '@/plugins/player': { restorePlaybackCacheSaves: asyncNoop },
+    ...mocks,
+  }
+  if (globals.global && !globals.global.state_event) globals.global.state_event = new EventEmitter()
   const source = readFileSync(new URL('../../' + path, import.meta.url), 'utf8')
   const result = ts.transpileModule(source + extra, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, esModuleInterop: true },

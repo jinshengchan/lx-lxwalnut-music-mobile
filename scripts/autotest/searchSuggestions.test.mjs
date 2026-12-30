@@ -43,7 +43,7 @@ test('the suggestion SDK cancels old requests and extracts only usable keyword s
   assert.equal(requests[1].cancelled, true)
 })
 
-test('search page submits only explicit selections and filters rerun only the last submitted query', async () => {
+test('search page debounces typed queries, reruns on filter changes and submits explicit selections', async () => {
   const page = readFileSync(new URL('../../src/screens/Home/Vertical/SearchPage.tsx', import.meta.url), 'utf8')
   const program = ts.transpileModule(page, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true },
@@ -54,7 +54,7 @@ test('search page submits only explicit selections and filters rerun only the la
   let timerId = 0
   const timers = new Map()
   const queries = []
-  const suggestionQueries = []
+  const tipQueries = []
   const historyList = ['稻香']
   const resultList = { loadList: (...args) => queries.push(args) }
   const textInput = { blur() {} }
@@ -67,6 +67,10 @@ test('search page submits only explicit selections and filters rerun only the la
   const host = (type, props) => {
     if (type === 'SearchList') props.ref.current = resultList
     if (type === 'RNTextInput') props.ref.current = textInput
+    // 合并后联想建议由独立的 SearchTip 组件负责，页面通过 ref 喂关键词
+    if (type === 'SearchTip') {
+      props.ref.current = { search: (word) => tipQueries.push(word), hide() {} }
+    }
     return { type, props }
   }
   const translate = (key) => key
@@ -95,6 +99,7 @@ test('search page submits only explicit selections and filters rerun only the la
     'react/jsx-runtime': { jsx: host, jsxs: host, Fragment: 'Fragment' },
     'react-native': {
       TextInput: 'RNTextInput', View: 'View', ScrollView: 'ScrollView', TouchableOpacity: 'TouchableOpacity',
+      Pressable: 'Pressable',
       StyleSheet: { hairlineWidth: 1 }, Platform: { OS: 'android' }, useWindowDimensions: () => ({ width: 420 }),
     },
     '@/lang': { useI18n: () => translate },
@@ -108,29 +113,29 @@ test('search page submits only explicit selections and filters rerun only the la
     '@/core/search/search': {
       getSearchHistory: async () => historyList,
       addHistoryWord: async (word) => historyList.push(word),
-    },
-    '@/utils/musicSdk': {
-      kw: { tipSearch: {
-        search: async (word) => {
-          suggestionQueries.push(['kw', word])
-          return suggestionQueries.length === 1 ? [] : [word + '的歌']
-        },
-        cancelTipSearch() {},
-      } },
-      tx: { tipSearch: {
-        search: async (word) => { suggestionQueries.push(['tx', word]); return [word + '的企鹅歌'] },
-        cancelTipSearch() {},
-      } },
-      wy: {},
-      kg: {},
-      bilibili: {},
+      clearHistoryList: () => { historyList.length = 0 },
+      removeHistoryWord: (index) => historyList.splice(index, 1),
     },
     '@/utils/tools': { createStyle: (styles) => styles },
     '@/utils/pixelRatio': { setSpText: (size) => size },
+    '@/utils/nativeModules/font': { CUSTOM_FONT_FAMILY: 'CustomFont' },
+    '@/core/musicRecognition': { startMusicRecognition: async () => {} },
     '@/components/common/Text': 'Text',
+    '@/components/common/Icon': { Icon: 'Icon' },
+    '@/components/common/SvgIcon': { SvgIcon: 'SvgIcon' },
+    '@/components/common/StatusBar': 'StatusBar',
+    '@/screens/SonglistDetail': 'SonglistDetail',
     '@/screens/Home/Views/Search/List': 'SearchList',
+    './SearchTip': 'SearchTip',
+    './PageTopBar': 'PageTopBar',
+    '@/components/common/SlideInFromRight': 'SlideInFromRight',
     '@/theme/sectionMetrics': {
-      SEARCH: { chip: { font: 12 }, curtain: {}, board: { textSize: 12 }, historyHeader: {} },
+      SEARCH: {
+        chip: { font: 12, radius: 16, paddingH: 12 },
+        curtain: { maxHeight: 200 },
+        board: { textSize: 12, rankWidth2: 24, rankWidth3: 32, rankGap: 4, columnWidthRatio: 0.3, rowsPerColumn: 8, rankColor: '#888' },
+        historyHeader: { titleFont: 14, clearFont: 12 },
+      },
     },
     '@/hooks/useBottomPlayerSafePadding': { useBottomPlayerSafePadding: () => 0 },
   }
@@ -167,50 +172,84 @@ test('search page submits only explicit selections and filters rerun only the la
     await new Promise(setImmediate)
   }
 
-  input().onFocus()
+  // 合并后语义（上游 SearchPage + SearchTip，与 fork 的「只提交显式选择」不同）：
+  // 输入经 300ms 防抖自动搜索当前关键词，联想词由 SearchTip 组件按当前平台查询；
+  // 切换平台/类型立即用当前关键词重跑；显式提交/点选则记历史并强制重跑。
+  render()
+  await new Promise(setImmediate)
+  render()
+  assert.deepEqual(queries, [])
+
   input().onChangeText('你')
+  assert.deepEqual(tipQueries, ['你'])
+  assert.deepEqual(queries, [], 'typing must not search before the debounce fires')
   render()
   await drainTimers()
-  assert.deepEqual(suggestionQueries, [['kw', '你'], ['tx', '你']])
-  assert.deepEqual(queries, [])
+  assert.deepEqual(queries, [['你', 'tx', 'music']])
+
   selectChip('酷我')
   render()
-  assert.deepEqual(queries, [])
-  await drainTimers()
-  const suggestion = find(render(), ({ type, props }) => type === 'TouchableOpacity' &&
-    props.children?.[1]?.props?.children === '你的歌')
-  suggestion.props.onPress()
+  assert.deepEqual(queries.at(-1), ['你', 'kw', 'music'])
+
+  const tip = find(render(), ({ type }) => type === 'SearchTip')
+  assert.equal(tip.props.source, 'kw')
+  tip.props.onSearch('你的歌')
   render()
-  assert.deepEqual(queries, [['你的歌', 'kw', 'music']])
-  assert.equal(find(render(), ({ type, props }) => type === 'TouchableOpacity' &&
-    props.children?.[1]?.props?.children === '你的歌'), undefined)
-  input().onFocus()
+  await new Promise(setImmediate)
+  assert.deepEqual(queries.at(-1), ['你的歌', 'kw', 'music'])
+  assert.ok(historyList.includes('你的歌'))
+
   input().onChangeText('草稿')
   render()
   await drainTimers()
+  assert.deepEqual(queries.at(-1), ['草稿', 'kw', 'music'])
+
   selectChip('企鹅')
   render()
+  assert.deepEqual(queries.at(-1), ['草稿', 'tx', 'music'])
   selectChip('search_type_music')
+  render()
   selectChip('search_type_songlist')
   render()
-  assert.deepEqual(queries, [['你的歌', 'kw', 'music'], ['你的歌', 'tx', 'music'], ['你的歌', 'tx', 'songlist']])
+  assert.deepEqual(queries.at(-1), ['草稿', 'tx', 'songlist'])
+
+  const beforeSubmit = queries.length
   submit(' 草稿 ')
   render()
+  await new Promise(setImmediate)
+  assert.equal(queries.length, beforeSubmit + 1)
   assert.deepEqual(queries.at(-1), ['草稿', 'tx', 'songlist'])
-  input().onChangeText('')
+  assert.ok(historyList.includes('草稿'))
+
+  const clearInput = () => find(render(), ({ type, props }) => type === 'TouchableOpacity' &&
+    props.children?.props?.name === 'close').props.onPress()
+  clearInput()
   render()
+  const beforeFilter = queries.length
   selectChip('酷我')
   render()
-  assert.equal(queries.length, 4)
+  assert.equal(queries.length, beforeFilter, 'empty keyword must not search on filter change')
+
   const pickDiscovery = (word) => find(render(), ({ props }) => props.words?.includes(word)).props.onSelect(word)
   pickDiscovery('稻香')
   render()
+  await new Promise(setImmediate)
   assert.deepEqual(queries.at(-1), ['稻香', 'kw', 'songlist'])
-  const clearButton = find(render(), ({ type, props }) => type === 'TouchableOpacity' &&
-    props.children?.props?.name === 'close')
-  clearButton.props.onPress()
+  clearInput()
   render()
   pickDiscovery('晴天')
   render()
   assert.deepEqual(queries.at(-1), ['晴天', 'kw', 'songlist'])
+
+  assert.deepEqual(queries, [
+    ['你', 'tx', 'music'],
+    ['你', 'kw', 'music'],
+    ['你的歌', 'kw', 'music'],
+    ['草稿', 'kw', 'music'],
+    ['草稿', 'tx', 'music'],
+    ['草稿', 'tx', 'songlist'],
+    ['草稿', 'tx', 'songlist'],
+    ['稻香', 'kw', 'songlist'],
+    ['晴天', 'kw', 'songlist'],
+  ])
 })

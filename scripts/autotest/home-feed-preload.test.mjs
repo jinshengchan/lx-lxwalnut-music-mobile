@@ -48,6 +48,7 @@ function createHarness(loadDaily = async (platform) => daily(platform), kgFallba
     },
     '@/core/leaderboard': {},
     '@/utils/musicSdk/tx/dailyRec': { default: {
+      getDailyRecommend: fallbacks,
       getGuessRecommend: fallbacks, getRecommendNewsong: fallbacks,
       getRadarRecommend: fallbacks, getHomeRecommendSongs: fallbacks,
     } },

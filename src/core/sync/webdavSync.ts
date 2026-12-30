@@ -681,13 +681,16 @@ export const triggerHomeWebDAVSync = async () => {
   }
   const frequency = autoFrequency()
   if (frequency === 'realtime') {
-    if (attempted && result.failures.length) failedDomains.add('cookies')
     const domains = selectedDomains().filter(domain => domain !== 'cookies' || !attempted)
     if (!domains.length) return false
     if (status.busy) {
+      // Queue first: queueDomains promotes failed domains into the pending
+      // round, and the just-failed startup Cookie round must not ride along.
       queueDomains(domains)
+      if (attempted && result.failures.length) failedDomains.add('cookies')
       return true
     }
+    if (attempted && result.failures.length) failedDomains.add('cookies')
     return run('sync', domains, true)
   }
   if (!scheduledSyncDue(frequency)) return false

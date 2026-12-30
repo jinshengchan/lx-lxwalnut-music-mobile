@@ -100,12 +100,23 @@ function fixture({ settings = {}, records = {}, realMerge = false } = {}) {
       case '@/core/platformPlaylistSession': return {
         capturePlaylistAccount: platform => ({ platform, version: 1, cookie: state.setting['common.' + platform + '_cookie'] }),
         isCurrentPlaylistAccount: account => state.setting['common.' + account.platform + '_cookie'] === account.cookie,
+        applyWyPlaylistSessionRotation: (account, cookie, apply) => {
+          if (state.setting['common.wy_cookie'] !== account.cookie) return false
+          apply()
+          return true
+        },
       }
+      case '@/screens/PlayDetail/folia/typography': return load('screens/PlayDetail/folia/typography.ts')
       case '@/utils/musicSdk/tx/user': return { getUserInfo: validate('tx', { uin: '1234567', verifiedAccountId: '1234567' }) }
       case '@/utils/musicSdk/kg/user': return { getUserInfo: validate('kg', { userId: '2345678' }) }
       case '@/utils/musicSdk/wy/user': return { getUserInfo: validate('wy', { userId: '3456789' }), refreshLoginToken: async () => { startupEvents.push('renew-wy'); return {success:true} } }
       case '@/utils/tools': return { toMD5: md5 }
-      case '@/utils/log': return {}
+      case '@/utils/log': return {
+        LOG_SOURCE: { APP: 'APP', ACCOUNT: 'ACCOUNT' },
+        createLog: () => ({ info() {}, warn() {}, error() {} }),
+        log: { info() {}, warn() {}, error() {} },
+        txLog: { info() {}, warn() {}, error() {} },
+      }
       case '@/store/setting/action': return { flushSetting() {} }
       case '@/core/common': return { updateSetting(patch, origin) {
         if (realMerge) state.setting = load('config/setting.ts').updateSetting(patch).setting

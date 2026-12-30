@@ -145,11 +145,13 @@ test('popup separates query failure (with retry) from checked-but-empty', () => 
   const popup = read('src/screens/PlayDetail/components/QualitySelectPopup.tsx')
   assert.match(popup, /values === null/)
   assert.match(popup, /setQsQueryFailed\(true\)/)
-  assert.match(popup, /查询失败/)
-  assert.match(popup, /重试/)
-  assert.match(popup, /onPress=\{handleRetryQsQualities\}/)
-  // 查到但无档位仍显示原文案；重试走同一个 loadQsQualities（requestId 防过期）
-  assert.match(popup, /未查到可用音质/)
+  // 合并后文案：查询中 / 查询失败可重试 / 查到但无档位，三态分开显示
+  assert.match(popup, /正在查询实际档位/)
+  assert.match(popup, /档位查询失败，点击重试/)
+  // 只有查询失败时整行可点重试，查询中/无档位不可点
+  assert.match(popup, /onPress=\{qsQueryFailed \? handleRetryQsQualities : undefined\}/)
+  // 查到但无档位显示无档位文案；重试走同一个 loadQsQualities（requestId 防过期）
+  assert.match(popup, /这首歌没有可展示的档位/)
   assert.match(popup, /const loadQsQualities = useCallback/)
   assert.match(popup, /loadQsQualities\(info\)/)
 })

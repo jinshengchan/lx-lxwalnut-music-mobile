@@ -319,7 +319,15 @@ const startDownload = async (task: DownloadTask) => {
 
   let url: string = ''
   let headers: any = getDownloadHeaders(task)
-  if (!reuploadPaths.has(task.id)) {
+  // 远程目标上次上传失败时本地暂存文件还在缓存目录：同一任务再次进入时直接
+  // 复用它重新上传，不再重新下载（retryUploadTask 登记的 reuploadPaths 同理）。
+  let reuploadPath = reuploadPaths.get(task.id) ?? ''
+  if (!reuploadPath && isRemote && task.localFilePath &&
+      task.localFilePath.startsWith(cacheDir + '/') &&
+      await existsFile(task.localFilePath).catch(() => false)) {
+    reuploadPath = task.localFilePath
+  }
+  if (!reuploadPath) {
     if (task.musicInfo.source === 'bilibili') {
       try {
         const result = await bilibiliSdk.getMusicUrl(task.musicInfo, task.quality).promise
@@ -393,9 +401,12 @@ const startDownload = async (task: DownloadTask) => {
   let lastTime = Date.now()
   let downloadTotal = 0
   let downloadedFilePath: string
+  // 先下到暂存文件、校验通过后再落到目标路径：源站返回错误页/空文件时
+  // 不能覆盖目标位置已有的旧文件，失败只清暂存文件。
+  let stagingPath: string | undefined
   try {
-    if (reuploadPaths.has(task.id)) {
-      downloadedFilePath = reuploadPaths.get(task.id)!
+    if (reuploadPath) {
+      downloadedFilePath = reuploadPath
       reuploadPaths.delete(task.id)
       finalFilePath = downloadedFilePath
       console.log('REUPLOAD event=reuse_local_file action=skip_download path=', downloadedFilePath)
@@ -404,22 +415,26 @@ const startDownload = async (task: DownloadTask) => {
       if (!(await RNFetchBlob.fs.exists(sourcePath))) {
         throw new Error(`本地音频文件不存在: ${sourcePath}`)
       }
-      if (sourcePath === downloadFilePath) {
+      if (sourcePath === finalFilePath) {
         downloadedFilePath = sourcePath
       } else {
         // The source is a file from the user's library. Work on a copy so the upload and the
         // cleanup below can never move or delete the original (it used to be renamed into the
         // cache directory and then unlinked).
-        await RNFetchBlob.fs.cp(sourcePath, downloadFilePath).catch(async () => {
-          await unlink(downloadFilePath).catch(() => {})
-          await RNFetchBlob.fs.cp(sourcePath, downloadFilePath)
+        stagingPath = `${downloadDir}/.lx_download_${task.id}_${Date.now()}_${Math.random()
+          .toString(36).slice(2)}.${downloadFilePath.slice(downloadFilePath.lastIndexOf('.') + 1)}`
+        await RNFetchBlob.fs.cp(sourcePath, stagingPath).catch(async () => {
+          await unlink(stagingPath!).catch(() => {})
+          await RNFetchBlob.fs.cp(sourcePath, stagingPath!)
         })
-        downloadedFilePath = downloadFilePath
-        console.log(`DOWNLOAD event=copy_local_source ${sourcePath} -> ${downloadFilePath}`)
+        downloadedFilePath = stagingPath
+        console.log(`DOWNLOAD event=copy_local_source ${sourcePath} -> ${stagingPath}`)
       }
     } else {
+      stagingPath = `${downloadDir}/.lx_download_${task.id}_${Date.now()}_${Math.random()
+        .toString(36).slice(2)}.${downloadFilePath.slice(downloadFilePath.lastIndexOf('.') + 1)}`
       const downloadTask = RNFetchBlob.config({
-        path: downloadFilePath,
+        path: stagingPath,
         fileCache: true,
       }).fetch('GET', url, headers)
 
@@ -457,7 +472,17 @@ const startDownload = async (task: DownloadTask) => {
       })
 
       const res = await downloadTask
-      downloadedFilePath = res.path()
+      const { status, headers: responseHeaders } = res.info()
+      if (status !== 200) throw new Error(`音频下载失败 HTTP ${status}`)
+      const audio = await RNFetchBlob.fs.stat(stagingPath)
+      if (!(Number(audio.size) > 0)) throw new Error('音源返回了空文件')
+      const contentType = Object.entries(responseHeaders ?? {}).find(
+        ([key]) => key.toLowerCase() === 'content-type'
+      )?.[1]
+      if (/^(?:text\/(?:html|plain)|application\/(?:problem\+)?json)(?:;|$)/i.test(String(contentType ?? '').trim())) {
+        throw new Error('音源返回了文本错误页，未收到音频文件')
+      }
+      downloadedFilePath = stagingPath
       console.log('DOWNLOAD event=finished path=', downloadedFilePath)
       if (task.musicInfo.source === 'qs') {
         const extension = detectAudioExtension(await readFileHeader(downloadedFilePath))
@@ -477,11 +502,15 @@ const startDownload = async (task: DownloadTask) => {
 
     if (finalFilePath !== downloadedFilePath) {
       try {
+        // 新文件已校验通过，此时才替换目标位置的旧文件
+        if (stagingPath) await unlink(finalFilePath).catch(() => {})
         await RNFetchBlob.fs.mv(downloadedFilePath, finalFilePath)
         downloadedFilePath = finalFilePath
+        stagingPath = undefined
         console.log(`DOWNLOAD event=rename_to_final path=${downloadedFilePath}`)
       } catch (renameError) {
         console.warn('DOWNLOAD event=rename_failed error=', renameError)
+        if (stagingPath) throw renameError
       }
     }
     downloadActions.updateTask(task.id, { localFilePath: downloadedFilePath })
@@ -509,17 +538,20 @@ const startDownload = async (task: DownloadTask) => {
 
     const target = getTaskTarget(task)
     // A local file is uploaded untouched: rewriting tags or cover would change its bytes and
-    // size, which is exactly what a playlist export must not do.
-    if (!isBilibiliSource && target !== 'wycloud' && task.musicInfo.source !== 'local') {
-      const metadataPath = await handleMetadata(task, downloadedFilePath)
-      if (metadataPath !== downloadedFilePath) {
-        downloadedFilePath = metadataPath
-        downloadActions.updateTask(task.id, { localFilePath: downloadedFilePath })
+    // size, which is exactly what a playlist export must not do. A retained staged file
+    // already went through metadata handling on the first attempt.
+    if (!reuploadPath) {
+      if (!isBilibiliSource && target !== 'wycloud' && task.musicInfo.source !== 'local') {
+        const metadataPath = await handleMetadata(task, downloadedFilePath)
+        if (metadataPath !== downloadedFilePath) {
+          downloadedFilePath = metadataPath
+          downloadActions.updateTask(task.id, { localFilePath: downloadedFilePath })
+        }
+      } else {
+        downloadActions.updateTask(task.id, {
+          metadataStatus: { cover: 'success', lyric: 'success', tags: 'success' },
+        })
       }
-    } else {
-      downloadActions.updateTask(task.id, {
-        metadataStatus: { cover: 'success', lyric: 'success', tags: 'success' },
-      })
     }
 
     if (getTaskTarget(task) === 'onedrive') {
@@ -705,6 +737,10 @@ const startDownload = async (task: DownloadTask) => {
     })
 
     // the per song "finished" toast is gone: notifyQueueDrained() fires one aggregate toast
+  } catch (error) {
+    // 下载/校验失败只清暂存文件，目标位置的旧文件保持不动
+    if (stagingPath) await unlink(stagingPath).catch(() => {})
+    throw error
   } finally {
     activeDownloadTasks.delete(task.id)
     currentDownloadTask = null

@@ -19,7 +19,10 @@ import { useAk } from '@/screens/Home/Views/Setting/prts/useAk'
 import wyApi from '@/utils/musicSdk/wy/user'
 import txApi from '@/utils/musicSdk/tx/user'
 import { getQQLikedSongKey, resolveQQTrack } from '@/utils/musicSdk/tx/qqTrackIdentity'
-import { addSongsToPlaylist as kgBatchAddSongs } from '@/utils/musicSdk/kg/utils/api'
+import {
+  addSongToPlaylist as kgAddSong,
+  addSongsToPlaylist as kgBatchAddSongs,
+} from '@/utils/musicSdk/kg/utils/api'
 import { useI18n } from '@/lang'
 import { addListMusics, removeListMusics } from '@/core/list'
 import listState from '@/store/list/state'
@@ -75,6 +78,10 @@ export default forwardRef<MusicAddModalType, MusicAddModalProps>(({ onAdded }, r
   const [playlistType, setPlaylistType] = useState<PlaylistType>('local')
   const platform = useRef<PlaylistType>('local')
   const targets = useRef<LX.List.MyListInfo[]>([])
+  // Bumped whenever the selection is invalidated (platform/account switch,
+  // show/hide, multi toggle off) so a queued press/confirm callback captured
+  // by an earlier render cannot re-select or submit under the new context.
+  const targetsGeneration = useRef(0)
   const selectedAccount = useRef<PlaylistAccount | null>(null)
   const submitting = useRef(false)
   const { ak, s } = useAk()
@@ -97,6 +104,7 @@ export default forwardRef<MusicAddModalType, MusicAddModalProps>(({ onAdded }, r
 
   const clearTargets = () => {
     targets.current = []
+    targetsGeneration.current++
     selectedAccount.current = null
     setSelectedLists([])
   }
@@ -303,7 +311,9 @@ export default forwardRef<MusicAddModalType, MusicAddModalProps>(({ onAdded }, r
       const cookie = account.cookie
       if (!cookie) throw new Error('请先在设置中登录酷狗账号')
       const nonKgSongs = songs.filter((music) => music.source !== 'kg')
-      if (nonKgSongs.length > 0) {
+      // Plain add keeps its legacy cross-platform handling; only a move
+      // (which deletes the source) must reject foreign IDs.
+      if (isMove && nonKgSongs.length > 0) {
         log.error(
           `LIBRARY song_add_failed platform=kg stage=validate count=${nonKgSongs.length} reason=unsupported`
         )
@@ -331,11 +341,41 @@ export default forwardRef<MusicAddModalType, MusicAddModalProps>(({ onAdded }, r
         album_id: Number((music.meta as any).albumId) || 0,
         mixsongid: Number((music.meta as any).mixSongId || music.meta.songId) || 0,
       }))
+      const likes = isOwnFavoriteList(account, `kg__${toListId}`)
+      if (songsInfo.length === 1) {
+        // The single-song API returns a receipt whose fileid+hash the SDK
+        // parser validates; the batch API only counts rows, which cannot
+        // confirm this song landed before a move deletes the source.
+        const result = await kgAddSong(cookie, listid, songsInfo[0])
+        if (!isCurrentPlaylistAccount(account)) throw new Error('登录账号已变更')
+        if (!result.success) throw new Error(result.message || '')
+        if (isMove && !result.song)
+          throw new Error('酷狗未返回可确认的添加结果，已保留原歌曲，请手动刷新目标歌单查看')
+        if (
+          !commitPlatformTracksWrite(account, likes, undefined, {
+            likes: {
+              ids: songs.map(
+                (music) => (music.source === 'kg' && (music.meta as any).hash) || music.meta.songId
+              ),
+              liked: true,
+            },
+          })
+        )
+          throw new Error('登录账号已变更')
+        publishPlaylistTrackChanges({
+          source: 'kg',
+          listId: toListId,
+          likes,
+          added: songs.filter((song) => song.source === 'kg'),
+        })
+        return {}
+      }
       const result = await kgBatchAddSongs(cookie, listid, songsInfo)
       if (!isCurrentPlaylistAccount(account)) throw new Error('登录账号已变更')
       if (!result.success) throw new Error(result.message || '')
-      const likes = isOwnFavoriteList(account, `kg__${toListId}`)
       const confirmed = result.addedCount === songsInfo.length
+      if (isMove && !confirmed)
+        throw new Error('酷狗未返回可确认的添加结果，已保留原歌曲，请手动刷新目标歌单查看')
       if (
         !commitPlatformTracksWrite(account, likes, undefined, {
           likes: confirmed
@@ -468,7 +508,9 @@ export default forwardRef<MusicAddModalType, MusicAddModalProps>(({ onAdded }, r
     }
   }
 
+  const renderGeneration = targetsGeneration.current
   const handleListPress = (info: LX.List.MyListInfo) => {
+    if (renderGeneration !== targetsGeneration.current) return
     if (platform.current !== playlistType) return
     const account = playlistType === 'local' ? null : capturePlaylistAccount(playlistType)
     if (!multi) return confirmLists([info], account)
@@ -543,7 +585,10 @@ export default forwardRef<MusicAddModalType, MusicAddModalProps>(({ onAdded }, r
             setMulti(!multi)
           }}
           selectedCount={selectedLists.length}
-          onConfirm={() => confirmLists(targets.current, selectedAccount.current)}
+          onConfirm={() => {
+            if (renderGeneration !== targetsGeneration.current) return
+            return confirmLists(targets.current, selectedAccount.current)
+          }}
         >
           {(keyword: string) => (
             <List

@@ -19,30 +19,41 @@ const loadVariable = (file, name, globals = {}) => {
   return exports.value
 }
 
-test('completed downloads use the native rename binding', () => {
+test('completed downloads rename via unique path plus filesystem mv', () => {
   const source = read('src/core/download.ts')
-  assert.match(source, /import\s*\{\s*renameDownloadFile\s*\}\s*from\s*'@\/utils\/nativeModules\/utils'/)
+  // 合并后没有 fork 的 renameDownloadFile 原生方法（download.ts savePlaybackCache
+  // 处注释已注明适配方式）：先用 getUniqueDownloadFilePath 选不冲突的目标路径，
+  // 再用 RNFetchBlob.fs.mv 落位，同样保证不覆盖已有文件。
+  assert.doesNotMatch(source, /import\s*\{[^}]*renameDownloadFile/)
+  assert.match(source, /filePath = await getUniqueDownloadFilePath\(dir, fileName, extension\)/)
+  assert.match(source, /await RNFetchBlob\.fs\.mv\(staged, filePath\)/)
 })
 
-test('a changed extension keeps the old file when re-downloading', async () => {
+test('a changed extension re-downloads to the new extension and removes the old-format file', async () => {
   const files = new Set(['/music/song.mp3'])
   const old = { id: 'song-128k-local', status: 'completed', filePath: '/music/song.mp3' }
   const tasks = [old]
   const queue = []
-  const song = { id: 'song', name: 'Song', source: 'qs' }
+  const song = { id: 'song', name: 'song', singer: 'singer', source: 'qs' }
   const addTask = loadVariable('src/core/download.ts', 'addTask', {
-    getFileExtension: () => 'm4a', getDownloadFileName: () => 'song', toMD5: value => value,
-    getLocalDownloadDir: () => '/music', downloadState: { tasks }, taskQueue: queue,
-    activeDownloadTasks: new Map(), runningTasks: new Set(),
+    getFileExtension: () => 'm4a', toMD5: value => value,
+    filterFileName: value => value,
+    settingState: { setting: { 'download.fileName': '歌名', 'download.path': '/music' } },
+    downloadState: { tasks }, taskQueue: queue,
+    activeDownloadTasks: new Map(),
     removeTaskInternal: async () => { tasks.pop() },
-    reserveDownloadFilePath: async () => '/music/song.m4a',
+    getUniqueDownloadFilePath: async (dir, fileName, extension) => `${dir}/${fileName}.${extension}`,
     unlink: async path => files.delete(path),
     downloadActions: { addTask(task) { tasks.push(task) } },
-    reservedDownloadPaths: new Set(), batchTaskIds: [], processQueue() {},
+    batchTaskIds: [], processQueue() {},
   })
   await addTask(song, '128k', false, 'local', 'replace')
   assert.equal(queue[0].filePath, '/music/song.m4a')
-  assert.ok(files.has(old.filePath))
+  // 上游语义（与 fork 不同）：用户已确认重新下载并覆盖、且扩展名变化时，
+  // 清掉按旧格式命名的文件，避免同名两首；新文件写新扩展名路径。
+  assert.equal(files.has(old.filePath), false)
+  assert.equal(tasks.includes(old), false)
+  assert.equal(queue[0].status, 'waiting')
 })
 
 test('downloaded playback unwraps music info and uses its saved quality', () => {

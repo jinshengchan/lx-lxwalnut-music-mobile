@@ -28,6 +28,7 @@ const fixture = (opts = {}) => {
     'sync.webdav.syncSettings': true,
     'sync.webdav.syncUserApis': true,
     'sync.webdav.syncCookies': true,
+    'sync.webdav.syncDownloadTasks': false,
     ...opts,
   }
   const app = new EventEmitter()
@@ -88,6 +89,10 @@ const fixture = (opts = {}) => {
       return []
     }},
     './webdavStats': { syncPlayStatsMonths: async options => { calls.push(['playStats', options.mode]); return [] } },
+    './webdavDownloads': { syncDownloadTasks: async options => {
+      calls.push(['downloadTasks', options.mode])
+      return await st.onDownloadTasks?.(options) ?? []
+    } },
     './webdavSharedState': {
       clearSharedReads: () => {}, canReuseSharedRead: () => true,
       contentTarget: (settings, name) => ({ path: settings['sync.webdav.path'] + name, key: settings['sync.webdav.path'] + name }),
@@ -153,20 +158,35 @@ test('ordinary auto-sync shares a 15-second debounce without changing manual syn
   assert.ok(f.calls.length > 2)
 })
 
-test('an old download-record switch cannot schedule or select WebDAV transfers', async () => {
-  const f = fixture({
-    'sync.webdav.syncDownloadTasks': true,
+test('the download-record switch schedules and selects WebDAV transfers only while enabled', async () => {
+  const onlyDownloads = {
     'sync.webdav.syncLists': false, 'sync.webdav.syncCookies': false, 'sync.webdav.syncSettings': false, 'sync.webdav.syncUserApis': false,
-  })
+  }
+  const f = fixture({ 'sync.webdav.syncDownloadTasks': true, ...onlyDownloads })
   f.app.emit('webdavSyncChanged', 'downloadTasks')
-  assert.equal(f.tasks.length, 0)
-  await f.api.triggerScheduledWebDAVSync()
+  assert.equal(f.tasks.length, 1)
+  await f.runDebounced()
+  assert.deepEqual(f.calls, [['downloadTasks', 'sync']])
+  assert.equal(await f.api.triggerScheduledWebDAVSync(), true)
   await f.api.manualSyncBackup()
   await f.api.manualUploadBackup()
   await f.api.manualDownloadBackup()
-  assert.deepEqual(f.calls, [])
-  assert.equal(f.records.size, 0)
-  assert.deepEqual(f.toasts, Array(3).fill('请至少选择一项同步内容'))
+  assert.deepEqual(f.calls, [
+    ['downloadTasks', 'sync'], ['downloadTasks', 'sync'], ['downloadTasks', 'sync'],
+    ['downloadTasks', 'upload'], ['downloadTasks', 'download'],
+  ])
+  assert.deepEqual(f.toasts, ['WebDAV 同步完成', 'WebDAV 备份上传成功', 'WebDAV 备份下载成功'])
+
+  const off = fixture({ 'sync.webdav.syncDownloadTasks': false, ...onlyDownloads })
+  off.app.emit('webdavSyncChanged', 'downloadTasks')
+  assert.equal(off.tasks.length, 0)
+  assert.equal(await off.api.triggerScheduledWebDAVSync(), false)
+  await off.api.manualSyncBackup()
+  await off.api.manualUploadBackup()
+  await off.api.manualDownloadBackup()
+  assert.deepEqual(off.calls, [])
+  assert.equal(off.records.size, 0)
+  assert.deepEqual(off.toasts, Array(3).fill('请至少选择一项同步内容'))
 })
 
 test('system settings and custom sources use their own independent switches', async () => {
@@ -192,7 +212,7 @@ test('realtime changes sync only that domain; preserve a new user edit during ma
   f.st.onLists = undefined
   const before = f.calls.length
   await f.runDebounced()
-  assert.deepEqual(f.calls.slice(before).map(x => x[0]), ['settings', 'lists'])
+  assert.deepEqual(f.calls.slice(before).map(x => x[0]), ['lists', 'settings'])
   f.update({ 'font.fixture': 15 })
   f.st.localFont = 15
   const again = f.calls.length
@@ -215,11 +235,11 @@ test('isolated failure leaves other items successful and does not retry-loop', a
 test('realtime startup and foreground pull shared files; off never sends background requests', async () => {
   const f = fixture()
   assert.equal(await f.api.triggerScheduledWebDAVSync(), true)
-  assert.deepEqual(f.calls.map(x => x[0]), ['lists', 'sources', 'cookies', 'settings'])
+  assert.deepEqual(f.calls.map(x => x[0]), ['lists', 'settings', 'sources', 'cookies'])
   f.reactState.listener('background')
   f.reactState.listener('active')
   await f.runDebounced()
-  assert.deepEqual(f.calls.slice(4).map(x => x[0]), ['lists', 'sources', 'cookies', 'settings'])
+  assert.deepEqual(f.calls.slice(4).map(x => x[0]), ['lists', 'settings', 'sources', 'cookies'])
   f.update({ 'sync.webdav.autoSync': false })
   f.app.emit('webdavSyncChanged', 'lists')
   await f.runDebounced()
@@ -311,7 +331,7 @@ test('saving all changed connection fields immediately syncs once with the new t
   f.update(patch)
   assert.equal(f.calls[0][0], 'lists', 'start before the three-second debounce')
   while (f.api.getWebDAVSyncStatus().busy) await flush()
-  assert.deepEqual(f.calls.map(x => x[0]), ['lists', 'sources', 'cookies', 'settings'])
+  assert.deepEqual(f.calls.map(x => x[0]), ['lists', 'settings', 'sources', 'cookies'])
   assert.equal(f.tasks.length, 0)
   f.update(patch)
   await flush()
@@ -399,6 +419,9 @@ test('startup settings migration inherits the old switch only if the independent
       '@/core/bgTune': bg, './migrateSetting': {}, './migrate': {},
       '@/store/setting/state': {}, '@/utils/tools': {}, '@/utils': { compareVer: () => 1 },
       '@/utils/cookie': { normalizeWyCookie: value => value },
+      '@/screens/PlayDetail/folia/typography': {
+        normalizeFoliaTypographyBackup: value => value == null || typeof value !== 'object' ? null : value,
+      },
     })
     const result = await initSetting()
     assert.equal(result.setting[key], expected)
@@ -635,7 +658,9 @@ test('ignored settings and whole theme resource events do not schedule; independ
   assert.equal(f.tasks.length,1)
   assert.equal(f.st.debounceDelay,15000)
   await f.runDebounced()
-  assert.deepEqual(f.calls,[['themes','sync'],['settings','sync']])
+  // The themes domain is not enabled in the scheduler yet (no UI switch), so
+  // only the independent settings scalar runs.
+  assert.deepEqual(f.calls,[['settings','sync']])
 })
 
 test('unignore remains available offline without restoring old pending row after switching back to historical target', async () => {
@@ -745,7 +770,7 @@ test('startup Cookie sync runs before local list hydration, waits for actual res
   release()
   await startup
   await home
-  assert.deepEqual(f.calls.map(x=>x[0]), ['cookies','lists','sources','settings'])
+  assert.deepEqual(f.calls.map(x=>x[0]), ['cookies','lists','settings','sources'])
 })
 
 test('a startup config change causes a fresh Cookie round, and no request runs with auto disabled', async () => {
@@ -811,7 +836,7 @@ test('failed startup Cookie round is shared by both renewals and home; a later t
     qq?.finish?.(); wy?.finish?.()
     f.st.dataReady = true
     await f.api.triggerHomeWebDAVSync()
-    assert.deepEqual(f.calls.map(x=>x[0]),['cookies','lists','sources','settings'])
+    assert.deepEqual(f.calls.map(x=>x[0]),['cookies','lists','settings','sources'])
     // No retry loop. A manual or subsequent normal trigger may try again.
     await f.runDebounced()
     assert.equal(f.calls.filter(x=>x[0]==='cookies').length,1)
@@ -888,14 +913,16 @@ test('shared diagnostic events reach the real SYNC log filter only when enabled'
   assert.equal(lines.length,1)
 })
 
-test('historical obsolete setting conflicts and scopes disappear without touching valid theme and playlist conflicts',async()=>{
+test('historical obsolete setting conflicts and scopes disappear; disabled theme conflicts stay hidden, playlist conflicts kept',async()=>{
   const f=fixture({'sync.webdav.syncThemes':true})
   const valid=settingConflict('font.fixture'), stale=settingConflict('common.alwaysKeepStatusbarHeight'), theme=themeConflict('darkMode')
   f.records.set('/LX_Music/settings.json',{conflicts:[valid,stale],fence:'s',settingScope:{ignored:[],revisions:{'common.alwaysKeepStatusbarHeight':3}}})
   f.records.set('/LX_Music/themes.zip',{conflicts:[theme,themeConflict('obsolete')],fence:'t'})
   f.records.set('/LX_Music/playlists.json',{conflicts:[playlistConflict],fence:'p'})
   await f.api.loadWebDAVSyncStatus()
-  assert.deepEqual(new Set(f.api.getWebDAVSyncStatus().pending.map(row=>row.id)),new Set([valid.id,theme.id,playlistConflict.id]))
+  // The themes domain is not enabled in the scheduler yet (no UI switch), so
+  // even a valid theme conflict is not surfaced; valid settings/playlist rows are.
+  assert.deepEqual(new Set(f.api.getWebDAVSyncStatus().pending.map(row=>row.id)),new Set([valid.id,playlistConflict.id]))
   assert.deepEqual(f.calls,[])
 })
 

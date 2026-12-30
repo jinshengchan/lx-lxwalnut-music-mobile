@@ -31,6 +31,7 @@ const harness=async (disk, sourceBackup)=>{
     '@/config/constant':constants,'@/config/defaultSetting':defaults,'@/plugins/storage':storage,'@/core/bgTune':bg,
     './migrateSetting':evaluate('src/config/migrateSetting.ts',{'@/utils':{compareVer}}),'@/store/setting/state':state,
     './migrate':{},'@/utils/tools':{},'@/utils':{compareVer},'@/utils/cookie':evaluate('src/utils/cookie.ts'),
+    '@/screens/PlayDetail/folia/typography':evaluate('src/screens/PlayDetail/folia/typography.ts'),
   })
   const changes=[]
   const {default:action}=evaluate('src/store/setting/action.ts',{
@@ -63,8 +64,12 @@ test('AppSetting and runtime defaults have exactly the same keys',()=>{
   assert.deepEqual(types.map(member=>member.name.text).sort(),Object.keys(defaults.default).sort())
 })
 test('actual startup, action persistence, backup restore and projected WebDAV data retain valid values without reviving removed settings',async()=>{
-  const obsolete='common.alwaysKeepStatusbarHeight'
-  const disk=new Map([[key,{version:'2.12',[obsolete]:true,'home.hiddenOnlinePlatforms':['tx','wy'],
+  // 'list.isOldMyListUI' is deleted by migrateSetting and absent from defaults: a genuinely removed key.
+  // 'common.alwaysKeepStatusbarHeight' is a live fork setting (defaultSetting + Basic settings toggle),
+  // and webdavSettingDomain classifies it as portable (in defaults, not in DEVICE_WEBDAV_KEYS).
+  const obsolete='list.isOldMyListUI'
+  const statusbar='common.alwaysKeepStatusbarHeight'
+  const disk=new Map([[key,{version:'2.12',[obsolete]:true,[statusbar]:false,'home.hiddenOnlinePlatforms':['tx','wy'],
     'online.platformVisibility':{tx:{home:true,search:false},wy:{songlist:false}},
     'list.isClickPlayList':false,'sync.webdav.autoSyncFrequency':'off','sync.webdav.syncSettings':true,
   }]])
@@ -72,6 +77,7 @@ test('actual startup, action persistence, backup restore and projected WebDAV da
   const current=()=>f.state.setting
   assert.equal(current()[obsolete],undefined)
   assert.equal(disk.get(key)[obsolete],undefined)
+  assert.equal(current()[statusbar],false)
   assert.deepEqual(current()['online.platformVisibility'],{tx:{home:true,search:false},wy:{songlist:false,home:false}})
   for(const field of ['list.isClickPlaylistAdd','list.isClickLeaderboardAdd','list.isClickSearchAdd'])assert.equal(current()[field],false)
   assert.equal(current()['sync.webdav.autoSync'],false)
@@ -83,7 +89,7 @@ test('actual startup, action persistence, backup restore and projected WebDAV da
     'common.langId':null,'common.autoHidePlayBar':false,'player.volume':0,
     'localRec.dailyCache':{date:'2026-12-26',ids:['song-ok'],salt:0},'common.localMusic.scanFolders':['local'],
     'localRec.artistWeights':{artist:3},'common.wy_cookie':'MUSIC_U=A; MUSIC_U=B',
-    [obsolete]:true,
+    [obsolete]:true,[statusbar]:true,
   }
   f.action.updateSetting(values)
   await f.action.flushSetting(true)
@@ -99,17 +105,18 @@ test('actual startup, action persistence, backup restore and projected WebDAV da
   }
   await f.helpers.restoreBackupData({settings:{'home.hiddenOnlinePlatforms':['kg','tx'],
     'online.platformVisibility':{tx:{home:true},kg:{search:false}},
-    'common.customAppIconTransform':'restored', 'player.startupAutoPlay':false,[obsolete]:true}},
+    'common.customAppIconTransform':'restored', 'player.startupAutoPlay':false,[obsolete]:true,[statusbar]:false}},
     {settings:true})
   await f.action.flushSetting(true)
   assert.deepEqual(current()['online.platformVisibility'],{tx:{home:true},kg:{home:false,search:false}})
   assert.equal(current()['common.customAppIconTransform'],'restored')
   assert.equal(current()[obsolete],undefined)
+  assert.equal(current()[statusbar],false)
   const projection=f.helpers.projectWebDAVOrdinaryData('settings',{settings:{
-    'player.startupAutoPlay':true,'player.isEnableAudioPreload':true,[obsolete]:true,'common.customAppIconTransform':'wrong-device',
+    'player.startupAutoPlay':true,'player.isEnableAudioPreload':true,[obsolete]:true,[statusbar]:true,'common.customAppIconTransform':'wrong-device',
     'common.xiaomusic_did':'wrong-device','player.debugLyricOverlay':false,'playDetail.bgTuneRev':99,
   }})
-  assert.deepEqual(projection.settings,{'player.isEnableAudioPreload':true})
+  assert.deepEqual(projection.settings,{'player.isEnableAudioPreload':true,[statusbar]:true})
   f.action.updateSetting(projection.settings,'webdav')
   await f.action.flushSetting(true)
   f=await harness(disk)
@@ -119,6 +126,7 @@ test('actual startup, action persistence, backup restore and projected WebDAV da
   assert.equal(current()['common.customAppIconTransform'],'restored')
   assert.equal(current()['playDetail.bgTune'].blur,31)
   assert.equal(current()[obsolete],undefined)
+  assert.equal(current()[statusbar],true)
   f.action.updateSetting({'localRec.dailyCache':null})
   await f.action.flushSetting(true)
   f=await harness(disk)

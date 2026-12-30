@@ -1432,7 +1432,7 @@ test('profile conflict summaries omit ignored nested fields; unignore invalidate
 
 test('unknown-only settings are valid; download skips, ordinary upload preserves opaque values and never restores removed keys', async () => {
   const f=fixture()
-  const stale='common.alwaysKeepStatusbarHeight'
+  const stale='common.removedUpstreamSetting'
   f.settings[stale]=true
   f.putSettings({[stale]:false,'upstream.futureSetting':{x:1},settings:{[ordinaryNumber]:999}})
   assert.deepEqual(await f.run('settings','download'),[])
@@ -1452,7 +1452,7 @@ test('unknown-only settings are valid; download skips, ordinary upload preserves
 
 test('stale baseline and ignore metadata are filtered without deleting active theme units or accepting stale preview',async()=>{
   const f=fixture()
-  const stale='common.alwaysKeepStatusbarHeight'
+  const stale='common.removedUpstreamSetting'
   const id=settingId(stale)
   f.settings['sync.webdav.ignoredSettings']=[id,'themes:pack','themes:darkMode']
   f.settings['sync.webdav.ignoredSettingRevisions']={[id]:9,'themes:pack':1,'themes:darkMode':2}
@@ -1523,6 +1523,7 @@ test('device-specific settings stay local across every WebDAV settings direction
     'debug.showRelaySetting',
     'debug.showCkRefresh',
     'debug.showLiquidGlass',
+    'debug.showPlaybackIdentity',
     'player.debugCacheMode',
     'player.debugInjectFakeUrl',
     'player.isEnableAudioFxLog',
@@ -1594,7 +1595,7 @@ test('device-specific settings stay local across every WebDAV settings direction
 test('manager enumerates the actual portable settings and unique theme units, not excluded fields or image paths', () => {
   const f = fixture()
   const ids = f.helpers.getWebDAVIgnoreItems()
-  assert.equal(ids.length,105)
+  assert.equal(ids.length,114)
   assert.equal(new Set(ids).size, ids.length)
   assert(ids.every(f.helpers.isWebDAVIgnoreItem))
   assert.deepEqual(new Set(ids.filter(id => id.startsWith('themes:'))), new Set([
@@ -1602,8 +1603,11 @@ test('manager enumerates the actual portable settings and unique theme units, no
     'themes:theme.fontShadow', 'themes:theme.isLandscapeStretch', 'themes:theme.bottomPlayerBgOpacity',
     'themes:theme.bottomPlayerBgRadius', 'themes:theme.searchTipOpacity',
   ]))
-  for (const key of ['player.playQuality', 'playDetail.profiles', 'player.playQualityBySource', 'download.fileName', 'playStats.enableXiaoai', ...[...f.profile.playDetailProfileShadowKeys].filter(key=>!f.profile.devicePlayDetailProfileKeys.has(key))])
+  for (const key of ['player.playQuality', 'playDetail.profiles', 'player.playQualityBySource', 'download.fileName', 'playStats.enableXiaoai',
+    'common.alwaysKeepStatusbarHeight', 'playDetail.foliaMode', 'playDetail.foliaRandom', 'playDetail.foliaRandomModes', 'playDetail.foliaTypography',
+    'player.isShowCarLyric', 'player.preferLocalAudio', 'player.savePlaybackCache', 'player.savePlaybackCacheDelay',
+    ...[...f.profile.playDetailProfileShadowKeys].filter(key=>!f.profile.devicePlayDetailProfileKeys.has(key))])
     assert(ids.includes('settings:' + key), key)
-  for (const key of [...f.profile.devicePlayDetailProfileKeys, 'download.path', 'player.volume', 'player.debugInjectFakeUrl', 'common.isEnableSyncLog', 'theme.customBgPicPath', 'common.tx_cookie', 'common.apiSource', 'sync.webdav.password', 'common.isCarMode', 'common.xiaoai_enabled'])
+  for (const key of [...f.profile.devicePlayDetailProfileKeys, 'download.path', 'player.volume', 'player.debugInjectFakeUrl', 'common.isEnableSyncLog', 'theme.customBgPicPath', 'common.tx_cookie', 'common.apiSource', 'sync.webdav.password', 'common.isCarMode', 'common.xiaoai_enabled', 'debug.showPlaybackIdentity', 'sync.webdav.syncDownloadTasks'])
     assert(!ids.includes('settings:' + key), key)
 })

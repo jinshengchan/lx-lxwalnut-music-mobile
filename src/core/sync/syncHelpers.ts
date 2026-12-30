@@ -112,6 +112,7 @@ const DEVICE_WEBDAV_KEYS = new Set([
   'common.isEnableLog', 'common.isEnableAccountLog', 'common.isEnablePlayerLog',
   'common.isEnableSearchLog', 'common.isEnableSyncLog', 'common.isEnableXiaoaiLog',
   'common.isEnablePluginLog', 'debug.showRelaySetting', 'debug.showCkRefresh', 'debug.showLiquidGlass',
+  'debug.showPlaybackIdentity',
   'player.debugCacheMode', 'player.debugInjectFakeUrl', 'player.isEnableAudioFxLog',
   'player.volume', 'player.timeoutExit', 'player.floatingPlayerLeftMargin',
   'player.floatingPlayerBottomMargin', 'player.cacheSize',

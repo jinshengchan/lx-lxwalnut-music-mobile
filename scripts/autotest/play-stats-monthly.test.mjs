@@ -113,6 +113,7 @@ const fixture = ({ disk = new Map(), cloud = new Map(), records = new Map(), now
     './webdavPlaylistSync': {}, './webdavSharedItems': {}, './webdavCookies': { WEBDAV_COOKIE_PLATFORMS: [] },
     './webdavReadiness': { isWebDAVLocalDataReady: () => true },
     './webdavStats': stats, './webdavOrdinarySync': {},
+    './webdavDownloads': { syncDownloadTasks: async () => [] },
     './syncHelpers': helpers, '@/utils/tools': { confirmDialog: async () => true, toast: msg => toasts.push(msg) },
     '@/core/common': { updateSetting }, '@/core/playDetailProfile': profile, '@/store/setting/state': setting, '@/store/setting/action': {},
     '@/utils/common': { debounce: fn => () => {} },
@@ -639,14 +640,17 @@ test('B06/B08/B13/B14: automatic history skip and explicit empty survives offlin
   monthCloud(reboot,'2025-01',[item('remote',date(2025,1))])
   await reboot.webdav.manualUploadBackup()
   assert.deepEqual(cloudIds(reboot,'2025-01'),['remote'])
-  reboot.transport.failList=true
-  monthCloud(reboot,'2023-01',[item('expired',date(2023,1))])
-  reboot.requests.length=0
-  await reboot.webdav.triggerScheduledWebDAVSync()
-  assert.equal(reboot.requests.some(x=>x[0]==='DELETE'),false)
-  reboot.transport.failList=false
-  await reboot.webdav.triggerScheduledWebDAVSync()
-  assert.equal(reboot.cloud.has(monthPath('2023-01')),false)
+  // 'startup' frequency runs once per session, so the offline-list phase
+  // needs a fresh session; a failed run must not mark startup sync done.
+  const reboot2=fixture({disk:reboot.disk,cloud:reboot.cloud,records:reboot.records})
+  reboot2.transport.failList=true
+  monthCloud(reboot2,'2023-01',[item('expired',date(2023,1))])
+  reboot2.requests.length=0
+  await reboot2.webdav.triggerScheduledWebDAVSync()
+  assert.equal(reboot2.requests.some(x=>x[0]==='DELETE'),false)
+  reboot2.transport.failList=false
+  await reboot2.webdav.triggerScheduledWebDAVSync()
+  assert.equal(reboot2.cloud.has(monthPath('2023-01')),false)
 })
 
 test('B07/B09/B11: uploaded merge plus local deletion, unknown result and true storage bucket',async()=>{

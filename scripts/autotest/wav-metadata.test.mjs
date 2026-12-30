@@ -41,7 +41,11 @@ const setup = ({ options = {}, header = wavHeader, failures = [], status = {} } 
     } },
     '@/screens/Home/Views/Mylist/MusicList/download/utils': { getFileExtensionFromUrl: () => 'png' },
     '@/screens/Home/Views/Mylist/MusicList/download/lrcTool': { mergeLyrics: (line, _, roma) => [line, roma].filter(Boolean).join(' ') },
-    '@/utils/fs': { unlink: record('unlink'), writeFile: record('writeSidecar') },
+    '@/utils/fs': {
+      unlink: record('unlink'),
+      writeFile: record('writeSidecar'),
+      existsFile: async () => false,
+    },
     '@/utils/localMediaMetadata': {
       writeAllMetadata: record('commit'),
       writeMetadata: record('legacyTags'),

@@ -1085,6 +1085,16 @@ const buildFeed = async (
     fetchArtists(source),
     fetchMvs(source),
     fetchNewAlbums(source, cookie),
+    // Populate the QQ daily-candidates snapshot the home/my pages derive
+    // their qqDaily card from; without this a cold TX feed never loads it
+    // (only the next-day daily-only refresh did).
+    source === 'tx'
+      ? settle(
+          'tx 每日推荐候选',
+          () => preloadDailyRecommendation('tx', { force: forceDaily }),
+          undefined
+        )
+      : Promise.resolve(undefined),
   ])
 
   const extraCards =

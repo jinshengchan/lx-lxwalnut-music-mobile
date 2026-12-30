@@ -40,6 +40,11 @@ function harness({ env = base, lock = false, car = false } = {}) {
       setScreenOrientation: orientation => calls.push(orientation),
     },
     '@/utils/log': { log: { warn() {} } },
+    // 合并后 landscape.ts 并入 CarWith 投屏判定：isLandscapeLocked() =
+    // CarWith 投屏连接（本组用例不模拟，恒 false）|| common.lockLandscape。
+    '@/core/carWithProjection': {
+      isLandscapeLocked: () => settings['common.lockLandscape'] === true,
+    },
   }
   vm.runInNewContext(code, {
     exports,

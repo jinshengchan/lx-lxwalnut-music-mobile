@@ -46,14 +46,24 @@ export default {
   page: 0,
   allPage: 1,
 
-  cloudSearch(str, page, limit) {
-    return eapiRequest('/api/cloudsearch/pc', {
+  async cloudSearch(str, page, limit, isFallback = true) {
+    const fallback = await eapiRequest('/api/cloudsearch/pc', {
       s: str,
       type: 1,
       limit,
       total: page == 1,
       offset: limit * (page - 1),
-    }).promise.then(({ body }) => body)
+    }).promise
+    if (fallback.statusCode !== 200 || fallback.body?.code !== 200) {
+      throw new Error(
+        `网易${isFallback ? '备用' : ''}搜索失败：HTTP ${fallback.statusCode} / API ${fallback.body?.code ?? 'unknown'}`
+      )
+    }
+    const result = fallback.body.result
+    if (!result || (!Array.isArray(result.songs) && result.songCount !== 0)) {
+      throw new Error(`网易${isFallback ? '备用' : ''}搜索返回格式异常`)
+    }
+    return this.wrapCloudSearchResult(fallback.body)
   },
 
   wrapCloudSearchResult(result) {
@@ -76,26 +86,23 @@ export default {
       scene: 'normal',
       total: page == 1,
       limit,
-    }).promise.then(({ body }) => body)
+    }).promise
   },
 
   async musicSearch(str, page, limit) {
     const hasCookie = Boolean(settingState.setting['common.wy_cookie']?.trim())
     if (hasCookie) {
-      try {
-        const result = await this.songListPageSearch(str, page, limit)
-        if (result?.code === 200 && result.data?.resources?.length) return result
-      } catch (error) {
-        console.log('[WY][search] song_list_page_failed:', error?.message)
-      }
+      const { statusCode, body } = await this.songListPageSearch(str, page, limit)
+      if (statusCode !== 200) throw new Error(`网易搜索 HTTP ${statusCode}`)
+      if (body?.code === 200 && body.data?.resources?.length) return body
+      // NetEase's mobile song route can report this application error even for known songs.
+      // Use the same catalog's other search route for that and for a 200-but-empty page;
+      // do not route around auth/rate-limit or other API failures (search() surfaces them).
+      const isEmptyRouteError = body?.code === 400 && body.message === '搜索结果空，请稍后重试'
+      const isEmptyResult = body?.code === 200 && !body.data?.resources?.length
+      if (!isEmptyRouteError && !isEmptyResult) return body
     }
-    try {
-      const result = await this.cloudSearch(str, page, limit)
-      if (result?.code === 200) return this.wrapCloudSearchResult(result)
-    } catch (error) {
-      console.log('[WY][search] cloudsearch_failed:', error?.message)
-    }
-    return null
+    return this.cloudSearch(str, page, limit, hasCookie)
   },
 
   async searchBySerpApi(str) {
@@ -196,14 +203,14 @@ export default {
     })
   },
 
-  search(str, page = 1, limit, retryNum = 0, options = {}) {
-    if (++retryNum > 3) return Promise.reject(new Error('try max num'))
-    if (limit == null) limit = this.limit
-    return this.musicSearch(str, page, limit)
-      .then(async (result) => {
-        if (!result || result.code !== 200) {
-          console.log('retry search:', retryNum)
-          return this.search(str, page, limit, retryNum, options)
+  async search(str, page = 1, limit, retryNum = 0, options = {}) {
+    limit ??= this.limit
+    let failure
+    for (let attempt = retryNum + 1; attempt <= 3; attempt++) {
+      try {
+        const result = await this.musicSearch(str, page, limit)
+        if (result?.code !== 200 || !result.data) {
+          throw new Error(`网易歌曲搜索失败：API ${result?.code ?? 'unknown'}`)
         }
         let list = this.handleResult(result.data.resources || [])
         if (list.length) {
@@ -219,7 +226,6 @@ export default {
             )
           }
         }
-        if (!list) return this.search(str, page, limit, retryNum, options)
         if (page === 1 && options.enableSerpApi) {
           const serpList = await this.searchBySerpApi(str)
           if (serpList.length) list = uniqueListBySongId([...serpList, ...list])
@@ -227,20 +233,14 @@ export default {
 
         this.total = Math.max(result.data.totalCount || 0, list.length)
         this.page = page
-        this.allPage = this.total ? Math.ceil(this.total / this.limit) : 0
-
-        return {
-          list,
-          allPage: this.allPage,
-          limit: this.limit,
-          total: this.total,
-          source: 'wy',
-        }
-      })
-      .catch((err) => {
-        console.log('[WY][search] search_error, retry:', err.message, 'attempt:', retryNum)
-        return this.search(str, page, limit, retryNum, options)
-      })
+        this.allPage = Math.ceil(this.total / limit)
+        return { list, allPage: this.allPage, limit, total: this.total, source: 'wy' }
+      } catch (err) {
+        failure = err
+        console.log('[WY][search] search_error:', err.message, 'attempt:', attempt)
+      }
+    }
+    throw failure ?? new Error('网易歌曲搜索重试次数已用完')
   },
 
   searchSinger(str, page = 1, limit = 20, retryNum = 0) {

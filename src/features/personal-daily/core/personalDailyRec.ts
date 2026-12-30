@@ -666,8 +666,10 @@ const pickSongs = (candidates: Candidate[]): RecMusicInfo[] => {
   return songs.slice(0, LIMIT)
 }
 
+// An empty song list is never a valid cached result: it must not satisfy a
+// same-day open (legacy empty caches included) or block a later retry.
 const validRec = (rec: PersonalDailyRec | null, date: string): rec is PersonalDailyRec =>
-  !!rec && rec.date === date && Array.isArray(rec.songs)
+  !!rec && rec.date === date && Array.isArray(rec.songs) && rec.songs.length > 0
 
 const emptyRec = (date: string, batch = 1): PersonalDailyRec => ({
   date,
@@ -720,6 +722,16 @@ export const getPersonalDailyRec = async (force = false): Promise<PersonalDailyR
     const candidates = await pullCandidates(profile, recent, batch, scope, isCurrent)
     if (!isCurrent()) return emptyRec(date, batch)
     const songs = pickSongs(candidates)
+    if (!songs.length) {
+      // All lookups rejected / deadline-expired / genuinely empty: keep the
+      // last valid result and write nothing, so a later attempt can retry
+      // the same day instead of serving a cached empty list.
+      if (validRec(previous, date)) {
+        memory = previous
+        return previous
+      }
+      return emptyRec(date, batch)
+    }
 
     const result = { date, songs, savedAt: Date.now(), batch }
     await persistPersonalDailyResult(isCurrent, [
@@ -738,12 +750,8 @@ export const getPersonalDailyRec = async (force = false): Promise<PersonalDailyR
         memory = stored
         return stored
       }
-      const result = emptyRec(date)
-      if (dateKey(Date.now()) === date) {
-        memory = result
-        await persistPersonalDailyResult(() => true, [[STORAGE_KEY, result]])
-      }
-      return result
+      // Do not cache/persist the empty fallback: a later call must retry.
+      return emptyRec(date)
     })
     .finally(() => {
       if (generating === current) generating = null

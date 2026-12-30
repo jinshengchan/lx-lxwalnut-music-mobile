@@ -34,7 +34,12 @@ test('bounded range probes distinguish full size, partial size and unknown size'
 })
 
 const downloadSource = ts.createSourceFile('download.ts', read('src/core/download.ts'), ts.ScriptTarget.Latest, true)
-const downloadProgram = compile(['startDownload', 'savePlaybackCache'].map((name) =>
+// startDownload/savePlaybackCache 依赖的模块级声明一并抽出（reuploadPaths、
+// 唯一路径选择、缓存保存的元数据队列），测的仍是仓库里的真实实现。
+const downloadProgram = compile([
+  'reuploadPaths', 'isDownloadPathTaken', 'getUniqueDownloadFilePath',
+  'startDownload', 'cacheSaveMetadata', 'savePlaybackCache',
+].map((name) =>
   downloadSource.statements.find((node) => ts.isVariableStatement(node) &&
     node.declarationList.declarations.some((declaration) => declaration.name.getText(downloadSource) === name))
     .getText(downloadSource).replace(/^export /, '')
@@ -65,22 +70,17 @@ const setup = (target, existing = 'waiting') => {
     extractAudioExtensionFromUrl: () => 'mp3',
     existsFile: async (path) => files.has(path),
     unlink: async (path) => files.delete(path),
-    reservedDownloadPaths: new Set(),
-    runningTasks: new Set(),
     taskQueue: [],
     activeDownloadTasks: new Map(),
     currentDownloadTask: null,
-    cacheSaveMetadata: Promise.resolve(),
     toMD5: (input) => input,
     readFileHeader: async (path) => Buffer.from(files.get(path) ?? ''),
     detectAudioExtension: () => 'mp3',
-    handleMetadata: async () => {},
-    renameToAvailablePath: async (from, to) => {
-      if (files.has(to)) to = to.replace(/\.mp3$/, '_1.mp3')
-      files.set(to, files.get(from))
-      files.delete(from)
-      return to
-    },
+    handleMetadata: async (_task, path) => path,
+    toast: () => {},
+    removeTask: () => {},
+    sizeFormate: (size) => `${size}`,
+    saveDownloadTasks: async () => {},
     getTaskAudioFileName: () => 'song.mp3',
     uploadWebDavFile: async ({ localPath }) => {
       assert.equal(files.get(localPath), 'new copy')
@@ -88,18 +88,29 @@ const setup = (target, existing = 'waiting') => {
       return { remotePath: '/dav/song.mp3' }
     },
     RNFetchBlob: {
-      fs: { dirs: { CacheDir: '/cache' }, stat: async () => ({ size: 8 }), scanFile: async () => {} },
+      fs: {
+        dirs: { CacheDir: '/cache', MusicDir: '/music' },
+        stat: async () => ({ size: 8 }),
+        scanFile: async () => {},
+        exists: async (path) => files.has(path),
+        mv: async (from, to) => { files.set(to, files.get(from)); files.delete(from) },
+        cp: async (from, to) => { files.set(to, files.get(from)) },
+      },
       config: ({ path }) => ({
         fetch() {
           downloads++
           files.set(path, status === 200 ? 'new copy' : 'HTTP error response')
-          return Object.assign(Promise.resolve({ info: () => ({ status, headers: {} }) }), { progress() {} })
+          return Object.assign(Promise.resolve({ info: () => ({ status, headers: {} }), path: () => path }), { progress() {} })
         },
       }),
     },
-    settingState: { setting: { 'player.savePlaybackCache': true, 'download.writeLyric': false } },
+    settingState: { setting: { 'player.savePlaybackCache': true, 'download.writeLyric': false, 'download.path': '/music' } },
     downloadState: { tasks },
-    downloadActions: { updateTask: update, persistTasks: async () => {} },
+    downloadActions: {
+      updateTask: update,
+      addTask: (task) => tasks.push(task),
+      removeTask: (id) => tasks.splice(tasks.findIndex((item) => item.id === id), 1),
+    },
     NativeModules: { TrackPlayerModule: { async exportCachedAudio() {
       exports++
       files.set('/music/.cached', 'new copy')
@@ -161,7 +172,8 @@ test('WebDAV PUT reports success only after a successful response', async () => 
     RNFetchBlob: {
       fs: { stat: async () => ({ size: 12 }) },
       wrap: (path) => path,
-      config: () => ({ fetch: async () => ({ info: () => ({ status }) }) }),
+      // 合并后 uploadWebDavFile 用 RNFetchBlob.fetch('PUT', ...) 直传
+      fetch: async () => ({ info: () => ({ status }) }),
     },
   })
   const args = { localPath: '/cache/song.mp3', fileName: 'song.mp3', onProgress: (...values) => progress.push(values) }

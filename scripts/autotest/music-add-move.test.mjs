@@ -69,7 +69,7 @@ const modalFixture = (source, {
   const listInfo = {
     wy: { id: '17' },
     tx: { id: 'tx__17' },
-    kg: { id: 'kg__collection-id', listid: 17 },
+    kg: { id: 'kg__17', listid: 17 },
     local: { id: 'local-target-17' },
   }[source]
   const add = async (...args) => {
@@ -151,6 +151,10 @@ const modalFixture = (source, {
           return { data: kgResponse }
         })
         : (cookie, id, song) => add(cookie, id, song.hash),
+      addSongsToPlaylist: async (cookie, id, songs) => {
+        await add(cookie, id, songs[0].hash)
+        return { success: true, message: '', addedCount: songs.length }
+      },
     },
     '@/core/list': {
       addListMusics: async (id) => {
@@ -165,7 +169,7 @@ const modalFixture = (source, {
     '@/store/list/state': { allList: [{ id: 'local-source-list' }, { id: 'local-target-17' }, { id: 'local-target-18' }] },
     '@/lang': { useI18n: () => (key, data) => key + (data ? ':' + data.message : '') },
     '@/utils/data': { getPlaylistType: () => Promise.resolve('local'), savePlaylistType() {} },
-    'react-native': { Text: 'Text', View: 'View' },
+    'react-native': { Text: 'Text', View: 'View', Pressable: 'Pressable' },
     '@/store/user/action.ts': {
       updateWySubscribedPlaylistTrackCount: (id, count) => actions.push(['count', id, count]),
     },
@@ -178,6 +182,8 @@ const modalFixture = (source, {
       },
     },
     '@/utils/log': { log: { error() {} } },
+    '@/utils/txSongMetaFix': { applyTxSongMetaFix: () => 0 },
+    '@/store/setting/state': { default: { setting: {} } },
   }
   const exports = {}
   runInNewContext(outputText, {

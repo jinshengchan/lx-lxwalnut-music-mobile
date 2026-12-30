@@ -22,6 +22,7 @@ function fixture() {
     identities: new Map(), revision: 0, missing: false, legacy: undefined, afterInstall: undefined, failPersistence: false,
     settings: { [key('tx')]: '', [key('wy')]: '', [key('kg')]: '', [srcKey]: '',
       'sync.webdav.syncCookies': true, 'sync.webdav.autoSync': true, 'sync.webdav.url': 'fixture', 'sync.webdav.path': '/fixture/',
+      'sync.webdav.syncDownloadTasks': false,
     },
   }
   const saved = new Map()
@@ -40,6 +41,10 @@ function fixture() {
     '@/core/playDetailProfile':{playDetailProfileShadowKeys:new Set()},
     './syncHelpers':{webdavSettingDomain:()=>undefined},
     './webdavOrdinarySync':{}, './webdavStats':{}, './webdavReadiness':{isWebDAVLocalDataReady:()=>true},
+    './webdavDownloads':{syncDownloadTasks:async options=>{
+      state.downloadCalls=[...(state.downloadCalls??[]),options.mode]
+      return []
+    }},
     './webdavPlaylistSync':{},
     '@/core/platformPlaylistSession':{capturePlaylistAccount:getAccount,isCurrentPlaylistAccount:a=>a.version===state.revision},
 

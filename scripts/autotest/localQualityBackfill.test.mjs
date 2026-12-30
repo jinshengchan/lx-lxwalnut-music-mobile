@@ -76,7 +76,11 @@ test('file playback keeps unknown quality out of the badge and clears it on a co
   const component = read('src/screens/PlayDetail/components/PlaybackSourceQuality.tsx')
   const resolve = player.slice(player.indexOf('  const getResolvedUrl ='), player.indexOf('  void getResolvedUrl()'))
   const submit = player.slice(player.indexOf('      if (!result || !isCurrentRequest())'), player.indexOf("      global.lx.gettingUrlId = ''"))
-  const reuse = player.slice(player.indexOf('  const canReuseUrl ='), player.indexOf('  if (playerState.playQuality !== globalDefaultQuality)'))
+  // handlePlay 合并后在 canReuseUrl 与 globalDefaultQuality 之间插入了初始化/
+  // 投屏等 await 步骤，只抽这两段纯判定，避免把 await 拼进同步函数。
+  const canReuse = player.slice(player.indexOf('  const canReuseUrl ='), player.indexOf('  // Set intent before any await'))
+  const defaultQuality = player.slice(player.indexOf('  const globalDefaultQuality ='), player.indexOf('  if (playerState.playQuality !== globalDefaultQuality)'))
+  const reuse = `${canReuse}\n${defaultQuality}`
   const badge = component.slice(component.indexOf('  const qualityBadge ='), component.indexOf('  const sourceKey ='))
   const code = `
     let lastResolvedUrl, lastResolvedMusicId, lastResolvedWasLocalMatch
@@ -104,6 +108,8 @@ test('file playback keeps unknown quality out of the badge and clears it on a co
     allowToggleSource: true,
     isLoading: false,
     isLocal: false,
+    restoreInfo: null,
+    selected: musicInfo,
     musicInfo,
     global: { lx: {} },
     console: { log() {} },

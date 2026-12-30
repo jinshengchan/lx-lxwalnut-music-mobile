@@ -406,7 +406,7 @@ export async function uploadWebDavFile({
   const fullUrl = `${baseUrl}${remotePath}`
   const auth = Buffer.from(`${username}:${password}`).toString('base64')
 
-  await RNFetchBlob.fetch(
+  const res = await RNFetchBlob.fetch(
     'PUT',
     fullUrl,
     {
@@ -415,6 +415,12 @@ export async function uploadWebDavFile({
     },
     RNFetchBlob.wrap(localPath)
   )
+  // rn-fetch-blob 对 HTTP 错误状态也 resolve：不查状态会把失败上传报成成功，
+  // 调用方随后删掉本地暂存文件，音频就丢了。
+  const status = res.info().status
+  if (status < 200 || status >= 300) {
+    throw new Error(`WebDAV 上传失败 HTTP ${status}`)
+  }
 
   onProgress?.(total, total)
 

@@ -18,7 +18,7 @@ const badRoute = { statusCode: 200, body: { code: 400, message: '搜索结果空
 const track = (id, name) => ({ id, name, ar: [{ name: '测试歌手' }], al: { id: 9, name: '测试专辑' }, dt: 180000, l: { size: 1024 } })
 const dataFor = (...songs) => ({ data: { resources: songs.map(simpleSongData => ({ baseInfo: { simpleSongData } })), totalCount: songs.length } })
 
-function load(next, getList = async () => ({ list: [] })) {
+function load(next, getList = async () => ({ list: [] }), setting = { 'common.wy_cookie': 'MUSIC_U=test' }) {
   const calls = []
   const exports = {}
   const deps = {
@@ -30,7 +30,9 @@ function load(next, getList = async () => ({ list: [] })) {
         return { promise: Promise.resolve().then(() => next(route, data)) }
       },
     },
-    '@/store/setting/state': { setting: {} },
+    // Upstream routing is cookie-aware: the mobile primary route only runs with a
+    // saved NetEase cookie, otherwise search goes straight to cloudsearch.
+    '@/store/setting/state': { setting },
     './musicDetail': { getList },
   }
   runInNewContext(program, { exports, require: name => deps[name] })
@@ -77,4 +79,16 @@ test('网易歌曲搜索 propagates a useful failure after the fallback attempt 
   const { sdk, calls } = load(route => route === mobile ? badRoute : ({ statusCode: 200, body: { code: 500 } }))
   await assert.rejects(sdk.search('伞'), /备用搜索失败.*500/)
   assert.deepEqual(calls.map(c => c.route), [mobile, backup, mobile, backup, mobile, backup])
+})
+
+test('网易歌曲搜索 without a cookie goes straight to cloudsearch', async () => {
+  const { sdk, calls } = load(
+    () => ok({ result: { songCount: 1, songs: [track(12, '伞')] } }),
+    async () => ({ list: [] }),
+    {}
+  )
+  const r = await sdk.search('伞')
+  assert.deepEqual(calls.map(c => c.route), [backup])
+  assert.equal(r.list[0].songmid, 12)
+  assert.equal(r.total, 1)
 })
