@@ -1,0 +1,146 @@
+diff --git a/android/src/main/java/com/guichaguri/trackplayer/service/metadata/MetadataManager.java b/android/src/main/java/com/guichaguri/trackplayer/service/metadata/MetadataManager.java
+index 852b89f..38fad9f 100644
+--- a/android/src/main/java/com/guichaguri/trackplayer/service/metadata/MetadataManager.java
++++ b/android/src/main/java/com/guichaguri/trackplayer/service/metadata/MetadataManager.java
+@@ -63,6 +63,11 @@ public class MetadataManager {
+     private CustomTarget<Bitmap> artworkTarget;
+     private NotificationCompat.Builder builder;
+     private MediaMetadataCompat.Builder prevMetadata = null;
++    private String prevMetadataMusicId;
++    private MediaMetadataCompat sessionMetadata;
++    private String sessionMetadataMusicId;
++    private String carLyricMusicId;
++    private String carLyrics;
+     private Uri prevArtwork = null;
+     private Bitmap prevArtResource = null;
+
+@@ -191,12 +196,53 @@ public class MetadataManager {
+         manager.cancelAll();
+     }
+
++    public void setCarLyrics(ExoPlayback playback, @Nullable String musicId, @Nullable String lyrics) {
++        // The media session sends this text twice alongside the album artwork over Binder.
++        if (lyrics != null && lyrics.length() > 65_536) lyrics = null;
++        if (carLyrics == null && lyrics == null) return;
++        carLyricMusicId = lyrics == null ? null : musicId;
++        carLyrics = lyrics;
++        if (sessionMetadata != null) publishMetadata(playback, sessionMetadata, sessionMetadataMusicId);
++        updateCarLyricPlaybackState(playback);
++    }
++
++    public void refreshCarLyrics(ExoPlayback playback) {
++        if (carLyrics == null || sessionMetadata == null) return;
++        publishMetadata(playback, sessionMetadata, sessionMetadataMusicId);
++        updateCarLyricPlaybackState(playback);
++    }
++
++    public void updateCarLyricPlaybackState(ExoPlayback playback) {
++        if (hasCurrentCarLyrics(playback)) updatePlaybackState(playback);
++    }
++
++    private boolean hasCurrentCarLyrics(ExoPlayback playback) {
++        if (carLyricMusicId == null || !carLyricMusicId.equals(sessionMetadataMusicId)) return false;
++        Track track = playback.getCurrentTrack();
++        return track != null && carLyricMusicId.equals(track.musicId)
++            && !track.originalItem.getString("id", "").endsWith("__//default");
++    }
++
++    private void publishMetadata(ExoPlayback playback, MediaMetadataCompat metadata, @Nullable String musicId) {
++        sessionMetadata = metadata;
++        sessionMetadataMusicId = musicId;
++        if (hasCurrentCarLyrics(playback)) {
++            metadata = new MediaMetadataCompat.Builder(metadata)
++                .putString("android.media.metadata.LYRICS", carLyrics)
++                .putString("ucar.media.metadata.LYRICS_WHOLE", carLyrics)
++                .putLong("ucar.media.metadata.LYRICS_STATUS", 0L)
++                .build();
++        }
++        session.setMetadata(metadata);
++    }
++
+     /**
+      * Updates the artwork
+      * @param bitmap The new artwork
+      */
+     protected void updateArtwork(Bitmap bitmap) {
+-        Track track = manager.getPlayback().getCurrentTrack();
++        ExoPlayback playback = manager.getPlayback();
++        Track track = playback.getCurrentTrack();
+         if(track == null) return;
+
+         MediaMetadataCompat.Builder metadata = track.toMediaMetadata();
+@@ -204,7 +250,7 @@ public class MetadataManager {
+         metadata.putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, bitmap);
+         builder.setLargeIcon(bitmap);
+
+-        session.setMetadata(metadata.build());
++        publishMetadata(playback, metadata.build(), track.musicId);
+         updateNotification();
+     }
+
+@@ -214,7 +260,9 @@ public class MetadataManager {
+      */
+     public void updateMetadata(ExoPlayback playback, TrackMetadata track, boolean isPlaying) {
+         MediaMetadataCompat.Builder metadata = track.toMediaMetadata();
++        String musicId = track.musicId;
+         prevMetadata = metadata;
++        prevMetadataMusicId = musicId;
+
+         RequestManager rm = Glide.with(service.getApplicationContext());
+         if(artworkTarget != null) rm.clear(artworkTarget);
+@@ -241,7 +289,7 @@ public class MetadataManager {
+                         metadata.putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, resource);
+                         builder.setLargeIcon(resource);
+
+-                        session.setMetadata(metadata.build());
++                        publishMetadata(playback, metadata.build(), musicId);
+                         updateNotification();
+                         artworkTarget = null;
+                     }
+@@ -255,7 +303,7 @@ public class MetadataManager {
+         builder.setContentText(track.artist);
+         builder.setSubText(track.album);
+
+-        session.setMetadata(metadata.build());
++        publishMetadata(playback, metadata.build(), musicId);
+
+         updatePlayback(isPlaying);
+         updatePlaybackState(playback);
+@@ -274,7 +322,7 @@ public class MetadataManager {
+         metadata.putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, prevArtResource);
+       }
+       metadata.putLong(METADATA_KEY_DURATION, duration);
+-      session.setMetadata(metadata.build());
++      publishMetadata(playback, metadata.build(), prevMetadataMusicId);
+       updatePlaybackState(playback);
+     }
+
+@@ -337,7 +385,7 @@ public class MetadataManager {
+
+     @SuppressLint("RestrictedApi")
+     public void updatePlayback(ExoPlayback playback, boolean playing) {
+-        if (prevMetadata != null) session.setMetadata(prevMetadata.build());
++        if (prevMetadata != null) publishMetadata(playback, prevMetadata.build(), prevMetadataMusicId);
+         updatePlayback(playing);
+         updatePlaybackState(playback);
+         updateNotification();
+diff --git a/android/src/main/java/com/guichaguri/trackplayer/service/models/TrackMetadata.java b/android/src/main/java/com/guichaguri/trackplayer/service/models/TrackMetadata.java
+index cc797ae..a463b47 100644
+--- a/android/src/main/java/com/guichaguri/trackplayer/service/models/TrackMetadata.java
++++ b/android/src/main/java/com/guichaguri/trackplayer/service/models/TrackMetadata.java
+@@ -28,6 +28,7 @@ public abstract class TrackMetadata {
+     public String album;
+     public String date;
+     public String genre;
++    public String musicId;
+     public long duration;
+
+     public RatingCompat rating;
+@@ -40,6 +41,7 @@ public abstract class TrackMetadata {
+         album = bundle.getString("album");
+         date = bundle.getString("date");
+         genre = bundle.getString("genre");
++        if (bundle.containsKey("musicId")) musicId = bundle.getString("musicId");
+         duration = Utils.toMillis(bundle.getDouble("duration", 0));
+
+         rating = Utils.getRating(bundle, "rating", ratingType);

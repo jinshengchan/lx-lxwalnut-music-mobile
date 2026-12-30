@@ -177,6 +177,8 @@ android {
     compileSdk rootProject.ext.compileSdkVersion
 
     namespace "com.lxwalnut.music.mobile"
+    sourceSets.main.assets.srcDir(rootProject.file('../.tmp/folia-assets'))
+
     defaultConfig {
         applicationId "com.lxwalnut.music.mobile.next"
         minSdkVersion rootProject.ext.minSdkVersion
@@ -240,6 +242,7 @@ android {
 }
 
 dependencies {
+    implementation 'androidx.webkit:webkit:1.14.0'
     // The version of react-native is set by the React Native Gradle Plugin
     implementation("com.facebook.react:react-android")
     implementation("androidx.localbroadcastmanager:localbroadcastmanager:1.1.0")
