@@ -22,6 +22,8 @@ import { cheatTip } from '@/utils/tools'
 import * as networkLyric from '@/core/networkLyric'
 import { searchLog, playerLog } from '@/utils/log'
 import { fixCorruptedSourceFields } from '@/config/migrate'
+import { markCacheSaveDownloadsReady } from '@/plugins/player/cacheAutoSave'
+import { restorePlaybackCacheSaves } from '@/plugins/player'
 
 let isFirstPush = true
 let webdavStarted = false
@@ -95,12 +97,18 @@ export default async () => {
     },
   })
 
-  setStatusbarHeight(StatusBar.currentHeight ?? 0)
+  const keepStatusbarHeight =
+    setting['common.alwaysKeepStatusbarHeight'] || setting['common.hideStatusBar']
+  if (keepStatusbarHeight) {
+    setStatusbarHeight(StatusBar.currentHeight ?? 0)
+  }
   bootLog('Statusbar height restored.')
 
   await initTheme(setting)
   if (restored && setting['player.startupAutoPlay']) startForegroundAutoPlay()
   await dataInit(setting)
+  markCacheSaveDownloadsReady()
+  void restorePlaybackCacheSaves()
   bootLog('Data inited.')
   bootLog('Fix corrupted source fields start.')
   await fixCorruptedSourceFields()

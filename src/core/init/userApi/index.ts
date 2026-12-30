@@ -139,7 +139,8 @@ export default async (setting: LX.AppSetting) => {
 
   const sendUserApiRequest = (
     apiId: string,
-    data: LX.UserApi.UserApiRequestParams
+    data: LX.UserApi.UserApiRequestParams,
+    timeoutMs = 20_000
   ): Promise<ResponseParams['result']> => {
     return new Promise<ResponseParams['result']>((resolve, reject) => {
       userApiRequestMap.set(data.requestKey, {
@@ -150,7 +151,7 @@ export default async (setting: LX.AppSetting) => {
           if (!target) return
           userApiRequestMap.delete(data.requestKey)
           target.reject(new Error('request timeout'))
-        }, 20_000),
+        }, timeoutMs),
       })
       sendAction(apiId, 'request', data)
     })
@@ -179,7 +180,7 @@ export default async (setting: LX.AppSetting) => {
           promise: sendUserApiRequest(apiId, {
             requestKey,
             data: { source, action: 'musicUrl', info: { type: quality, musicInfo: songInfo } },
-          }).then(async (response: unknown) => {
+          }, source === 'qs' ? 2500 : undefined).then(async (response: unknown) => {
             if (!response || typeof response !== 'object' || !('data' in response)) {
               throw new Error('invalid plugin response')
             }
@@ -203,7 +204,7 @@ export default async (setting: LX.AppSetting) => {
 
             // 汽水 CENC 加密档（hi_res/spatial）：插件返回 {url, spade_a, format, kid}。
             // url 是密文 VOD 直链，直接播放会 Error decoding，必须先本地解密。
-            const cencMeta = extractQsCencMeta(data) ?? extractQsCencMeta(response)
+            const cencMeta = source === 'qs' ? extractQsCencMeta(data) ?? extractQsCencMeta(response) : null
             let playableUrl = data.url
             if (cencMeta) {
               log.warn(

@@ -8,6 +8,7 @@ import settingState from '@/store/setting/state'
 import playerState from '@/store/player/state'
 import { webDAVLog } from '@/core/webdavMusic/logger'
 import { getPosition, getDuration, isRestoreTrackId } from './utils'
+import { registerCacheSaveTrack } from './cacheAutoSave'
 
 const list: LX.Player.Track[] = []
 
@@ -283,6 +284,7 @@ const handlePlayMusic = async (
   if (!shouldPlay()) return
   const tracks = buildTracks(musicInfo, url)
   const track = tracks[0]
+  registerCacheSaveTrack(track, musicInfo, playerState.playQuality)
   const currentTrackIndex = await TrackPlayer.getCurrentTrack()
   await TrackPlayer.add(tracks).then(() => list.push(...tracks))
   const queue = (await TrackPlayer.getQueue()) as LX.Player.Track[]

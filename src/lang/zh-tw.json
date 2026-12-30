@@ -611,6 +611,7 @@
   "setting_player_group_behaviour": "播放行為",
   "setting_player_group_misc": "播放失敗策略",
   "player__matched_local": "本機",
+  "player__online_quality_failed": "切換線上音質失敗",
   "quality_popup_title": "音質",
   "setting_player": "播放器設定",
   "setting_play_strategy": "播放策略",

@@ -1,5 +1,6 @@
 const fs = require('fs')
 const path = require('path')
+const { execFileSync, spawnSync } = require('child_process')
 
 const ROOT = path.resolve(__dirname, '..')
 const SRC_DIR = path.join(ROOT, 'scripts', 'rntp-eq')
@@ -31,4 +32,24 @@ if (!fs.existsSync(DEST_DIR)) {
 }
 
 copyDir(SRC_DIR, DEST_DIR)
+// Car lyrics are implemented directly in the rntp-eq overlay (MetadataManager /
+// ExoPlayback / MusicModule); rntp-car-lyrics.patch targets the old upstream
+// MetadataManager layout and must not be applied on top of the overlay.
+// Only the cache-export patch still applies, to LocalPlayback which the
+// overlay does not replace.
+const patchArgs = ['apply', '--directory=node_modules/react-native-track-player']
+for (const file of ['rntp-cache-export.patch']) {
+  const patchOptions = {
+    cwd: ROOT,
+    input: fs.readFileSync(path.join(ROOT, 'scripts', file), 'utf8').replace(/\r\n/g, '\n'),
+  }
+  const applied =
+    spawnSync('git', [...patchArgs, '--reverse', '--check'], {
+      ...patchOptions,
+      stdio: ['pipe', 'ignore', 'ignore'],
+    }).status === 0
+  if (!applied) {
+    execFileSync('git', patchArgs, { ...patchOptions, stdio: ['pipe', 'inherit', 'inherit'] })
+  }
+}
 console.log('[rntp-eq-patch] done.')

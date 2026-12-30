@@ -3,6 +3,7 @@ import { useI18n } from '@/lang'
 import Menu, { type MenuType, type Position } from '@/components/common/Menu'
 import { hasDislike } from '@/core/dislikeList'
 import { useSettingValue } from '@/store/setting/hook.ts'
+import { showPlaybackIdentity } from '@/utils/music'
 import TrackDossierPanel, {
   type TrackDossierPanelType,
 } from '@/screens/PlayDetail/components/TrackDossierPanel'
@@ -58,6 +59,7 @@ export default forwardRef<ListMenuType, ListMenuProps>((props: ListMenuProps, re
     playMV: useSettingValue('menu.playMV'),
     dislike: useSettingValue('menu.dislike'),
   }
+  const showPlaybackIdentitySetting = useSettingValue('debug.showPlaybackIdentity')
 
   useImperativeHandle(ref, () => ({
     show(newSelectInfo, position) {
@@ -131,6 +133,10 @@ export default forwardRef<ListMenuType, ListMenuProps>((props: ListMenuProps, re
 
     remainingMenu.push({ action: 'remove', label: t('delete') })
 
+    if (showPlaybackIdentitySetting && selectInfo.musicInfo) {
+      remainingMenu.push({ action: 'playbackIdentity', label: '播放标识' })
+    }
+
     return [...menu, ...wyMenuItems, ...remainingMenu]
   }, [
     t,
@@ -141,6 +147,7 @@ export default forwardRef<ListMenuType, ListMenuProps>((props: ListMenuProps, re
     props.onMove,
     props.onChangePosition,
     props.onToggleSource,
+    showPlaybackIdentitySetting,
   ])
   const handleMenuPress = ({ action }: (typeof menus)[number]) => {
     switch (action) {
@@ -185,6 +192,9 @@ export default forwardRef<ListMenuType, ListMenuProps>((props: ListMenuProps, re
         break
       case 'trackDossier':
         dossierRef.current?.show(selectInfo.musicInfo, selectInfo.index)
+        break
+      case 'playbackIdentity':
+        showPlaybackIdentity(selectInfo.musicInfo)
         break
       case 'dislike':
         props.onDislikeMusic(selectInfo)

@@ -5,6 +5,7 @@ import { hasDislike } from '@/core/dislikeList'
 import { existsFile } from '@/utils/fs'
 import { useSettingValue } from '@/store/setting/hook'
 import { LIST_IDS } from '@/config/constant'
+import { showPlaybackIdentity } from '@/utils/music'
 import TrackDossierPanel, {
   type TrackDossierPanelType,
 } from '@/screens/PlayDetail/components/TrackDossierPanel'
@@ -59,6 +60,7 @@ export default forwardRef<ListMenuType, ListMenuProps>((props, ref) => {
   const menuShare = useSettingValue('menu.share')
   const menuPlayMV = useSettingValue('menu.playMV')
   const menuDislike = useSettingValue('menu.dislike')
+  const showPlaybackIdentitySetting = useSettingValue('debug.showPlaybackIdentity')
 
   const menuSetting = useMemo(
     () => ({
@@ -137,6 +139,8 @@ export default forwardRef<ListMenuType, ListMenuProps>((props, ref) => {
       if (menuSetting.dislike)
         menu.push({ action: 'dislike', disabled: hasDislike(musicInfo), label: t('dislike') })
       menu.push({ action: 'clearCache', label: t('clear_music_cache') })
+      if (showPlaybackIdentitySetting)
+        menu.push({ action: 'playbackIdentity', label: global.i18n.t('playback_identity') })
       menu.push({ action: 'remove', label: t('delete') })
 
       if (musicInfo.source == 'local') {
@@ -151,7 +155,7 @@ export default forwardRef<ListMenuType, ListMenuProps>((props, ref) => {
     }
 
     void buildMenu()
-  }, [selectInfo, menuSetting, t])
+  }, [selectInfo, menuSetting, t, showPlaybackIdentitySetting])
 
   const handleMenuPress = ({ action }: (typeof menus)[number]) => {
     const info = selectInfo
@@ -201,6 +205,9 @@ export default forwardRef<ListMenuType, ListMenuProps>((props, ref) => {
         break
       case 'trackDossier':
         dossierRef.current?.show(info.musicInfo, info.index)
+        break
+      case 'playbackIdentity':
+        showPlaybackIdentity(info.musicInfo)
         break
       case 'remove':
         props.onRemove(info)

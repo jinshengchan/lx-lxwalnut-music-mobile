@@ -31,10 +31,12 @@ import {
   isWyCloudMusic,
   getWyCloudMusicUrl,
   QUALITY_RANK,
+  recordDeclaredMusicUrlQuality,
 } from './utils'
 
 import { getLogFilter } from '@/utils/debugLog'
 import { fetchAndApplyDetailedQuality } from '@/utils/musicSdk/wy/musicDetail.js'
+import { fetchAndApplyDetailedQuality as fetchQsDetailedQuality } from '@/utils/musicSdk/qs/musicDetail.js'
 import { fetchAndApplyTxDetailedQuality } from '@/utils/musicSdk/tx/musicDetail.js'
 import { fetchAndApplyKgDetailedQuality } from '@/utils/musicSdk/kg/musicDetail.js'
 
@@ -69,6 +71,7 @@ type GetOnlineMusicUrlParams = {
   onToggleSource?: (musicInfo?: LX.Music.MusicInfoOnline) => void
   silent?: boolean
   isPreload?: boolean
+  requireExactQuality?: boolean
 }
 
 const getMusicUrlInner = async ({
@@ -79,6 +82,7 @@ const getMusicUrlInner = async ({
   onToggleSource = () => {},
   silent = false,
   isPreload = false,
+  requireExactQuality = false,
 }: GetOnlineMusicUrlParams): Promise<string> => {
   // }
 
@@ -188,7 +192,17 @@ const getMusicUrlInner = async ({
     }
   }
 
+  if (currentMusicInfo.source === 'qs') {
+    currentMusicInfo = await fetchQsDetailedQuality(currentMusicInfo, preferredQuality)
+    if (requireExactQuality && !currentMusicInfo.meta._qualitys[preferredQuality]) {
+      throw new Error('汽水音乐没有可验证的所选音质')
+    }
+  }
+
   const targetQuality = getPlayQuality(preferredQuality, currentMusicInfo, silent)
+  if (requireExactQuality && targetQuality !== preferredQuality) {
+    throw new Error('Selected audio quality is unavailable')
+  }
 
   const enableCacheValidation = settingState.setting['player.enableCacheValidation']
 
@@ -275,7 +289,11 @@ const getMusicUrlInner = async ({
       isRefresh,
       allowToggleSource,
       silent,
+      requireExactQuality,
     })
+    if (requireExactQuality && result.quality !== targetQuality) {
+      throw new Error('Audio provider returned a different quality')
+    }
     const resultMusicInfo = result.musicInfo ?? currentMusicInfo
     const identityError = getMusicUrlIdentityError(
       resultMusicInfo.source,
@@ -284,6 +302,9 @@ const getMusicUrlInner = async ({
     )
     if (identityError) throw new Error(identityError)
     const declaredQuality = result.qualityDeclared ? result.quality : undefined
+    // 已声明档位除了落 URL 缓存，再记一份按 url 的内存注册表，供 player 的
+    // file:// 分支（跳过 HTTP 验证）按 url 查已确认档位。
+    if (declaredQuality) recordDeclaredMusicUrlQuality(result.url, declaredQuality)
     if (result.musicInfo && result.musicInfo.source !== currentMusicInfo.source) {
       if (!isPreload) {
         playerAction.setActualSource(result.musicInfo.source)
@@ -300,7 +321,7 @@ const getMusicUrlInner = async ({
             `URL_CACHE event=save declared=true quality=${result.quality} url=${result.url}`
           )
         saveUrl(currentMusicInfo, result.quality, result.url)
-      } else if (shouldSaveCache) {
+      } else if (shouldSaveCache && currentMusicInfo.source !== 'qs') {
         if (!silent)
           console.log(
             `URL_CACHE event=save declared=false fallback_quality=${targetQuality} url=${result.url}`

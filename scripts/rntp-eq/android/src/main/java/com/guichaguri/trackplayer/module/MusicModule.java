@@ -411,6 +411,14 @@ public class MusicModule extends ReactContextBaseJavaModule implements ServiceCo
     }
 
     @ReactMethod
+    public void setCarLyrics(@Nullable String musicId, @Nullable String lyric, final Promise callback) {
+        waitForConnection(callback, () -> {
+            binder.getPlayback().setCarLyrics(musicId, lyric);
+            callback.resolve(null);
+        });
+    }
+
+    @ReactMethod
     public void removeUpcomingTracks(final Promise callback) {
         waitForConnection(callback, () -> {
             binder.getPlayback().removeUpcomingTracks();
@@ -423,6 +431,11 @@ public class MusicModule extends ReactContextBaseJavaModule implements ServiceCo
         waitForConnection(callback, () -> {
             binder.getPlayback().isCached(url, callback);
         });
+    }
+
+    @ReactMethod
+    public void exportCachedAudio(String url, String directory, final Promise callback) {
+        waitForConnection(callback, () -> binder.getPlayback().exportCachedAudio(url, directory, callback));
     }
 
     @ReactMethod

@@ -4,6 +4,7 @@ import playerState from '@/store/player/state'
 import { isTempId, isEmpty, isRestoreTrackId } from './utils'
 import { exitApp } from '@/core/common'
 import { getCurrentTrackId, syncTrackList } from './playList'
+import { updateCacheSavePlayback } from './cacheAutoSave'
 import { setMaxplayTime, setNowPlayTime } from '@/core/player/progress'
 import { getPlayIntent, pause, play, playNext, playPrev } from '@/core/player/player'
 import { showDesktopLyric, hideDesktopLyric } from '@/core/desktopLyric'
@@ -133,6 +134,7 @@ const registerPlaybackService = async () => {
   })
 
   TrackPlayer.addEventListener(TPEvent.PlaybackState, async (info) => {
+    void updateCacheSavePlayback('state', info.state === TPState.Playing)
     const pos = await TrackPlayer.getPosition().catch(() => -1)
     const dur = await TrackPlayer.getDuration().catch(() => -1)
     const buffered = await TrackPlayer.getBufferedPosition().catch(() => -1)
@@ -286,7 +288,11 @@ const registerPlaybackService = async () => {
         break
     }
   })
+  TrackPlayer.addEventListener(TPEvent.PlaybackQueueEnded, () => {
+    void updateCacheSavePlayback('end')
+  })
   TrackPlayer.addEventListener(TPEvent.PlaybackTrackChanged, async (info) => {
+    void updateCacheSavePlayback('track')
     global.lx.playerTrackId = await getCurrentTrackId()
     // Restoring the paused card is not the end of a played track.
     if (info.track == null || isRestoreTrackId()) return
@@ -308,6 +314,14 @@ const registerPlaybackService = async () => {
         global.app_event.playerEnded()
       }
       global.app_event.playerEmptied()
+    }
+  })
+  global.state_event.on('configUpdated', (keys: Array<keyof LX.AppSetting>) => {
+    if (keys.includes('player.savePlaybackCache') || keys.includes('player.savePlaybackCacheDelay')) {
+      void updateCacheSavePlayback('setting')
+      if (keys.includes('player.savePlaybackCache') && settingState.setting['player.savePlaybackCache']) {
+        void import('./index').then(({ restorePlaybackCacheSaves }) => restorePlaybackCacheSaves())
+      }
     }
   })
   isInitialized = true

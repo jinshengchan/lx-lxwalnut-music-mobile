@@ -37,6 +37,7 @@ import {
   buildUntimedLyric,
   getLyricPlainLines,
   isWyCloudMusic,
+  getDeclaredMusicUrlQuality,
 } from '@/core/music/utils'
 import { getLogFilter } from '@/utils/debugLog'
 import { validateAudioUrl } from '@/core/music/urlValidator'
@@ -46,12 +47,13 @@ import { getRandom } from '@/utils/common'
 import { filterList } from './utils'
 import { isOneDriveMusicInfo } from '@/core/oneDrive/utils'
 import { startPreload } from './preload'
+import { findPreferredLocalAudio, shouldPreferLocalAudio } from './preferLocalAudio'
 import { getOfflineCachedUrl, recordOfflineUrl } from './offlineUrlMap'
 import { isCached } from '@/plugins/player/utils'
 import { preloadLog } from '@/utils/log'
 
 import BackgroundTimer from 'react-native-background-timer'
-import { checkIgnoringBatteryOptimization, checkNotificationPermission } from '@/utils/tools'
+import { checkIgnoringBatteryOptimization, checkNotificationPermission, toast } from '@/utils/tools'
 type RelayTarget = LX.OnlineSource | 'none'
 
 let playIntent = false
@@ -63,6 +65,10 @@ export const getPlayIntent = () => playIntent
 let trackChangeStartedAt = 0
 let lastResolvedUrl = ''
 let lastResolvedMusicId = ''
+let lastResolvedWasLocalMatch = false
+let lastResolvedOnlineQuality: LX.Quality | undefined
+let lastResolvedActualQuality: LX.Quality | undefined
+let playbackRequest = 0
 export const getTrackChangeStartedAt = () => trackChangeStartedAt
 export const getResolvedMusicUrl = () => ({ id: lastResolvedMusicId, url: lastResolvedUrl })
 export const clearTrackChangeStart = () => {
@@ -519,28 +525,39 @@ const getMusicPlayUrl = async (
     actualSource: null,
   }
 
-  const requestedQuality = getPlayQuality(
-    selectedQuality,
-    resolvedMusicInfo as LX.Music.MusicInfoOnline
-  )
-
   if (isCloudDriveMusic || !/^https?:\/\//i.test(url)) {
     if (!isCloudDriveMusic) {
       console.log(`LOCAL_PLAYBACK event=direct_local_file action=skip_url_validation`)
     }
-    // 本地/云盘/解密后的 file:// 音频不走 HTTP 验证。这里必须把实际音质一并返回，
-    // 否则 setMusicUrl 只能用 playerState.playQuality（切音质/失败策略可能已改过它），
-    // 导致播放页音质标签与实际播放的档位不一致（用户反馈“降级播放但标签没同步回调”）。
-    // 汽水 CENC 解密产物、下载缓存都是按 requestedQuality 取流/解密的，实际音质即请求音质。
-    return {
-      ...result,
-      requestedQuality,
-      actualQuality: requestedQuality,
-      qualityConfidence: 'suspected',
-    } as MusicPlayUrlResult
+    if ('progress' in resolvedMusicInfo) {
+      // 确认来源①：下载记录里保存的档位
+      const downloadedQuality = resolvedMusicInfo.metadata.quality
+      return {
+        ...result,
+        actualQuality: downloadedQuality,
+        qualityConfidence: downloadedQuality ? 'confirmed' : undefined,
+      } as MusicPlayUrlResult
+    }
+    // 确认来源②：取流层按 URL 保存的已声明档位。
+    const declaredQuality = getDeclaredMusicUrlQuality(url)
+    if (declaredQuality) {
+      console.log(
+        `LOCAL_PLAYBACK event=declared_quality action=use_declared actual=${declaredQuality}`
+      )
+      return {
+        ...result,
+        actualQuality: declaredQuality,
+        qualityConfidence: 'confirmed',
+      } as MusicPlayUrlResult
+    }
+    // 无确认来源：不拿请求档位冒充实际档位，setMusicUrl 据此标 isFileQualityUnknown。
+    return result
   }
 
-  const qualitySizes = (resolvedMusicInfo as LX.Music.MusicInfoOnline).meta?._qualitys || {}
+  const resolvedSong = 'progress' in resolvedMusicInfo ? resolvedMusicInfo.metadata.musicInfo : resolvedMusicInfo
+  const declaredQuality = resolvedSong.source === 'qs' ? getDeclaredMusicUrlQuality(url) : undefined
+  const requestedQuality = declaredQuality ?? getPlayQuality(selectedQuality, resolvedSong as LX.Music.MusicInfoOnline)
+  const qualitySizes = (resolvedSong as LX.Music.MusicInfoOnline).meta?._qualitys || {}
   // Cloud-drive files carry arbitrary names (`*.data`), the extension says nothing about the audio format.
   if (isWyCloud) console.log('WY_CLOUD event=validate skip_format_check=true reason=cloud_file')
   const validation = await validateAudioUrl(
@@ -640,7 +657,8 @@ const timePrefix = () => `[+${Date.now() - bootT0}ms]`
 export const setMusicUrl = (
   musicInfo: LX.Music.MusicInfo | LX.Download.ListItem,
   isRefresh?: boolean,
-  allowToggleSource?: boolean
+  allowToggleSource?: boolean,
+  onlineQuality?: LX.Quality
 ) => {
   setPlayIntent(true)
   const originalMusicInfo = 'progress' in musicInfo ? musicInfo.metadata.musicInfo : musicInfo
@@ -654,62 +672,71 @@ export const setMusicUrl = (
     )
   }
 
-  global.lx.playerResolvedMusicId = ''
+  const request = ++playbackRequest
+  const listId = playerState.playMusicInfo.listId
+  const preferLocal = shouldPreferLocalAudio(musicInfo, listId)
+  const isCurrentRequest = () =>
+    request === playbackRequest && musicInfo.id === playerState.playMusicInfo.musicInfo?.id
+
+  if (onlineQuality == null) global.lx.playerResolvedMusicId = ''
 
   if (cancelDelayRetry) cancelDelayRetry()
   global.lx.gettingUrlId = createGettingUrlId(musicInfo)
 
-  const getResolvedUrl = async () => {
+  const getResolvedUrl = async (): Promise<
+    (MusicPlayUrlResult & { matchedLocal?: boolean }) | null
+  > => {
+    if (onlineQuality != null && !('progress' in musicInfo) && musicInfo.source !== 'local') {
+      const url = await getMusicUrl({
+        musicInfo,
+        quality: onlineQuality,
+        isRefresh: true,
+        allowToggleSource: false,
+        requireExactQuality: true,
+      })
+      if (!url) throw new Error('Online audio URL is empty')
+      return { url, index: -1, musicInfo, actualSource: null, actualQuality: onlineQuality }
+    }
+
+    if (!isRefresh && preferLocal) {
+      const url = await findPreferredLocalAudio(musicInfo, listId)
+      if (!isCurrentRequest()) return null
+      if (url) return { url, index: -1, musicInfo, actualSource: null, matchedLocal: true }
+    }
+
     const relayResult = await resolveRelayMusic(musicInfo, !!isRefresh)
     if (relayResult) {
       return {
         ...relayResult,
+        index: -1,
         actualSource: relayResult.musicInfo.source,
+        actualQuality: QUALITY_RANK.find((quality) => quality === relayResult.actualQuality),
       }
     }
 
-    const playResult = await getMusicPlayUrl(musicInfo, isRefresh, false, allowToggleSource)
-    const resolved = playResult as MusicPlayUrlResult | null
-    if (!resolved) return null
-    const finalActualQuality =
-      resolved.actualQuality && QUALITY_RANK.includes(resolved.actualQuality as LX.Quality)
-        ? resolved.actualQuality
-        : (playerState.playQuality as LX.Quality)
-    console.log(
-      `QUALITY_DIAG#A event=final_ui_quality actual=${finalActualQuality} raw=${resolved.actualQuality} requested=${resolved.requestedQuality} preferred=${playerState.playQuality}`
-    )
-    return {
-      ...resolved,
-      actualQuality: finalActualQuality,
-      qualityConfidence: resolved.qualityConfidence,
-    }
+    return getMusicPlayUrl(musicInfo, isRefresh, false, allowToggleSource)
   }
 
   void getResolvedUrl()
     .then((result) => {
-      if (!result) {
-        return
-      }
-      const currentMusicInfo = playerState.playMusicInfo.musicInfo
-      if (musicInfo.id !== currentMusicInfo?.id) {
-        setStatusText('')
-        return
-      }
+      if (!result || !isCurrentRequest()) return
 
-      const effectiveQuality: LX.Quality =
-        result.actualQuality && QUALITY_RANK.includes(result.actualQuality as LX.Quality)
-          ? (result.actualQuality as LX.Quality)
-          : (result.requestedQuality ?? (playerState.playQuality as LX.Quality))
+      const actualQuality = QUALITY_RANK.find((quality) => quality === result.actualQuality)
+      const effectiveQuality = actualQuality ?? playerState.playQuality
       console.log(
         `QUALITY_DIAG#B event=record_quality effective=${effectiveQuality} raw=${result.actualQuality} requested=${result.requestedQuality} preferred=${playerState.playQuality}`
       )
       if (playerState.playQuality !== effectiveQuality) {
         playerAction.setPlayQuality(effectiveQuality)
       }
-      playerAction.setActualSource(result.actualSource)
+      const isFileQualityUnknown = !actualQuality && !/^https?:\/\//i.test(result.url)
+      playerAction.setActualSource(result.actualSource, result.matchedLocal, isFileQualityUnknown)
       global.lx.playerResolvedMusicId = result.musicInfo.id
       lastResolvedUrl = result.url
       lastResolvedMusicId = result.musicInfo.id
+      lastResolvedWasLocalMatch = result.matchedLocal === true
+      lastResolvedOnlineQuality = onlineQuality
+      lastResolvedActualQuality = actualQuality
 
       global.lx.gettingUrlId = ''
       clearLoadTimeout()
@@ -730,12 +757,14 @@ export const setMusicUrl = (
         playerState.progress.nowPlayTime,
         () => getPlayIntent() && playerState.playMusicInfo.musicInfo?.id === musicInfo.id
       )
-      if (settingState.setting['player.enableCacheValidation']) {
-        recordOfflineUrl(musicInfo, result.url, effectiveQuality)
-      } else {
-        console.log(
-          `OFFLINE_CACHE event=record_skipped reason=cache_disabled song_id=${musicInfo.id} source=${originalMusicInfo.source}`
-        )
+      if (!result.matchedLocal) {
+        if (settingState.setting['player.enableCacheValidation']) {
+          recordOfflineUrl(musicInfo, result.url, effectiveQuality)
+        } else {
+          console.log(
+            `OFFLINE_CACHE event=record_skipped reason=cache_disabled song_id=${musicInfo.id} source=${originalMusicInfo.source}`
+          )
+        }
       }
       console.log(
         `CACHE_TRACE#2 event=submit_play_url song_id=${musicInfo.id} source=${originalMusicInfo.source} quality=${effectiveQuality} url=${result.url}`
@@ -752,6 +781,19 @@ export const setMusicUrl = (
       startPreload()
     })
     .catch((error: unknown) => {
+      if (!isCurrentRequest()) return
+      if (onlineQuality != null) {
+        // 手动精确选档走到这里，说明所选档位最终没拿到可用音轨：
+        // qs 给明确的「该音质不可用」，不要只报通用的切换失败。
+        if (originalMusicInfo.source === 'qs') {
+          setStatusText('该音质不可用')
+          toast('该音质不可用')
+        } else {
+          setStatusText('')
+          toast(global.i18n.t('player__online_quality_failed'))
+        }
+        return
+      }
       const message = error instanceof Error ? error.message : String(error)
       if (isWyCloudMusic(originalMusicInfo as LX.Music.MusicInfo)) {
         console.log(
@@ -762,7 +804,7 @@ export const setMusicUrl = (
       global.app_event.error()
     })
     .finally(() => {
-      if (musicInfo.id === playerState.playMusicInfo.musicInfo?.id && global.lx.gettingUrlId) {
+      if (isCurrentRequest() && global.lx.gettingUrlId) {
         global.lx.gettingUrlId = ''
         clearLoadTimeout()
       }
@@ -930,9 +972,19 @@ export const handlePlay = async (canStart = () => true) => {
   const selected = playerState.playMusicInfo.musicInfo
   const restoreInfo = global.lx.restorePlayInfo
   global.lx.restorePlayInfo = null
-  const replayUrl = !restoreInfo && selected?.id === lastResolvedMusicId ? lastResolvedUrl : ''
+  const preferLocal = selected
+    ? shouldPreferLocalAudio(selected, playerState.playMusicInfo.listId)
+    : false
+  const canReuseUrl =
+    !restoreInfo &&
+    selected?.id === lastResolvedMusicId &&
+    lastResolvedUrl &&
+    !lastResolvedWasLocalMatch &&
+    (!preferLocal || lastResolvedOnlineQuality != null)
+      ? lastResolvedUrl
+      : ''
   // Set intent before any await so a later pause can still cancel this replay.
-  if (replayUrl) setPlayIntent(true)
+  if (canReuseUrl) setPlayIntent(true)
 
   if (!isInitialized()) {
     if (!isExternalPlaybackControl()) {
@@ -968,7 +1020,9 @@ export const handlePlay = async (canStart = () => true) => {
   const musicInfo = playMusicInfo.musicInfo
 
   if (!musicInfo) return
-  const globalDefaultQuality = getPreferredQuality(musicInfo.source)
+  const globalDefaultQuality =
+    (canReuseUrl && (lastResolvedOnlineQuality ?? lastResolvedActualQuality)) ||
+    getPreferredQuality(musicInfo.source)
   if (playerState.playQuality !== globalDefaultQuality) {
     console.log(
       `TRACK_CHANGE event=reset_quality from=${playerState.playQuality} to=${globalDefaultQuality}`
@@ -992,7 +1046,7 @@ export const handlePlay = async (canStart = () => true) => {
     placeholder track, so isEmpty() is true exactly here, and such a gate would skip
     only the case this branch exists to fix.
   */
-  if (replayUrl) {
+  if (canReuseUrl) {
     trackChangeStartedAt = Date.now()
     setStatusText('')
     /*
@@ -1004,7 +1058,7 @@ export const handlePlay = async (canStart = () => true) => {
     applyLyric(musicInfo)
     setResource(
       musicInfo,
-      replayUrl,
+      canReuseUrl,
       0,
       () => canStart() && getPlayIntent() && playerState.playMusicInfo.musicInfo === selected
     )

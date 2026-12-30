@@ -1,4 +1,5 @@
 import RNFetchBlob from 'rn-fetch-blob'
+import { NativeModules } from 'react-native'
 import { Buffer } from 'buffer'
 import { toMD5, toast, requestStoragePermission, confirmDialog } from '@/utils/tools'
 import { getMusicUrl, getLyricInfo } from '@/core/music'
@@ -16,7 +17,8 @@ import downloadState from '@/store/download/state'
 import downloadActions from '@/store/download/action'
 import { filterFileName, sizeFormate } from '@/utils'
 import { getPreferredQuality } from '@/core/music/utils'
-import { getPicUrl } from '@/core/music/online'
+import { getPicUrl, getMusicUrl as getQsOnlineMusicUrl } from '@/core/music/online'
+import { saveDownloadTasks } from '@/utils/data/download'
 import wySdk from '@/utils/musicSdk/wy'
 import bilibiliSdk from '@/utils/musicSdk/bilibili'
 import {
@@ -81,7 +83,14 @@ const DOWNLOAD_HEADERS = {
 const WY_MEDIA_HEADERS = {
   'User-Agent': '',
 }
+// 与上游 qs 内置 playHeaders 保持一致（qs/musicDetail.js 上游版不再导出该常量，本地自备）
+const QS_MEDIA_HEADERS = {
+  'User-Agent':
+    'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1',
+  Referer: 'https://music.douyin.com/',
+}
 const getDownloadHeaders = (task: DownloadTask) => {
+  if (task.musicInfo.source === 'qs') return QS_MEDIA_HEADERS
   return task.musicInfo.source === 'wy' ? WY_MEDIA_HEADERS : DOWNLOAD_HEADERS
 }
 let currentDownloadTask: any | null = null
@@ -111,6 +120,21 @@ const downloadCoverToFile = async (picUrl: string, picPath: string): Promise<voi
 }
 
 const getTaskTarget = (task: DownloadTask): DownloadTarget => task.target ?? 'local'
+
+const getLocalDownloadDir = () =>
+  settingState.setting['download.path'] || RNFetchBlob.fs.dirs.MusicDir + '/LX-X Music'
+
+const getDownloadFileName = (musicInfo: LX.Music.MusicInfo) => {
+  const singer =
+    musicInfo.artists && musicInfo.artists.length > 6
+      ? musicInfo.artists.slice(0, 6).map((artist) => artist.name).join('、') + '...'
+      : musicInfo.singer
+  return filterFileName(
+    settingState.setting['download.fileName']
+      .replace('歌名', musicInfo.name)
+      .replace('歌手', singer)
+  )
+}
 
 const getTaskAudioFileName = (task: DownloadTask) => {
   const fileExt = task.filePath.substring(task.filePath.lastIndexOf('.') + 1).toLowerCase()
@@ -311,6 +335,14 @@ const startDownload = async (task: DownloadTask) => {
         removeTask(task.id)
         return
       }
+    } else if (task.musicInfo.source === 'qs') {
+      url = await getQsOnlineMusicUrl({
+        musicInfo: task.musicInfo,
+        quality: task.quality,
+        isRefresh: true,
+        allowToggleSource: false,
+        requireExactQuality: true,
+      })
     } else {
       url = await getMusicUrl({ musicInfo: task.musicInfo, quality: task.quality, isRefresh: true })
     }
@@ -427,6 +459,20 @@ const startDownload = async (task: DownloadTask) => {
       const res = await downloadTask
       downloadedFilePath = res.path()
       console.log('DOWNLOAD event=finished path=', downloadedFilePath)
+      if (task.musicInfo.source === 'qs') {
+        const extension = detectAudioExtension(await readFileHeader(downloadedFilePath))
+        if (
+          !extension ||
+          (task.quality === 'flac' && extension !== 'flac') ||
+          (task.quality === 'master' && extension !== 'wav' && extension !== 'flac')
+        ) {
+          throw new Error('汽水音乐返回的音频格式与所选音质不符')
+        }
+        if (extension !== finalFilePath.slice(finalFilePath.lastIndexOf('.') + 1) &&
+            !(extension === 'm4a' && finalFilePath.endsWith('.mp4'))) {
+          finalFilePath = `${finalFilePath.slice(0, finalFilePath.lastIndexOf('.'))}.${extension}`
+        }
+      }
     }
 
     if (finalFilePath !== downloadedFilePath) {
@@ -441,7 +487,7 @@ const startDownload = async (task: DownloadTask) => {
     downloadActions.updateTask(task.id, { localFilePath: downloadedFilePath })
 
     const qualitySizes = (task.musicInfo as any).meta?._qualitys
-    if (qualitySizes && downloadTotal > 0) {
+    if (task.musicInfo.source !== 'qs' && qualitySizes && downloadTotal > 0) {
       const actualSizeMB = downloadTotal / (1024 * 1024)
       const matched =
         confirmQualityBySize(
@@ -847,6 +893,115 @@ const handleMetadata = async (task: DownloadTask, filePath: string) => {
     }
   }
   return filePath
+}
+
+// 播放缓存导出复用（fork savePlaybackCache）：把已缓存的播放音频导出到下载目录并
+// 登记为已完成下载任务。branch 尚无 fork 的 renameDownloadFile 原生方法与
+// downloadActions.persistTasks，分别用 getUniqueDownloadFilePath + RNFetchBlob.fs.mv
+// 与 saveDownloadTasks 适配；runningTasks 用 activeDownloadTasks + 队列 + 任务状态代替。
+let cacheSaveMetadata = Promise.resolve()
+
+export const savePlaybackCache = async (
+  musicInfo: LX.Music.MusicInfo,
+  quality: LX.Quality,
+  url: string
+): Promise<boolean> => {
+  const id = toMD5(`${musicInfo.id}-${quality}-local`)
+  const checkExistingTask = async () => {
+    const task = downloadState.tasks.find((item) => item.id === id)
+    if (activeDownloadTasks.has(id) || taskQueue.some((item) => item.id === id) ||
+        (task && task.status !== 'error' && task.status !== 'completed')) {
+      return { status: 'deferred' } as const
+    }
+    if (!task) return { status: 'ready', task: undefined } as const
+    const filePath = task.filePath
+    const valid = task.status === 'completed' && !!filePath && (await readFileHeader(filePath)).length > 0
+    if (activeDownloadTasks.has(id) || !downloadState.tasks.includes(task) ||
+        (task.status !== 'completed' && task.status !== 'error') || task.filePath !== filePath) {
+      return { status: 'deferred' } as const
+    }
+    if (valid && task.status === 'completed') {
+      await saveDownloadTasks(downloadState.tasks)
+      return { status: 'saved' } as const
+    }
+    return { status: 'ready', task } as const
+  }
+  const enabled = () => settingState.setting['player.savePlaybackCache']
+  if (!enabled()) return false
+  const initialState = await checkExistingTask()
+  if (initialState.status !== 'ready') return initialState.status === 'saved'
+
+  const player = NativeModules.TrackPlayerModule
+  const dir = getLocalDownloadDir()
+  if (!player?.exportCachedAudio) return false
+  if (!dir.startsWith('/')) throw new Error('Download directory is unavailable')
+  const staged: string | null = await player.exportCachedAudio(url, dir)
+  if (!staged) return false
+
+  let filePath: string | undefined
+  try {
+    const extension = detectAudioExtension(await readFileHeader(staged))
+    if (!extension) return true
+    if (!enabled()) return false
+    const audio = await RNFetchBlob.fs.stat(staged)
+    const fileName = getDownloadFileName(musicInfo)
+    filePath = await getUniqueDownloadFilePath(dir, fileName, extension)
+    await RNFetchBlob.fs.mv(staged, filePath)
+    if (!enabled()) return false
+    const existing = await checkExistingTask()
+    if (existing.status !== 'ready') return existing.status === 'saved'
+    if (!enabled()) return false
+
+    const task: DownloadTask = {
+      id,
+      musicInfo,
+      quality,
+      status: 'completed',
+      target: 'local',
+      fileName,
+      filePath,
+      localFilePath: filePath,
+      createdAt: Date.now(),
+      progress: { percent: 1, speed: '', downloaded: Number(audio.size), total: Number(audio.size) },
+      metadataStatus: { cover: 'pending', lyric: 'pending', tags: 'pending' },
+    }
+    const replaced = existing.task
+    const previousTask = replaced && { ...replaced }
+    const savedTask = replaced ?? task
+    if (replaced) {
+      downloadActions.updateTask(id, { ...task, errorMsg: undefined })
+    } else {
+      downloadActions.addTask(task)
+    }
+    try {
+      await saveDownloadTasks(downloadState.tasks)
+    } catch (error) {
+      if (downloadState.tasks.includes(savedTask) && savedTask.filePath === task.filePath) {
+        if (previousTask) downloadActions.updateTask(id, { ...previousTask, localFilePath: previousTask.localFilePath })
+        else downloadActions.removeTask(id)
+      }
+      throw error
+    }
+    filePath = undefined
+    cacheSaveMetadata = cacheSaveMetadata.then(async () => {
+      if (!downloadState.tasks.includes(savedTask) || savedTask.filePath !== task.filePath) return
+      let metadataPath = task.filePath
+      if (musicInfo.source === 'local') {
+        downloadActions.updateTask(id, {
+          metadataStatus: { cover: 'success', lyric: 'success', tags: 'success' },
+        })
+      } else {
+        metadataPath = await handleMetadata(savedTask, task.filePath)
+        if (metadataPath !== task.filePath) {
+          downloadActions.updateTask(id, { filePath: metadataPath, localFilePath: metadataPath })
+        }
+      }
+      await RNFetchBlob.fs.scanFile([{ path: metadataPath }]).catch(() => {})
+    }).catch((error) => console.warn('[CACHE_SAVE] metadata failed', error))
+    return true
+  } finally {
+    await unlink(filePath ?? staged).catch(() => {})
+  }
 }
 
 const finishMetadataRetry = (task: DownloadTask, metadataStatus: DownloadTask['metadataStatus']) => {

@@ -8,6 +8,7 @@ import {
 } from '@/utils/data'
 import { langS2T, toNewMusicInfo, toOldMusicInfo } from '@/utils'
 import { assertApiSupport } from '@/utils/tools'
+import { fetchAndApplyDetailedQuality as fetchQsDetailedQuality } from '@/utils/musicSdk/qs/musicDetail.js'
 import settingState from '@/store/setting/state'
 
 import { requestMsg } from '@/utils/message'
@@ -453,6 +454,23 @@ export const getOnlineOtherSourcePicByLocal = async (
     })
 }
 
+// 取流层能拿到音源自己声明的实际档位（qualityDeclared 时的 quality），但 core/music
+// 对外只回 url 字符串，声明档位此前只落进 URL 缓存、传不到 player。player 的 file://
+// 分支又跳过 HTTP 验证，没有别的已确认档位来源，只能拿当前 playQuality 兜底标错。
+// 这里按最终 url 记一份内存注册表：取流成功且档位已声明时由 online/local 两条链路
+// 写入，player 按 url 查；查不到就是未知，调用方不得拿请求档位冒充实际档位。
+const declaredQualityByUrl = new Map<string, LX.Quality>()
+export const recordDeclaredMusicUrlQuality = (url: string, quality: LX.Quality): void => {
+  if (!url || !QUALITY_RANK.includes(quality)) return
+  declaredQualityByUrl.set(url, quality)
+  if (declaredQualityByUrl.size > 200) {
+    const oldest = declaredQualityByUrl.keys().next().value
+    if (oldest) declaredQualityByUrl.delete(oldest)
+  }
+}
+export const getDeclaredMusicUrlQuality = (url: string): LX.Quality | undefined =>
+  declaredQualityByUrl.get(url)
+
 export const TRY_QUALITYS_LIST = ['master', 'atmos_plus', 'atmos', 'hires', 'flac', '320k'] as const
 export const QUALITY_RANK: readonly LX.Quality[] = [
   'master',
@@ -527,14 +545,17 @@ export const getPlayQuality = (
     }
   }
 
+  const fallbackQuality = musicInfo.source === 'qs'
+    ? QUALITY_RANK.find((quality) => availableQualities[quality]) ?? '128k'
+    : '128k'
   if (!silent && getLogFilter('player_quality')) {
-    const msg = `preferred=${preferredQuality} -> fallback=128k`
+    const msg = `preferred=${preferredQuality} -> fallback=${fallbackQuality}`
     if (msg !== lastLoggedQualitySelection) {
       lastLoggedQualitySelection = msg
       console.log(`QUALITY_SELECT ${msg}`)
     }
   }
-  return '128k'
+  return fallbackQuality
 }
 
 export const getOnlineOtherSourceMusicUrl = async ({
@@ -607,6 +628,12 @@ export const getOnlineOtherSourceMusicUrl = async ({
 
     if (!assertApiSupport(musicInfo.source)) {
       continue
+    }
+
+    if (musicInfo.source === 'qs') {
+      const detailed: LX.Music.MusicInfoOnline = await fetchQsDetailedQuality(musicInfo)
+      if (!Object.keys(detailed.meta._qualitys ?? {}).length) continue
+      musicInfo = detailed
     }
 
     const preferredQuality = quality ?? getPreferredQuality(musicInfo.source)
@@ -957,6 +984,7 @@ const handleGetOnlineMusicUrlInner = async ({
   isRefresh,
   allowToggleSource,
   silent = false,
+  requireExactQuality = false,
 }: {
   musicInfo: LX.Music.MusicInfoOnline
   quality?: LX.Quality
@@ -964,6 +992,7 @@ const handleGetOnlineMusicUrlInner = async ({
   allowToggleSource: boolean
   onToggleSource: (musicInfo?: LX.Music.MusicInfoOnline) => void
   silent?: boolean
+  requireExactQuality?: boolean
 }): Promise<{
   url: string
   musicInfo: LX.Music.MusicInfoOnline
@@ -982,7 +1011,7 @@ const handleGetOnlineMusicUrlInner = async ({
     }
   }
 
-  if (!(await global.lx.apiInitPromise[0])) {
+  if (musicInfo.source !== 'qs' && !(await global.lx.apiInitPromise[0])) {
     throw new Error('source init failed')
   }
 
@@ -1057,7 +1086,9 @@ const handleGetOnlineMusicUrlInner = async ({
 
     let reqPromise
     try {
-      reqPromise = musicSdk[musicInfo.source].getMusicUrl(oldMusicInfo, currentQuality).promise
+      reqPromise = musicInfo.source === 'qs'
+        ? musicSdk.qs.getMusicUrl(oldMusicInfo, currentQuality, requireExactQuality).promise
+        : musicSdk[musicInfo.source].getMusicUrl(oldMusicInfo, currentQuality).promise
     } catch (err: any) {
       reqPromise = Promise.reject(err)
     }
@@ -1090,7 +1121,11 @@ const handleGetOnlineMusicUrlInner = async ({
     .sort((a, b) => QUALITY_RANK.indexOf(a) - QUALITY_RANK.indexOf(b))
 
   const startIndex = sortedQualities.indexOf(targetQuality)
-  const fallbackQualities = startIndex >= 0 ? sortedQualities.slice(startIndex) : sortedQualities
+  const fallbackQualities =
+    musicInfo.source === 'qs' && !requireExactQuality &&
+    !Object.keys(musicInfo.meta._qualitys ?? {}).length
+      ? [targetQuality]
+      : startIndex >= 0 ? sortedQualities.slice(startIndex) : sortedQualities
 
   return tryGetMusicUrlWithFallback(fallbackQualities)
     .then(({ url, type, isQualityFallback }) => {

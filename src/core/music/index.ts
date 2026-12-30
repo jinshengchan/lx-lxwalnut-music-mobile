@@ -51,6 +51,7 @@ type GetMusicUrlParams = {
   allowToggleSource?: boolean
   isPreload?: boolean
   silent?: boolean
+  requireExactQuality?: boolean
 }
 
 const resolveRawMusicUrl = async ({
@@ -61,6 +62,7 @@ const resolveRawMusicUrl = async ({
   allowToggleSource,
   isPreload = false,
   silent = false,
+  requireExactQuality,
 }: GetMusicUrlParams): Promise<string> => {
   if ('progress' in musicInfo) {
     return getDownloadMusicUrl({ musicInfo, isRefresh, onToggleSource, allowToggleSource })
@@ -78,6 +80,7 @@ const resolveRawMusicUrl = async ({
       allowToggleSource,
       isPreload,
       silent,
+      requireExactQuality,
     })
   }
 }
@@ -90,8 +93,35 @@ const qmcRequestContext = (musicInfo: GetMusicUrlParams['musicInfo']) => {
   return qmcRequestContextOf(source)
 }
 
+const qsQualityEnriching = new Set<string>()
+
+// qs 的真实档位表需要联网验证（网关 + HEAD），在取播放地址时后台跑一次并存回
+// 歌曲 meta，之后音质弹窗直接读存表秒开，不再每次打开都现查。
+const enrichQsQualityInBackground = (musicInfo: GetMusicUrlParams['musicInfo']) => {
+  if ('progress' in musicInfo || musicInfo.source !== 'qs') return
+  const info = musicInfo as LX.Music.MusicInfoOnline
+  const meta = info.meta as (LX.Music.MusicInfoOnline['meta'] & { qsVerifiedQualitys?: unknown }) | undefined
+  if (!meta || meta.qsVerifiedQualitys || qsQualityEnriching.has(info.id)) return
+  qsQualityEnriching.add(info.id)
+  void import('@/utils/musicSdk/qs/musicDetail.js')
+    .then(({ fetchAndApplyDetailedQuality }) => fetchAndApplyDetailedQuality(info, '', false))
+    .then((updated) => {
+      const values = updated.meta?._qualitys
+      if (values && Object.keys(values).length) {
+        meta.qualitys = updated.meta.qualitys
+        meta._qualitys = values
+        meta.qsVerifiedQualitys = values
+      }
+    })
+    .catch(() => {})
+    .finally(() => {
+      qsQualityEnriching.delete(info.id)
+    })
+}
+
 export const getMusicUrl = async (params: GetMusicUrlParams): Promise<string> => {
   const url = await resolveRawMusicUrl(params)
+  if (url) enrichQsQualityInBackground(params.musicInfo)
   if (!url || (!isQmcRef(url) && !isQmcRelayUrl(url))) return url
   const playable = await resolvePlayableUrl(url, qmcRequestContext(params.musicInfo))
   return playable || url

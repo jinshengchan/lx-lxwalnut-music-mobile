@@ -91,6 +91,8 @@ public abstract class ExoPlayback<T extends Player> implements Player.Listener, 
 
     public abstract void isCached(String url, Promise promise);
 
+    public abstract void exportCachedAudio(String url, String directory, Promise promise);
+
     public abstract void getCacheSize(Promise promise);
 
     public abstract void clearCache(Promise promise);
@@ -217,6 +219,11 @@ public abstract class ExoPlayback<T extends Player> implements Player.Listener, 
         lastKnownPosition = player.getCurrentPosition();
 
         player.seekTo(time);
+        manager.getMetadata().updateCarLyricPlaybackState(this);
+    }
+
+    public void setCarLyrics(@Nullable String musicId, @Nullable String lyric) {
+        manager.getMetadata().setCarLyrics(this, musicId, lyric);
     }
 
     public float getVolume() {
@@ -376,7 +383,7 @@ public abstract class ExoPlayback<T extends Player> implements Player.Listener, 
 
     @Override
     public void onPlaybackParametersChanged(@NonNull PlaybackParameters playbackParameters) {
-        // Speed or pitch changes
+        manager.getMetadata().updateCarLyricPlaybackState(this);
     }
 
     // @Override

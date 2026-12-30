@@ -9,6 +9,7 @@ import {
 } from '@/utils/fs'
 import { toast } from '@/utils/tools'
 import settingState from '@/store/setting/state'
+import { setCacheSaveAvailable } from './cacheAutoSave'
 
 export { useBufferProgress } from './hook'
 
@@ -133,6 +134,7 @@ export const migratePlayerCache = async () => {
 export const destroy = async () => {
   if (global.lx.playerStatus.isIniting || !global.lx.playerStatus.isInitialized) return
   await TrackPlayer.destroy()
+  setCacheSaveAvailable(false)
   global.lx.playerStatus.isInitialized = false
 }
 

@@ -4,6 +4,7 @@ import { useI18n } from '@/lang'
 import Menu, { type MenuType, type Position, type Menus } from '@/components/common/Menu'
 import TrackDossierPanel, { type TrackDossierPanelType } from './TrackDossierPanel'
 import { useSettingValue } from '@/store/setting/hook'
+import { showPlaybackIdentity } from '@/utils/music'
 import { toast } from '@/utils/tools'
 import { toggleDislike, toggleFavorite } from '@/core/localRec'
 import { skipCurrentIfDisliked } from '@/core/localRec/autoSkip'
@@ -42,6 +43,7 @@ export default forwardRef<PlayDetailMenuType, PlayDetailMenuProps>((props, ref) 
   const [menuTick, setMenuTick] = useState(0)
   const menuShare = useSettingValue('menu.share')
   const menuPlayMV = useSettingValue('menu.playMV')
+  const showPlaybackIdentitySetting = useSettingValue('debug.showPlaybackIdentity')
   const favorites = useLocalFavorites()
   const dislikes = useLocalDislikes()
 
@@ -87,6 +89,8 @@ export default forwardRef<PlayDetailMenuType, PlayDetailMenuProps>((props, ref) 
       })
       menuItems.push({ action: 'editTag', label: t('edit_metadata') })
       menuItems.push({ action: 'fileInfo', label: t('local_music_view_file_info') })
+      if (showPlaybackIdentitySetting)
+        menuItems.push({ action: 'playbackIdentity', label: '播放标识' })
       if (playerDebugEnabled) menuItems.push({ action: 'debugPlay', label: 'Debug 模式' })
       return menuItems
     }
@@ -106,10 +110,12 @@ export default forwardRef<PlayDetailMenuType, PlayDetailMenuProps>((props, ref) 
     menuItems.push({ action: 'trackDossier', label: t('track_detail') })
     menuItems.push({ action: 'similarSongs', label: '相似歌曲' })
     menuItems.push({ action: 'clearCache', label: t('clear_music_cache') })
+    if (showPlaybackIdentitySetting)
+      menuItems.push({ action: 'playbackIdentity', label: '播放标识' })
     if (playerDebugEnabled) menuItems.push({ action: 'debugPlay', label: 'Debug 模式' })
 
     return menuItems
-  }, [menuTick, menuPlayMV, menuShare, playerDebugEnabled, favorites, dislikes, t])
+  }, [menuTick, menuPlayMV, menuShare, showPlaybackIdentitySetting, playerDebugEnabled, favorites, dislikes, t])
 
   const handleMenuPress = ({ action }: (typeof menus)[number]) => {
     const selectInfo = selectInfoRef.current
@@ -128,6 +134,9 @@ export default forwardRef<PlayDetailMenuType, PlayDetailMenuProps>((props, ref) 
         break
       case 'trackDossier':
         trackDossierRef.current?.show(selectInfo.musicInfo)
+        break
+      case 'playbackIdentity':
+        showPlaybackIdentity(selectInfo.musicInfo)
         break
       case 'clearCache':
         props.onClearCache(selectInfo)

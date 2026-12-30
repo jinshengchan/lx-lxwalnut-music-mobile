@@ -12,6 +12,7 @@ import { setStatusText } from '@/core/player/playStatus'
 import { useI18n } from '@/lang'
 import playerAction from '@/store/player/action'
 import playerState from '@/store/player/state'
+import { shouldPreferLocalAudio } from '@/core/player/preferLocalAudio'
 import { fetchActualQualities } from '@/utils/musicSdk/qs/musicDetail.js'
 
 export interface QualitySelectPopupType {
@@ -113,19 +114,23 @@ export default forwardRef<QualitySelectPopupType, { compact?: boolean }>((_props
   }, [])
 
   const handleSelect = useCallback(async (quality: LX.Quality) => {
-    const musicInfo = playerState.playMusicInfo.musicInfo as LX.Music.MusicInfoOnline | null
+    const { musicInfo, listId, isPlayingMatchedLocal } = playerState.playMusicInfo
     if (!musicInfo || 'progress' in musicInfo) return
     if (musicInfo.source === 'qs' && !qsQualities?.[quality]) return
 
     panelRef.current?.setVisible(false)
     setSelectedQuality(quality)
-    playerAction.setPlayQuality(quality)
+    // qs / 正在播匹配到的本地文件 / 优先本地开启时，手动选档必须走精确在线取流，
+    // 不能只改 playQuality 后让 setMusicUrl 又命中本地文件或降档回退。
+    const forceOnline =
+      musicInfo.source === 'qs' || isPlayingMatchedLocal || shouldPreferLocalAudio(musicInfo, listId)
+    if (!forceOnline) playerAction.setPlayQuality(quality)
 
     setStatusText(`尝试切换 ${quality.toUpperCase()}`)
 
     const { setMusicUrl } = await import('@/core/player/player')
     if (playerState.playMusicInfo.musicInfo?.id === musicInfo.id) {
-      setMusicUrl(musicInfo, true)
+      setMusicUrl(musicInfo, true, undefined, forceOnline ? quality : undefined)
     }
   }, [qsQualities])
 

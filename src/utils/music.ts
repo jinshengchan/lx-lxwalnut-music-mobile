@@ -92,3 +92,17 @@ const getIdentityMessage = (musicInfo: LX.Music.MusicInfo): string => {
   )
 }
 
+export const showPlaybackIdentity = (musicInfo: LX.Music.MusicInfo) => {
+  if (!musicInfo) return
+  const message = getIdentityMessage(musicInfo)
+
+  Alert.alert('播放标识', message, [
+    {
+      text: '复制',
+      onPress: () => {
+        Clipboard.setString(message)
+      },
+    },
+    { text: '好的' },
+  ])
+}

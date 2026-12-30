@@ -22,6 +22,8 @@ import android.media.AudioManager;
 
 import android.os.BatteryManager;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.PowerManager;
 import android.util.Log;
 import android.view.Display;
@@ -611,6 +613,11 @@ public class UtilsModule extends ReactContextBaseJavaModule {
       }
     } catch (Throwable ignored) {
     }
+    UiThreadUtil.runOnUiThread(() -> {
+      if (carWithDisplayManager == null) return;
+      carWithDisplayManager.unregisterDisplayListener(carWithDisplayListener);
+      carWithDisplayManager = null;
+    });
     super.invalidate();
   }
 
@@ -1960,6 +1967,48 @@ public class UtilsModule extends ReactContextBaseJavaModule {
   @ReactMethod
   public void requestIgnoreBatteryOptimization(Promise promise) {
     promise.resolve(BatteryOptimizationUtil.requestIgnoreBatteryOptimization(reactContext.getApplicationContext(), reactContext.getPackageName()));
+  }
+
+  private DisplayManager carWithDisplayManager;
+  private boolean carWithProjected;
+  private final DisplayManager.DisplayListener carWithDisplayListener = new DisplayManager.DisplayListener() {
+    @Override public void onDisplayAdded(int displayId) { refreshCarWithProjection(); }
+    @Override public void onDisplayRemoved(int displayId) { refreshCarWithProjection(); }
+    @Override public void onDisplayChanged(int displayId) { refreshCarWithProjection(); }
+  };
+
+  private boolean isCarWithProjectionActive() {
+    if (carWithDisplayManager == null) return false;
+    for (Display display : carWithDisplayManager.getDisplays()) {
+      if (display.getDisplayId() == Display.DEFAULT_DISPLAY) continue;
+      String name = display.getName();
+      if (name.contains("com.miui.carlink") || name.contains("com.xiaomi.ucar.minimap")) return true;
+    }
+    return false;
+  }
+
+  private void refreshCarWithProjection() {
+    boolean connected = isCarWithProjectionActive();
+    if (connected == carWithProjected) return;
+    carWithProjected = connected;
+    if (!reactContext.hasActiveReactInstance()) return;
+    WritableMap params = Arguments.createMap();
+    params.putBoolean("connected", connected);
+    utilsEvent.sendEvent("carwith-projection-changed", params);
+  }
+
+  @ReactMethod
+  public void observeCarWithProjection(Promise promise) {
+    UiThreadUtil.runOnUiThread(() -> {
+      if (carWithDisplayManager == null) {
+        carWithDisplayManager = (DisplayManager) reactContext.getSystemService(Context.DISPLAY_SERVICE);
+        if (carWithDisplayManager != null) {
+          carWithDisplayManager.registerDisplayListener(carWithDisplayListener, new Handler(Looper.getMainLooper()));
+        }
+      }
+      carWithProjected = isCarWithProjectionActive();
+      promise.resolve(carWithProjected);
+    });
   }
 
   @ReactMethod

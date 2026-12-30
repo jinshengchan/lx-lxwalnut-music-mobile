@@ -65,6 +65,10 @@ public class MetadataManager {
     private CustomTarget<Bitmap> artworkTarget;
     private NotificationCompat.Builder builder;
     private MediaMetadataCompat.Builder prevMetadata = null;
+    private String prevMetadataMusicId;
+    private String prevMetadataTrackId;
+    private String carLyricMusicId;
+    private String carLyrics;
     private Uri prevArtwork = null;
     private Bitmap prevArtResource = null;
 
@@ -249,7 +253,12 @@ public class MetadataManager {
         }
         Track current = playback.getCurrentTrack();
         if (current != null) {
-            prevMetadata.putString(METADATA_KEY_MEDIA_ID, current.originalItem.getString("musicId"));
+            prevMetadataMusicId = current.originalItem.getString("musicId");
+            prevMetadataTrackId = current.originalItem.getString("id", "");
+            prevMetadata.putString(METADATA_KEY_MEDIA_ID, prevMetadataMusicId);
+        } else {
+            prevMetadataMusicId = null;
+            prevMetadataTrackId = null;
         }
 
         RequestManager rm = Glide.with(service.getApplicationContext());
@@ -302,8 +311,43 @@ public class MetadataManager {
         updatePlaybackState(playback);
     }
 
+    public void setCarLyrics(ExoPlayback playback, @Nullable String musicId, @Nullable String lyrics) {
+        // The media session sends this text twice alongside the album artwork over Binder.
+        if (lyrics != null && lyrics.length() > 65_536) lyrics = null;
+        if (carLyrics == null && lyrics == null) return;
+        carLyricMusicId = lyrics == null ? null : musicId;
+        carLyrics = lyrics;
+        publishMetadata();
+        updateCarLyricPlaybackState(playback);
+    }
+
+    public void refreshCarLyrics(ExoPlayback playback) {
+        if (carLyrics == null || prevMetadata == null) return;
+        publishMetadata();
+        updateCarLyricPlaybackState(playback);
+    }
+
+    public void updateCarLyricPlaybackState(ExoPlayback playback) {
+        if (hasCurrentCarLyrics()) updatePlaybackState(playback);
+    }
+
+    private boolean hasCurrentCarLyrics() {
+        return carLyricMusicId != null
+            && carLyricMusicId.equals(prevMetadataMusicId)
+            && (prevMetadataTrackId == null || !prevMetadataTrackId.endsWith("__//default"));
+    }
+
     private void publishMetadata() {
-        if (prevMetadata != null) session.setMetadata(prevMetadata.build());
+        if (prevMetadata == null) return;
+        MediaMetadataCompat metadata = prevMetadata.build();
+        if (hasCurrentCarLyrics()) {
+            metadata = new MediaMetadataCompat.Builder(metadata)
+                .putString("android.media.metadata.LYRICS", carLyrics)
+                .putString("ucar.media.metadata.LYRICS_WHOLE", carLyrics)
+                .putLong("ucar.media.metadata.LYRICS_STATUS", 0L)
+                .build();
+        }
+        session.setMetadata(metadata);
     }
 
     /**
