@@ -67,6 +67,8 @@ const TARGET_MENU_LABEL: Record<SheetTarget, string> = {
 interface MusicOption {
   id: QualityId
   size?: string | null
+  // fork: qs 档位有自己的语义名（普通/高品/原始 + 格式后缀），不用通用英文标签
+  label?: string
 }
 
 interface QualityEntry {
@@ -99,6 +101,10 @@ function MusicDownloadModal(_props: MusicDownloadModalProps, ref: Ref<MusicDownl
   const [selectedTarget, setSelectedTarget] = useState<SheetTarget>('local')
   const [playQualityList, setPlayQualityList] = useState<MusicOption[]>([])
   const [visible, setVisible] = useState(false)
+  // fork: qs 打开弹窗时先清空档位并显示加载，补到真实体积后再展示
+  const [loadingQsQualities, setLoadingQsQualities] = useState(false)
+  // fork: 连续打开不同歌曲时，旧的详情/上次音质请求不得覆盖新弹窗
+  const requestId = useRef(0)
   const [coverError, setCoverError] = useState(false)
   const [track, setTrack] = useState({ name: '', singer: '', source: '', cover: '' })
 
@@ -115,6 +121,7 @@ function MusicDownloadModal(_props: MusicDownloadModalProps, ref: Ref<MusicDownl
   useEffect(() => {
     if (!visible || !playQualityList.length) return
 
+    const request = requestId.current
     const applyLastQuality = async () => {
       const source = selectedInfo.current.source as string
       if (source === 'bilibili') {
@@ -124,7 +131,7 @@ function MusicDownloadModal(_props: MusicDownloadModalProps, ref: Ref<MusicDownl
       }
 
       const lastQuality = await getLastSelectQuality()
-      if (hasUserSelectedQuality.current) return
+      if (requestId.current !== request || hasUserSelectedQuality.current) return
       const qualityExists = playQualityList.some((q) => q.id === lastQuality)
       selectQuality(
         qualityExists ? lastQuality : playQualityList[playQualityList.length - 1].id
@@ -137,10 +144,33 @@ function MusicDownloadModal(_props: MusicDownloadModalProps, ref: Ref<MusicDownl
   const calcQualitys = useCallback((musicInfo: LX.Music.MusicInfo) => {
     const qualitys: QualityEntry[] =
       (musicInfo.meta as { qualitys?: QualityEntry[] } | undefined)?.qualitys ?? []
+    // fork: qs 档位名（普通/高品/原始）+ _qualitys 里的真实格式后缀
+    const qsNames = new Map<QualityId, string>([
+      ['128k', '普通音质'],
+      ['192k', '192k'],
+      ['320k', '高品音质'],
+      ['flac', global.i18n.t('flac')],
+      ['hires', global.i18n.t('hires')],
+      ['atmos', global.i18n.t('atmos')],
+      ['atmos_plus', global.i18n.t('atmos_plus')],
+      ['master', '原始音质'],
+    ])
+    const qsQualities =
+      musicInfo.source === 'qs'
+        ? (musicInfo.meta as { _qualitys?: Record<string, { format?: string }> } | undefined)
+            ?._qualitys
+        : undefined
     setPlayQualityList(
       DOWNLOAD_QUALITY_ORDER.flatMap((id) => {
         const option = qualitys.find((item) => item.type === id)
-        return option ? [{ id: option.type, size: option.size }] : []
+        if (!option) return []
+        let label: string | undefined
+        if (musicInfo.source === 'qs') {
+          const format = qsQualities?.[id]?.format?.toUpperCase()
+          const name = qsNames.get(id) ?? '未知'
+          label = format && id !== 'flac' ? `${name} ${format}` : name
+        }
+        return [{ id: option.type, size: option.size, label }]
       })
     )
   }, [])
@@ -149,12 +179,16 @@ function MusicDownloadModal(_props: MusicDownloadModalProps, ref: Ref<MusicDownl
     ref,
     () => ({
       async show(info) {
+        const request = ++requestId.current
         const cover = (info.meta as { picUrl?: string } | undefined)?.picUrl ?? ''
         hasUserSelectedQuality.current = false
         selectedInfo.current = info
         setCoverError(false)
         setTrack({ name: info.name, singer: info.singer, source: info.source ?? '', cover })
-        calcQualitys(info)
+        // fork: qs 搜索档位是硬编码占位，先清空等详情补真实档位/体积
+        setLoadingQsQualities(info.source === 'qs')
+        if (info.source === 'qs') setPlayQualityList([])
+        else calcQualitys(info)
         setVisible(true)
         sheetRef.current?.setVisible(true)
 
@@ -165,15 +199,26 @@ function MusicDownloadModal(_props: MusicDownloadModalProps, ref: Ref<MusicDownl
             true
           )
 
-          if (detailedInfo.meta._full) {
+          if (requestId.current === request && detailedInfo.meta._full) {
             selectedInfo.current = detailedInfo
             calcQualitys(detailedInfo)
           }
         } else if ((info.source as string) === 'qs') {
-          const detailedInfo = await fetchQsDetailedQuality(info as LX.Music.MusicInfoOnline)
-          if (detailedInfo !== info) {
-            selectedInfo.current = detailedInfo
-            calcQualitys(detailedInfo)
+          // fork: 汽水搜索不带体积，打开弹窗时按 seo_track 补真实体积。
+          // force=true：即使插件接管也展示汽水内置档位参考体积，
+          // 否则 qualitys 里 size 一直是空，弹窗音质后面不显示大小。
+          try {
+            const detailedInfo = await fetchQsDetailedQuality(
+              info as LX.Music.MusicInfoOnline,
+              true
+            )
+            if (requestId.current !== request) return
+            if (detailedInfo !== info) {
+              selectedInfo.current = detailedInfo
+              calcQualitys(detailedInfo)
+            }
+          } finally {
+            if (requestId.current === request) setLoadingQsQualities(false)
           }
         }
       },
@@ -194,7 +239,11 @@ function MusicDownloadModal(_props: MusicDownloadModalProps, ref: Ref<MusicDownl
     return list
   }, [showOneDriveDownload, showWebDavDownload, showWyCloudDownload, wyCookie])
 
-  const qualityLabel = (id: QualityId) => QUALITY_LABEL_EN[id] ?? id
+  const qualityLabel = (id: QualityId, label?: string) => label ?? QUALITY_LABEL_EN[id] ?? id
+  const selectedQualityLabel = qualityLabel(
+    selectedQuality,
+    playQualityList.find((item) => item.id === selectedQuality)?.label
+  )
 
   const handleSelectQuality = useCallback(
     (id: QualityId) => {
@@ -205,6 +254,10 @@ function MusicDownloadModal(_props: MusicDownloadModalProps, ref: Ref<MusicDownl
   )
 
   const handleDownloadMusic = useCallback(async () => {
+    const request = requestId.current
+    const info = selectedInfo.current
+    // fork: qs 档位还没补到时不许下载，避免拿占位档位建任务
+    if (info.source === 'qs' && !playQualityList.length) return
     const target: SheetTarget =
       selectedTarget === 'webdav'
         ? 'webdav'
@@ -225,15 +278,21 @@ function MusicDownloadModal(_props: MusicDownloadModalProps, ref: Ref<MusicDownl
       toast('未设置网易云 Cookie，请先登录网易云音乐', 'long')
       return
     }
-    const quality = selectedQualityRef.current
+    if (requestId.current !== request) return
+    // fork: qs 详情补档后所选档位可能已不存在，回落到最低可用档
+    // （branch 列表高→低，故取最后一项，与 fork 低→高取第一项等价）
+    const quality =
+      info.source === 'qs' && !playQualityList.some(({ id }) => id === selectedQualityRef.current)
+        ? playQualityList[playQualityList.length - 1].id
+        : selectedQualityRef.current
     void saveLastSelectQuality(quality as LX.Quality)
     close()
-    addDownloadTask(selectedInfo.current, quality as LX.Quality, false, target)
+    addDownloadTask(info, quality as LX.Quality, false, target)
     setTimeout(() => {
       selectQuality((selectedInfo.current.source as string) === 'bilibili' ? '192k' : '128k')
       setSelectedTarget('local')
     }, 300)
-  }, [selectedTarget, showOneDriveDownload, wyCookie, close, selectQuality])
+  }, [selectedTarget, showOneDriveDownload, wyCookie, close, selectQuality, playQualityList])
 
   const dragApi = useContext(PanelDragContext)
   // Whole sheet follows the finger; nothing inside scrolls independently.
@@ -315,6 +374,19 @@ function MusicDownloadModal(_props: MusicDownloadModalProps, ref: Ref<MusicDownl
               overflow: 'hidden',
             }}
           >
+            {track.source === 'qs' && !playQualityList.length ? (
+              <View
+                style={{
+                  height: s(44),
+                  justifyContent: 'center',
+                  paddingHorizontal: s(16),
+                }}
+              >
+                <Text size={14} color={palette.fg2} numberOfLines={1}>
+                  {loadingQsQualities ? global.i18n.t('loading') : '未查到可用音质'}
+                </Text>
+              </View>
+            ) : null}
             {playQualityList.map((item) => {
               const active = selectedQuality === item.id
               return (
@@ -338,7 +410,7 @@ function MusicDownloadModal(_props: MusicDownloadModalProps, ref: Ref<MusicDownl
                     numberOfLines={1}
                     style={{ flexGrow: 1, flexShrink: 1, fontWeight: active ? '600' : '400' }}
                   >
-                    {qualityLabel(item.id)}
+                    {qualityLabel(item.id, item.label)}
                   </Text>
                   <Text size={12.5} color={palette.fg2} numberOfLines={1}>
                     {item.size ?? '--'}
@@ -360,7 +432,7 @@ function MusicDownloadModal(_props: MusicDownloadModalProps, ref: Ref<MusicDownl
                 void handleDownloadMusic()
               }}
               accessibilityRole="button"
-              accessibilityLabel={`${TARGET_MENU_LABEL[selectedTarget]} ${qualityLabel(selectedQuality)}`}
+              accessibilityLabel={`${TARGET_MENU_LABEL[selectedTarget]} ${selectedQualityLabel}`}
               style={({ pressed }) => ({
                 height: s(48),
                 borderRadius: s(14),
@@ -377,7 +449,7 @@ function MusicDownloadModal(_props: MusicDownloadModalProps, ref: Ref<MusicDownl
                 numberOfLines={1}
                 style={{ fontWeight: '700' }}
               >
-                {TARGET_MENU_LABEL[selectedTarget]} {qualityLabel(selectedQuality)}
+                {TARGET_MENU_LABEL[selectedTarget]} {selectedQualityLabel}
               </Text>
             </Pressable>
           </View>

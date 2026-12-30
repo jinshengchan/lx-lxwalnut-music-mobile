@@ -7,6 +7,7 @@ import {
   type DisplayEnvironment,
 } from '@/utils/nativeModules/utils'
 import { log } from '@/utils/log'
+import { isLandscapeLocked } from '@/core/carWithProjection'
 
 let watching = false
 let readVersion = 0
@@ -24,7 +25,9 @@ const isProjection = (env: DisplayEnvironment): boolean =>
 
 const autoEnabled = (): boolean => settingState.setting['common.autoLandscapeOnCar'] === true
 
-export const shouldLockLandscape = (): boolean => hasManualLock() || (autoEnabled() && castActive)
+// CarWith 投屏（fork 行为）与上游显示环境检测并列：任一成立即锁横屏
+export const shouldLockLandscape = (): boolean =>
+  isLandscapeLocked() || (autoEnabled() && castActive)
 
 export const isLandscapeEnvironment = (): boolean =>
   lastEnvironment

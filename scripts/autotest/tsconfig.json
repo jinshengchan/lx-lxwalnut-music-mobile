@@ -19,6 +19,13 @@
     "../../src/utils/musicSdk/tx/qqCookie.ts",
     "../../src/utils/musicSdk/tx/qqSession.ts",
     "../../src/utils/musicSdk/tx/qqTrackIdentity.ts",
-    "../../src/screens/Home/Vertical/localMusicPageState.ts"
+    "../../src/screens/Home/Vertical/localMusicPageState.ts",
+    "../../src/plugins/player/cacheSaveClock.ts",
+    "../../src/plugins/player/cacheSaveQueue.ts",
+    "../../src/core/player/localMatch.ts",
+    "../../src/screens/PlayDetail/folia/playback.ts",
+    "../../src/screens/PlayDetail/folia/typography.ts",
+    "../../src/screens/PlayDetail/folia/communityCatalog.ts",
+    "../../src/screens/PlayDetail/Vertical/components/immersiveAutoHide.ts"
   ]
 }

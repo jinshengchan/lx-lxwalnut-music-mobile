@@ -24,6 +24,7 @@ import Slider from '@react-native-community/slider'
 import Text from '@/components/common/Text'
 import { Icon } from '@/components/common/Icon'
 import settingState from '@/store/setting/state'
+import { isLandscapeLocked } from '@/core/carWithProjection'
 import { useStatusbarHeight } from '@/store/common/hook'
 import useBottomInset from '@/hooks/useBottomInset'
 import {
@@ -183,7 +184,7 @@ export default forwardRef<VideoPlayerModalType, {}>((_props, ref) => {
     if (!landscapeRef.current) return
     landscapeRef.current = false
     setLandscape(false)
-    setScreenOrientation(previousOrientationRef.current)
+    setScreenOrientation(isLandscapeLocked() ? 'landscape' : previousOrientationRef.current)
     setSystemBarsVisibility(
       settingState.setting['common.hideNavigationBar'] === true,
       settingState.setting['common.hideStatusBar'] === true
@@ -276,7 +277,7 @@ export default forwardRef<VideoPlayerModalType, {}>((_props, ref) => {
       if (holdTimerRef.current) clearTimeout(holdTimerRef.current)
       if (tapTimerRef.current) clearTimeout(tapTimerRef.current)
       if (landscapeRef.current) {
-        setScreenOrientation(previousOrientationRef.current)
+        setScreenOrientation(isLandscapeLocked() ? 'landscape' : previousOrientationRef.current)
         setSystemBarsVisibility(
           settingState.setting['common.hideNavigationBar'] === true,
           settingState.setting['common.hideStatusBar'] === true

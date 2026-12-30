@@ -43,6 +43,7 @@ export default forwardRef<PlayDetailMenuType, PlayDetailMenuProps>((props, ref) 
   const [menuTick, setMenuTick] = useState(0)
   const menuShare = useSettingValue('menu.share')
   const menuPlayMV = useSettingValue('menu.playMV')
+  const menuSongDetail = useSettingValue('menu.songDetail')
   const showPlaybackIdentitySetting = useSettingValue('debug.showPlaybackIdentity')
   const favorites = useLocalFavorites()
   const dislikes = useLocalDislikes()
@@ -107,7 +108,7 @@ export default forwardRef<PlayDetailMenuType, PlayDetailMenuProps>((props, ref) 
       menuItems.push({ action: 'playMv', label: '播放MV' })
     }
 
-    menuItems.push({ action: 'trackDossier', label: t('track_detail') })
+    if (menuSongDetail) menuItems.push({ action: 'trackDossier', label: t('track_detail') })
     menuItems.push({ action: 'similarSongs', label: '相似歌曲' })
     menuItems.push({ action: 'clearCache', label: t('clear_music_cache') })
     if (showPlaybackIdentitySetting)
@@ -115,7 +116,7 @@ export default forwardRef<PlayDetailMenuType, PlayDetailMenuProps>((props, ref) 
     if (playerDebugEnabled) menuItems.push({ action: 'debugPlay', label: 'Debug 模式' })
 
     return menuItems
-  }, [menuTick, menuPlayMV, menuShare, showPlaybackIdentitySetting, playerDebugEnabled, favorites, dislikes, t])
+  }, [menuTick, menuPlayMV, menuShare, menuSongDetail, showPlaybackIdentitySetting, playerDebugEnabled, favorites, dislikes, t])
 
   const handleMenuPress = ({ action }: (typeof menus)[number]) => {
     const selectInfo = selectInfoRef.current

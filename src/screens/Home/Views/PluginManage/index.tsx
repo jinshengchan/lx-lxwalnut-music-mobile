@@ -50,7 +50,7 @@ export default memo(({ onBack }: { onBack?: () => void } = {}) => {
         <SourceManage />
       </ScrollView>
       <PluginImportFab
-        bottom={FAB_BOTTOM + bottomInset}
+        bottom={FAB_BOTTOM + bottomInset + bottomPlayerPadding}
         onPress={() => sheetRef.current?.show()}
       />
       {}

@@ -59,6 +59,9 @@ jobs:
       - name: Setup Env
         uses: ./.github/actions/setup
 
+      - name: Run unit tests
+        run: npm run test:unit
+
       - name: Build Packages
         env:
           DISABLE_SVG: 1
